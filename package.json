@@ -22,6 +22,7 @@
     "dist": "npm run build:renderer && npm run build:preview && npm test && electron-builder --win portable --x64 && npm run verify:asar",
     "dist:installer": "npm run build:renderer && npm run build:preview && npm test && electron-builder --win nsis --x64 && npm run verify:asar",
     "package:docs": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package-docs.ps1",
+    "probe:update": "node scripts/probe-update-chain.cjs",
     "check": "node scripts/selfcheck.cjs",
     "check:hint": "node scripts/selfcheck.cjs --fix-hint",
     "check:selftest": "node scripts/test-selfcheck.cjs",

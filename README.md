@@ -1541,7 +1541,10 @@ $env:ELECTRON_RUN_AS_NODE="1"
 #       latest.yml 会 302 到 release-assets.githubusercontent.com，
 #       视频网络需要代理。v0.73.2 起平台会读系统代理，之前版本不会。
 #       排查顺序：先看报错原文（是「取不到」还是「没有 sha512」），别直接怀疑打包漏了文件。
-# 8. 清理旧产物，只留最新一版（先 --dry-run 看一眼再删）
+# 8. 验证「应用内更新」这条链路真的通（9 项：最新 tag / latest.yml / sha512 / 能下载）
+#    仓库名从 git remote 取、版本从 package.json 取，不写死 —— 改名/升版本都不用改脚本
+npm run probe:update
+# 9. 清理旧产物，只留最新一版（先 --dry-run 看一眼再删）
 node scripts/clean-release.cjs --dry-run
 node scripts/clean-release.cjs
 ```
