@@ -37,6 +37,62 @@ const UI_ACTIONS = [
     python: 'self.page.goto("%url%")'
   },
 
+  {
+    /**
+     * v0.76.2：点击会开新标签 / 新窗口的入口（target=_blank 的「查看详情」「导出」）。
+     *
+     * 为什么必须是一个动作而不是让用户手写：
+     *   点完之后 page 还指着旧页面，后面所有定位都落在已经不该看的那一页上，
+     *   报错是「元素不存在」——和「元素真没了」长得一模一样，极难查。
+     *   这一步把「等新页面出现 → 把 page 换成新页面」两件事绑在一起。
+     */
+    id: 'open-tab',
+    category: 'nav',
+    name: '点击并切到新标签页',
+    desc: '点击会打开新标签页 / 新窗口的入口，后续步骤自动切到新页面',
+    params: [EL],
+    java: ['Page newTab = context.waitForPage(() -> %el%.click());', 'page = newTab;'].join('\n'),
+    python: ['with self.context.expect_page() as _tab:', '    %el%.click()', 'self.page = _tab.value'].join('\n')
+  },
+  {
+    /**
+     * v0.76.2：iframe 里的元素。
+     *
+     * 为什么要有：iframe 内元素用主页面定位器永远找不到（不是时序问题，是文档不在同一棵树里），
+     * 现在的报错只会说「元素不存在」，用户会以为是等待不够，于是一直加 sleep。
+     *
+     * 进出两步 + 变量名，是因为**嵌套 iframe 需要各自的 FrameLocator**；
+     * 变量名带默认值 `frame`，嵌套时改成 frame2 即可。
+     */
+    id: 'frame-enter',
+    category: 'nav',
+    name: '切进 iframe',
+    desc: '之后的操作都在这个 iframe 里找元素；嵌套时把变量名改成 frame2 再切一次',
+    params: [
+      {
+        key: 'selector',
+        type: 'text',
+        required: true,
+        label: 'iframe 定位',
+        placeholder: 'iframe#pay 或 iframe[src*=pay]'
+      },
+      { key: 'name', type: 'text', required: false, default: 'frame', label: '变量名', placeholder: 'frame' }
+    ],
+    java: 'FrameLocator %name% = page.frameLocator("%selector%");',
+    python: 'self.%name% = self.page.frame_locator("%selector%")'
+  },
+  {
+    id: 'frame-exit',
+    category: 'nav',
+    name: '退出 iframe',
+    desc: '从 iframe 里退出来，后续步骤回到主页面找元素（变量名要和切进去时一致）',
+    params: [
+      { key: 'name', type: 'text', required: false, default: 'frame', label: '变量名', placeholder: 'frame' }
+    ],
+    java: '%name% = null;',
+    python: 'self.%name% = None'
+  },
+
   /* ---------------- 断言 ---------------- */
   {
     id: 'assert-visible',
@@ -211,6 +267,29 @@ const UI_ACTIONS = [
     python: '%el%.fill("%text%")'
   },
   {
+    /**
+     * v0.76.2：逐字符输入。
+     *
+     * 为什么 fill 不够：Vue / React 的受控组件靠**逐字符 input 事件**更新状态，
+     * `fill` 是直接设值（一次 input 事件），页面看起来「填进去了」但视图没更新，
+     * 于是下一步点提交，提交的是空值 —— 这种失败最难归因，因为输入框里明明有字。
+     *
+     * Java 用全限定名写 PressSequentiallyOptions：不给生成器增加一个 import 分支，
+     * 少一处「猜 import」就少一处编译不过。
+     */
+    id: 'type',
+    category: 'keyboard',
+    name: '逐字输入',
+    desc: '一个字符一个字符地敲（Vue / React 受控组件用 fill 不触发 input 事件时改用它）',
+    params: [
+      EL,
+      { key: 'text', type: 'text', required: true, label: '文本', placeholder: 'admin' },
+      { key: 'delay', type: 'number', required: false, default: 200, label: '每字符间隔(ms)', placeholder: '200' }
+    ],
+    java: '%el%.pressSequentially("%text%", new com.microsoft.playwright.Locator.PressSequentiallyOptions().setDelay(%delay%));',
+    python: '%el%.press_sequentially("%text%", delay=%delay%)'
+  },
+  {
     id: 'press',
     category: 'keyboard',
     name: '按键',
@@ -261,6 +340,52 @@ const UI_ACTIONS = [
   },
 
   /* ---------------- 表单（v0.59 新增） ---------------- */
+  {
+    /**
+     * v0.76.2：alert / confirm / prompt。
+     *
+     * 为什么参数里要带「元素」：弹窗是**被点击触发的**，而处理函数必须在点击之前挂上。
+     * 拆成「挂处理」+「点元素」两块积木，用户顺序放反就再也弹不出来了（处理函数在点击之后才挂），
+     * 所以这里把两件事合成一步，顺序不可能错。
+     *
+     * 为什么只打印不返回文本：Java 的 lambda 捕获的是 effectively-final 变量，
+     * 要在 lambda 里存文本就得引入数组 / AtomicReference 这类容器，
+     * 生成的代码立刻变得难看，而 90% 的场景只是「让它别卡住」。
+     * 需要断言弹窗文本的，请用下面的「断言」积木配合手写。
+     */
+    id: 'dialog',
+    category: 'form',
+    name: '点击并处理弹窗',
+    desc: '点击后会弹 alert / confirm 的元素：先挂上处理再点击，弹窗文本打到控制台',
+    params: [
+      EL,
+      {
+        key: 'how',
+        type: 'select',
+        required: true,
+        default: 'accept',
+        label: '处理方式',
+        options: [
+          { value: 'accept', label: '确定（accept）' },
+          { value: 'dismiss', label: '取消（dismiss）' }
+        ]
+      }
+    ],
+    java: [
+      'page.onceDialog(d -> {',
+      '    System.out.println("[弹窗] " + d.message());',
+      '    d.%how%();',
+      '});',
+      '%el%.click();'
+    ].join('\n'),
+    python: [
+      'def _on_dialog(d):',
+      '    print(f"[弹窗] {d.message}")',
+      '    d.%how%()',
+      'self.page.once("dialog", _on_dialog)',
+      '%el%.click()'
+    ].join('\n')
+  },
   {
     id: 'select-option',
     category: 'form',
@@ -448,6 +573,9 @@ const UI_PARAM_TYPES = ['element', 'text', 'number', 'boolean', 'select'];
 const UI_SUMMARY_TEMPLATES = {
   /* 导航 */
   goto: '打开地址 %url%',
+  'open-tab': '点击 %el% 并切到新标签页',
+  'frame-enter': '切进 iframe：%selector%',
+  'frame-exit': '退出 iframe（%name%）',
 
   /* 断言 */
   'assert-visible': '断言可见：%el%',
@@ -471,9 +599,11 @@ const UI_SUMMARY_TEMPLATES = {
 
   /* 键盘 */
   fill: '在 %el% 输入「%text%」',
+  type: '在 %el% 逐字输入「%text%」',
   press: '按键 %key%',
 
   /* 表单 */
+  dialog: '点击 %el% 并处理弹窗（%how%）',
   'select-option': '下拉选择 %el% = 「%value%」',
   upload: '给 %el% 选文件 %path%',
   'clear-input': '清空输入框 %el%',

@@ -1498,6 +1498,225 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
     realHtml.indexOf('积木库') >= 0 && realHtml.indexOf('用本页生成的') >= 0 && realHtml.indexOf('选择已有类') >= 0,
     'missing text'
   );
+  /**
+   * v0.76.2：新开关和新动作必须在**渲染结果**里出现。
+   * 光测生成器不够 —— 动作库加了但前端没接、开关加了但没渲染，生成器照样全绿，
+   * 用户那边却是一个空档。这两条断言盯的就是「有没有真的接上」。
+   */
+  check(
+    '真实渲染结果里有「失败截图」开关（生成器选项真的接到了 UI）',
+    realHtml.indexOf('失败截图') >= 0,
+    'missing 失败截图'
+  );
+  check(
+    '真实渲染结果里积木库有新增的四个动作名',
+    ['逐字输入', '点击并切到新标签页', '切进 iframe', '点击并处理弹窗'].every((n) => realHtml.indexOf(n) >= 0),
+    ['逐字输入', '点击并切到新标签页', '切进 iframe', '点击并处理弹窗']
+      .filter((n) => realHtml.indexOf(n) < 0)
+      .join('、') || 'ok'
+  );
+
+  /* ============================================================
+   * v0.76.2：P0 动作（逐字输入 / 切标签页 / iframe）+ P1（弹窗 / 失败截图）
+   * ============================================================ */
+  const mk = (lang, steps, extra) =>
+    gen.generateSteps(
+      Object.assign(
+        {
+          lang,
+          className: 'DemoTest',
+          packageName: 'com.demo',
+          pomMode: 'none',
+          elements: [
+            { name: '按钮', mode: 'css', selector: '#btn' },
+            { name: '支付按钮', mode: 'css', selector: '#payBtn' },
+            { name: '外层按钮', mode: 'css', selector: '#outerBtn' }
+          ],
+          steps
+        },
+        extra || {}
+      )
+    );
+
+  for (const id of ['type', 'open-tab', 'frame-enter', 'frame-exit', 'dialog']) {
+    check('v0.76.2 动作库有「' + id + '」', !!actionById(id), id);
+  }
+  check('v0.76.2 动作库总数 39', UI_ACTIONS.length === 39, UI_ACTIONS.length);
+
+  /* --- 逐字输入 --- */
+  const typed = mk('java', [{ actionId: 'type', params: { el: '按钮', text: 'admin', delay: 120 } }]);
+  check(
+    '逐字输入（java）：pressSequentially + delay',
+    typed.code.indexOf('pressSequentially("admin"') >= 0 && typed.code.indexOf('.setDelay(120)') >= 0,
+    typed.code
+  );
+  const typedPy = mk('python', [{ actionId: 'type', params: { el: '按钮', text: 'admin', delay: 120 } }]);
+  check(
+    '逐字输入（python）：press_sequentially(delay=120)',
+    typedPy.code.indexOf('press_sequentially("admin", delay=120)') >= 0,
+    typedPy.code
+  );
+
+  /* --- 切新标签页 --- */
+  const tab = mk('java', [
+    { actionId: 'goto', params: { url: 'http://x' } },
+    { actionId: 'open-tab', params: { el: '按钮' } }
+  ]);
+  check(
+    '切新标签页（java）：waitForPage + page = newTab',
+    tab.code.indexOf('context.waitForPage(() ->') >= 0 && tab.code.indexOf('page = newTab;') >= 0,
+    tab.code
+  );
+  const tabPy = mk('python', [
+    { actionId: 'goto', params: { url: 'http://x' } },
+    { actionId: 'open-tab', params: { el: '按钮' } }
+  ]);
+  check(
+    '切新标签页（python）：expect_page 上下文 + self.page = _tab.value',
+    tabPy.code.indexOf('with self.context.expect_page() as _tab:') >= 0 &&
+      tabPy.code.indexOf('self.page = _tab.value') >= 0,
+    tabPy.code
+  );
+
+  /* --- iframe：进 / 出 --- */
+  const frameSteps = [
+    { actionId: 'click', params: { el: '外层按钮' } },
+    { actionId: 'frame-enter', params: { selector: 'iframe#pay', name: 'payFrame' } },
+    { actionId: 'click', params: { el: '支付按钮' } },
+    { actionId: 'frame-exit', params: { name: 'payFrame' } },
+    { actionId: 'click', params: { el: '外层按钮' } }
+  ];
+  const frameJava = mk('java', frameSteps);
+  check(
+    'iframe（java）：frameLocator 声明',
+    frameJava.code.indexOf('FrameLocator payFrame = page.frameLocator("iframe#pay");') >= 0,
+    frameJava.code
+  );
+  check(
+    'iframe（java）：进 frame 后元素从 payFrame 找',
+    frameJava.code.indexOf('payFrame.locator("#payBtn").click();') >= 0,
+    frameJava.code
+  );
+  check(
+    'iframe（java）：退出后回到 page',
+    frameJava.code.lastIndexOf('page.locator("#outerBtn").click();') > frameJava.code.indexOf('frameLocator'),
+    frameJava.code
+  );
+  check(
+    'iframe（java）：进了 frame 就 import FrameLocator',
+    (frameJava.imports || []).indexOf('com.microsoft.playwright.FrameLocator') >= 0,
+    frameJava.imports
+  );
+  check(
+    '没进 frame 时不 import FrameLocator',
+    (mk('java', [{ actionId: 'click', params: { el: '按钮' } }]).imports || []).indexOf(
+      'com.microsoft.playwright.FrameLocator'
+    ) < 0
+  );
+  const framePy = mk('python', frameSteps);
+  check(
+    'iframe（python）：frame_locator + self.payFrame 定位',
+    framePy.code.indexOf('self.payFrame = self.page.frame_locator("iframe#pay")') >= 0 &&
+      framePy.code.indexOf('self.payFrame.locator("#payBtn").click()') >= 0,
+    framePy.code
+  );
+  /**
+   * 异常场景：变量名直接进 Java/Python 源码，`pay-frame` 会生成编译不过的
+   * `FrameLocator pay-frame = ...`。必须换成安全名并说明，不能原样吐出去。
+   */
+  const badName = mk('java', [
+    { actionId: 'frame-enter', params: { selector: 'iframe#pay', name: 'pay-frame' } },
+    { actionId: 'click', params: { el: '支付按钮' } }
+  ]);
+  check(
+    '异常：非法 iframe 变量名被换成 frame（不生成编译不过的代码）',
+    badName.code.indexOf('FrameLocator frame = page.frameLocator("iframe#pay");') >= 0 &&
+      badName.code.indexOf('frame.locator("#payBtn")') >= 0,
+    badName.code
+  );
+  check(
+    '异常：非法变量名必须给警告（不静默改写）',
+    (badName.warnings || []).some((w) => w.indexOf('不是合法标识符') >= 0),
+    badName.warnings
+  );
+
+  /* --- 弹窗 --- */
+  const dlgJava = mk('java', [{ actionId: 'dialog', params: { el: '按钮', how: 'accept' } }]);
+  check(
+    '弹窗（java）：onceDialog + d.accept()',
+    dlgJava.code.indexOf('page.onceDialog(d -> {') >= 0 && dlgJava.code.indexOf('d.accept();') >= 0,
+    dlgJava.code
+  );
+  const dlgDismiss = mk('python', [{ actionId: 'dialog', params: { el: '按钮', how: 'dismiss' } }]);
+  check(
+    '弹窗（python）：once("dialog") + d.dismiss()',
+    dlgDismiss.code.indexOf('self.page.once("dialog", _on_dialog)') >= 0 &&
+      dlgDismiss.code.indexOf('d.dismiss()') >= 0,
+    dlgDismiss.code
+  );
+  check(
+    '弹窗：how 缺省时默认 accept（不生成空调用）',
+    mk('java', [{ actionId: 'dialog', params: { el: '按钮' } }]).code.indexOf('d.accept();') >= 0
+  );
+
+  /* --- 失败截图（默认关 / 打开后包 try） --- */
+  const plain = mk('java', [{ actionId: 'click', params: { el: '按钮' } }]);
+  check('失败截图默认关：产物里没有 try/catch', plain.code.indexOf('catch (Throwable t)') < 0, plain.code);
+
+  const shotJava = mk('java', [{ actionId: 'click', params: { el: '按钮' } }], { shotOnFail: true });
+  check(
+    '失败截图（java）：try / catch Throwable / throw t',
+    shotJava.code.indexOf('try {') >= 0 &&
+      shotJava.code.indexOf('} catch (Throwable t) {') >= 0 &&
+      shotJava.code.indexOf('throw t;') >= 0,
+    shotJava.code
+  );
+  check(
+    '失败截图（java）：截图路径带方法名',
+    shotJava.code.indexOf('Paths.get("target/screenshots", "testDemo.png")') >= 0,
+    shotJava.code
+  );
+  check(
+    '失败截图（java）：截图自身失败被内层 catch 吞掉（不盖住原异常）',
+    /catch \(Exception ignored\) \{[\s\S]*?\}/.test(shotJava.code) &&
+      shotJava.code.indexOf('截图失败不能盖住用例本身的失败') >= 0,
+    shotJava.code
+  );
+
+  const shotPy = mk('python', [{ actionId: 'click', params: { el: '按钮' } }], { shotOnFail: true });
+  check(
+    '失败截图（python）：try/except + 内层 try + raise',
+    shotPy.code.indexOf('except Exception:') >= 0 &&
+      shotPy.code.indexOf('self.page.screenshot(path="target/screenshots/test_demo.png")') >= 0 &&
+      /\n\s+pass\n\s+raise/.test(shotPy.code),
+    shotPy.code
+  );
+  check(
+    '失败截图：步骤本身仍然逐条在 try 里（注释没丢）',
+    shotPy.code.indexOf('# 1. 点击 按钮') >= 0,
+    shotPy.code
+  );
+
+  /* --- 反向：POM + iframe 必须给警告而不是静默失效 --- */
+  const pomFrame = gen.generateSteps({
+    lang: 'java',
+    className: 'DemoTest',
+    packageName: 'com.demo',
+    pomMode: 'existing',
+    pomClass: 'PayPage',
+    pomVar: 'payPage',
+    elements: [{ name: '按钮', mode: 'css', selector: '#btn' }],
+    steps: [
+      { actionId: 'frame-enter', params: { selector: 'iframe#pay', name: 'payFrame' } },
+      { actionId: 'click', params: { el: '按钮' } }
+    ]
+  });
+  check(
+    '反向：POM 模式下切 iframe 要警告（不静默失效）',
+    (pomFrame.warnings || []).some((w) => w.indexOf('POM 模式下不生效') >= 0),
+    pomFrame.warnings
+  );
+
 
   /* ============================================================
    * 汇总

@@ -327,9 +327,9 @@ async function main() {
     const code = lm.previewLocatorCode('role', 'button:登录|exact', 'java');
     return code.indexOf('.setExact(true)') >= 0 ? true : '后缀没生效：' + code;
   });
-  await check('shared/uiActions.js 可 require，34 个 UI 动作 / 7 分类', () => {
+  await check('shared/uiActions.js 可 require，39 个 UI 动作 / 7 分类', () => {
     const ua = require(A('shared/uiActions.js'));
-    if (!ua.UI_ACTIONS || ua.UI_ACTIONS.length !== 34) return '动作 ' + (ua.UI_ACTIONS || []).length + ' 个';
+    if (!ua.UI_ACTIONS || ua.UI_ACTIONS.length !== 39) return '动作 ' + (ua.UI_ACTIONS || []).length + ' 个';
     const cats = new Set(ua.UI_ACTIONS.map((x) => x.category));
     return cats.size === 7 ? true : '分类 ' + cats.size + ' 个';
   });

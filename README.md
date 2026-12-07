@@ -574,17 +574,36 @@ where order_no = {{orderNo}} and create_time > {{today}}
 
 | 分类 | 工具侧 | 内容 |
 |---|---|---|
-| 导航 | — | 打开地址 |
+| 导航 | — | 打开地址 / **点击并切到新标签页** / **切进 iframe** / **退出 iframe** |
 | 断言 | — | 可见 / 隐藏 / 文本 / 包含文本 / 数量 / **数量（比较：大于·小于·不等于）** / 属性 / 标题 / 可用 / 禁用 / 地址 / 输入值 |
 | 鼠标 | — | 点击 / 双击 / 悬停 / 勾选 |
-| 键盘 | — | 输入文本 / 按键 |
-| 表单 | — | 下拉选择 / 上传文件 / 清空输入框 / 取消勾选 |
+| 键盘 | — | 输入文本 / **逐字输入** / 按键 |
+| 表单 | — | **点击并处理弹窗** / 下拉选择 / 上传文件 / 清空输入框 / 取消勾选 |
 | 等待 | — | 等待可见 / 等待隐藏 / 等待地址 / 固定等待 |
 | **工具** | — | **刷新页面 / 定时刷新 / 截图 / 调试暂停 / 滚动到元素 / 清空 Cookie / 退出并清空浏览器** |
 
 > 「工具」这一类是 v0.59 加的：它们是**手写频率最高、又最容易写错**的那几段。
 > 比如「定时刷新」会生成 `for (int i = 0; i < 3; i++) { waitForTimeout(2000); reload(); }`（Java）
 > 或 `for _ in range(3):` + 两行缩进（Python），不用自己数缩进。
+
+**v0.76.2 补的五个动作**（都是「想写自动化就绕不过去、但套模板一定要查 API」的那种）：
+
+| 动作 | 为什么值得做成积木 | 生成的代码长什么样 |
+|---|---|---|
+| **逐字输入** | `fill` 是直接塞值，前端带 `onKeyDown` 的搜索框 / 验证码框 / 富文本根本收不到事件 | Java `pressSequentially("admin", ...setDelay(200))`；Python `press_sequentially("admin", delay=200)` |
+| **点击并切到新标签页** | `expect_page` / `waitForPage` 的写法每语言不同，且**必须把新页面接回 `page` 变量**，否则后面的步骤还在操作旧页面 | Java `Page newTab = context.waitForPage(() -> X.click()); page = newTab;`；Python `with self.context.expect_page() as _tab: ...` + `self.page = _tab.value` |
+| **切进 iframe / 退出 iframe** | 进了 iframe 之后**所有**定位都要从 frame 上找，手动改一遍等于把整个方法体重写 | Java `FrameLocator payFrame = page.frameLocator("iframe#pay")`；Python `self.payFrame = self.page.frame_locator(...)`。退出后自动回到 `page` |
+| **点击并处理弹窗** | `confirm`/`alert` 不先挂 handler，Playwright 会静默 dismiss 掉，然后用例在下一行莫名其妙失败 | Java `page.onceDialog(d -> { ...; d.accept(); })`；Python `page.once("dialog", _on_dialog)` |
+
+> iframe 那条**只换定位根对象**（`page.xxx` → `payFrame.xxx`），不是重写整条链 ——
+> 重写等于再实现一遍 `locatorModes.js`，那是第二份事实源。
+> POM 模式下切 iframe 会**明确警告**：页面对象自己攥着 `self.page`，它生成的方法套不进 `FrameLocator`。
+
+**「失败截图」开关**（工具条上，默认**关**）：打开后方法体整段包进 `try/catch`，用例失败时先截图到
+`target/screenshots/<用例名>.png` 再往上抛。默认关是因为它是**产物形态**的开关——
+平铺的「一句一步」和包了一层的结构，diff 会全线重排，老流程不该被迫跟着变。
+截图那几行外面还套了一层 `try`：截图本身也会失败（页面已关 / 目录不可写），
+那时代码会抛一条无关异常把真正的失败信息盖掉。
 
 **生成结果是统一的代码块**：带语法高亮、行号、折叠，和「页面对象类 / 接口测试类骨架」那些代码块**一模一样**（v0.62 之前这里是个白底 textarea，看起来像是另一套东西）。
 

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Empty, Input, Radio, Select, Space, Tag, Tooltip } from 'antd';
+import { Button, Empty, Input, Radio, Select, Space, Switch, Tag, Tooltip } from 'antd';
 import {
   PlusOutlined,
   ArrowUpOutlined,
@@ -187,6 +187,13 @@ export default function BricksPanel(props: Props) {
     Array.isArray(boot.steps) ? boot.steps : []
   );
   const [pomMode, setPomMode] = useState<PomMode>(() => normalizePomMode(boot.pomMode));
+  /**
+   * v0.76.2：失败自动截图。
+   *
+   * 默认关 —— 打开后方法体会被整段包进 try/catch，
+   * 先前的产物是「一句一步」的平铺结构，默认改掉会让老流程的 diff 全线重排。
+   */
+  const [shotOnFail, setShotOnFail] = useState(false);
   /** 「用已有类」时用户填的类名（generated 模式的类名自动推，不落这里） */
   const [pomClass, setPomClass] = useState(() => String(boot.pomClass || ''));
   const [pomVar, setPomVar] = useState(() => String(boot.pomVar || ''));
@@ -252,9 +259,10 @@ export default function BricksPanel(props: Props) {
         pageName,
         pageUrl,
         className,
-        packageName
+        packageName,
+        shotOnFail
       } as any),
-    [steps, elList, lang, pomMode, effectiveClass, pomVar, pageName, pageUrl, className, packageName]
+    [steps, elList, lang, pomMode, effectiveClass, pomVar, pageName, pageUrl, className, packageName, shotOnFail]
   );
 
   // 代码变了就把手改的内容交还给生成器（否则用户改一次，后面所有步骤都停在旧文本上）
@@ -578,6 +586,19 @@ export default function BricksPanel(props: Props) {
             options={POM_MODE_OPTIONS}
             onChange={(e) => setPomMode(e.target.value)}
           />
+        </Tooltip>
+        {/*
+          v0.76.2：失败自动截图。
+          为什么放工具栏而不是「更多设置」里 —— 它是产物形态的开关（平铺 vs try/catch 包裹），
+          勾没勾决定整段代码长什么样，藏在二级弹窗里会让人对着两种结构疑惑。
+        */}
+        <Tooltip title="方法体包 try/catch：用例失败时先截图到 target/screenshots/ 再往上抛">
+          <span style={{ marginLeft: 2, display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+            <Switch size="small" checked={shotOnFail} onChange={setShotOnFail} />
+            <span className="muted" style={{ fontSize: 12 }}>
+              失败截图
+            </span>
+          </span>
         </Tooltip>
         {pomMode === 'generated' ? (
           <Tag color="geekblue">{'自动类名：' + autoClass}</Tag>

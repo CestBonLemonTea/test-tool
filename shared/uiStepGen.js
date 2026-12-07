@@ -320,6 +320,23 @@ function formatParam(param, raw, warnings) {
  * none 模式必须复用 locatorModes 的 previewLocatorCode（不要另写一套定位器生成）：
  * 定位方式/定位值可以是步骤自带的（选元素时快照），也可以按名字去 o.elements 里查。
  */
+/**
+ * 把一段定位器表达式挪进 iframe（v0.76.2）。
+ *
+ * 只改**前缀**：`page.getByRole(...)` → `frame.getByRole(...)`。
+ * 为什么不重写整条链：Playwright 的 FrameLocator 和 Page 提供同一批定位方法，
+ * 换掉前缀就是全部改动；重写链等于再实现一遍 locatorModes，那是第二份事实源。
+ *
+ * 认不出的写法（raw 里的整段表达式、POM 方法调用）原样返回，不猜。
+ */
+function intoFrame(code, frameVar) {
+  if (!code || !frameVar) return code;
+  if (code.indexOf(frameVar + '.') === 0) return code;
+  if (code.indexOf('self.page.') === 0) return frameVar + '.' + code.slice('self.page.'.length);
+  if (code.indexOf('page.') === 0) return frameVar + '.' + code.slice('page.'.length);
+  return code;
+}
+
 function elementRef(step, o, ctx, elName) {
   const name = String(elName === undefined || elName === null ? '' : elName).trim();
   const lang = ctx.lang;
@@ -334,6 +351,20 @@ function elementRef(step, o, ctx, elName) {
       }
     }
     const member = lang === 'python' ? pyMember(name) : javaMember(name);
+    /**
+     * v0.76.2：POM 模式和 iframe 打架 —— 页面对象自己攥着 `self.page`，
+     * 它生成的方法都从 page 开始找元素，套不进 FrameLocator。
+     * 不静默吞掉：明确告诉用户这一层不生效，别让他以为切了 iframe。
+     */
+    if (ctx.frameVar) {
+      const msg =
+        '「切进 iframe」在 POM 模式下不生效：页面对象有自己的 page，生成的方法不会走 frame。' +
+        '要操作 iframe 内元素，请把这步改用「不使用 POM」或手写';
+      if (!ctx.warned.has(msg)) {
+        ctx.warned.add(msg);
+        ctx.warnings.push(msg);
+      }
+    }
     return ctx.pomVar + '.' + member + '()';
   }
 
@@ -365,12 +396,16 @@ function elementRef(step, o, ctx, elName) {
     if (normalizeLocatorMode(mode) === 'raw' && lang !== 'java') {
       ctx.rawCrossLang = true;
     }
-    return code;
+    // v0.76.2：当前在 iframe 里 → 把负责定位的根对象从 page 换成 frame
+    return intoFrame(code, ctx.frameVar);
   }
 
   ctx.warnings.push('元素「' + (name || '未命名') + '」没有定位方式 / 定位值，先补一个再生成');
   // 兜底成合法表达式（能编译），不留 `.fill(...)` 这种语法错误
-  return lang === 'python' ? 'self.page.locator("TODO")' : 'page.locator("TODO")';
+  return intoFrame(
+    lang === 'python' ? 'self.page.locator("TODO")' : 'page.locator("TODO")',
+    ctx.frameVar
+  );
 }
 
 /* ============================================================
@@ -452,6 +487,10 @@ function generateSteps(o) {
     usesContext: false,
     /** v0.72：出现过「原生表达式 + 非 Java」→ 产物里那段代码是原样直出的，要警告 */
     rawCrossLang: false,
+    /** v0.76.2：当前正在 iframe 里时，负责定位的根对象（null = 在主文档） */
+    frameVar: null,
+    /** v0.76.2：出现过 frameLocator → Java 要 import FrameLocator */
+    usesFrame: false,
     /** 当前第几步（1 开始）：注释前缀用得到 */
     stepNo: 0,
     /** 同一句话只提示一次（同一个元素重复 3 次不必刷 3 遍） */
@@ -471,7 +510,25 @@ function generateSteps(o) {
     usedIds.push(action.id);
 
     let line = String(action[lang] || '');
-    const params = (step && step.params) || {};
+    // 拷一份再改：下面可能规范化 iframe 变量名，不能改到调用方的步骤数据
+    const params = Object.assign({}, (step && step.params) || {});
+
+    /**
+     * v0.76.2：iframe 的变量名会直接变成 Java/Python 的变量名，
+     * 用户填「pay-frame」这种，生成出来的 `FrameLocator pay-frame = ...` 编译不过。
+     * 不静默丢掉，换成安全的 `frame` 并说明。
+     */
+    if (action.id === 'frame-enter' || action.id === 'frame-exit') {
+      const rawName = params.name === undefined || params.name === null ? '' : String(params.name).trim();
+      if (rawName && !isIdentifier(rawName)) {
+        const msg = '「' + action.name + '」的变量名「' + rawName + '」不是合法标识符，已改用 frame';
+        if (!ctx.warned.has(msg)) {
+          ctx.warned.add(msg);
+          warnings.push(msg);
+        }
+        params.name = 'frame';
+      }
+    }
 
     for (const p of action.params || []) {
       const raw = params[p.key];
@@ -493,6 +550,24 @@ function generateSteps(o) {
       }
       // 用 split/join 而不是正则替换：替换内容里的 $ 不会被当成捕获组
       line = line.split('%' + p.key + '%').join(repl);
+    }
+
+    // v0.76.2：切进 / 退出 iframe 影响的是**后面**那些步的定位根对象，
+    // 所以必须在参数替换之后、拼这一行之前把状态改好。
+    if (action.id === 'frame-enter') {
+      const nm = String(params.name === undefined || params.name === null ? '' : params.name).trim() || 'frame';
+      const varName = lang === 'python' ? 'self.' + nm : nm;
+      if (ctx.frameVar) {
+        const msg = '又在 iframe 里切了一层 iframe：套娃只记最后一层，前面那层要自己补 frameLocator';
+        if (!ctx.warned.has(msg)) {
+          ctx.warned.add(msg);
+          warnings.push(msg);
+        }
+      }
+      ctx.frameVar = varName;
+      ctx.usesFrame = true;
+    } else if (action.id === 'frame-exit') {
+      ctx.frameVar = null;
     }
 
     // 模板里还有没被 params 覆盖的 %key%（拼写错误在这里现形）
@@ -538,7 +613,53 @@ function generateSteps(o) {
           : pomClass + ' ' + pomVar + ' = new ' + pomClass + '(page);')
     );
   }
-  lines.push.apply(lines, body);
+  /**
+   * v0.76.2：失败自动截图（默认关）。
+   *
+   * 为什么要整段包一层 try：截图必须在**用例失败那一刻**拍，
+   * 失败后 TestNG/pytest 直接抛出去，没有机会再补。
+   *
+   * 内层再包一次 try 是必须的 —— 截图本身也会失败（页面已关 / 目录不可写），
+   * 那时代码会抛新异常把真正的失败信息盖掉，等于把排查线索换成一条无关报错。
+   */
+  if (input.shotOnFail && body.length) {
+    const shotPath = 'target/screenshots/' + method + '.png';
+    if (lang === 'python') {
+      lines.push(INDENT + 'try:');
+      for (const ln of body) lines.push(INDENT + ln);
+      lines.push(INDENT + 'except Exception:');
+      lines.push(INDENT + INDENT + 'try:');
+      lines.push(INDENT + INDENT + INDENT + 'import os as _os');
+      lines.push(INDENT + INDENT + INDENT + '_os.makedirs("target/screenshots", exist_ok=True)');
+      lines.push(INDENT + INDENT + INDENT + 'self.page.screenshot(path="' + shotPath + '")');
+      lines.push(INDENT + INDENT + 'except Exception:');
+      lines.push(INDENT + INDENT + INDENT + 'pass');
+      lines.push(INDENT + INDENT + 'raise');
+    } else {
+      lines.push(INDENT + 'try {');
+      for (const ln of body) lines.push(INDENT + ln);
+      lines.push(INDENT + '} catch (Throwable t) {');
+      lines.push(INDENT + INDENT + 'try {');
+      lines.push(
+        INDENT +
+          INDENT +
+          INDENT +
+          'java.nio.file.Path shot = java.nio.file.Paths.get("target/screenshots", "' +
+          method +
+          '.png");'
+      );
+      lines.push(INDENT + INDENT + INDENT + 'java.nio.file.Files.createDirectories(shot.getParent());');
+      lines.push(INDENT + INDENT + INDENT + 'page.screenshot(new Page.ScreenshotOptions().setPath(shot));');
+      lines.push(INDENT + INDENT + INDENT + 'System.out.println("[失败截图] " + shot.toAbsolutePath());');
+      lines.push(INDENT + INDENT + '} catch (Exception ignored) {');
+      lines.push(INDENT + INDENT + INDENT + '// 截图失败不能盖住用例本身的失败');
+      lines.push(INDENT + INDENT + '}');
+      lines.push(INDENT + INDENT + 'throw t;');
+      lines.push(INDENT + '}');
+    }
+  } else {
+    lines.push.apply(lines, body);
+  }
   if (lang === 'java') lines.push('}');
 
   /**
@@ -575,6 +696,7 @@ function generateSteps(o) {
     if (ctx.usesRole) imports.push('com.microsoft.playwright.options.AriaRole');
     // 「清 Cookie / 关上下文」两个动作用的是 context 字段（字段本身在下面 fields 里声明）
     if (ctx.usesContext) imports.push('com.microsoft.playwright.BrowserContext');
+    if (ctx.usesFrame) imports.push('com.microsoft.playwright.FrameLocator');
 
     /**
      * M5：POM 模式必须把**被调用的页面对象类**一起 import。
