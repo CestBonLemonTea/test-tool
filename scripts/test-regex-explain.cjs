@@ -494,7 +494,108 @@ check(
 );
 
 /* ============================================================
- * 13. 界面接线 —— 逻辑对了不等于用户能看到
+ * 13. 一句话概述 + 长度
+ *
+ * 这一块的危险和别处不同：**句子读着顺，就更容易被当成对**。
+ * 所以断言全部用「逐字相等」，只要措辞变了就必须来改测试 ——
+ * 不允许它悄悄变成另外一个意思。
+ *
+ * 长度则锁住「该算的算对了、算不出来就别编」：
+ * 定长给具体数字，有 `+` / `*` / 不等长分支时只能说「至少 N 位」。
+ * ============================================================ */
+const PHONE = '^1[3-9]\\d{9}$';
+const phoneEx = explain(PHONE);
+
+check('句子：有 sentence 字段', !!phoneEx.sentence, phoneEx.sentence);
+check(
+  '句子：11 位手机号逐字相等（这正是本次要做的形态）',
+  phoneEx.sentence && phoneEx.sentence.text === '整串 11 位：以「1」开头，接着是 3~9 中的一个字符，最后是 9 个数字，到结尾为止。',
+  phoneEx.sentence && phoneEx.sentence.text
+);
+
+/* ---- 措辞规则：不许机械重复，也不许出现「，接着是」打头 ---- */
+check(
+  '措辞：三个以上分句不重复用「接着是」',
+  (phoneEx.sentence.text.match(/接着是/g) || []).length <= 1,
+  phoneEx.sentence.text
+);
+const timeEx = explain('\\[(\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}:\\d{2})\\]');
+check('措辞：句子不以「，」打头', timeEx.sentence.text.indexOf('：，') < 0, timeEx.sentence.text);
+check('措辞：括号里用顿号，不再嵌套「接着是」', timeEx.sentence.text.indexOf('（4 个数字、「-」') === 0 || timeEx.sentence.text.indexOf('（4 个数字、「-」') > 0, timeEx.sentence.text);
+check(
+  '措辞：21 位时间格式逐字相等',
+  timeEx.sentence.text ===
+    '整串 21 位：「[」，接着是（4 个数字、「-」、2 个数字、「-」、2 个数字），再是空格，然后是（2 个数字、「:」、2 个数字、「:」、2 个数字），最后是「]」。',
+  timeEx.sentence.text
+);
+/* 字面量合并：`\.com` 是一个词，不是「.」+「com」 */
+const mailEx = explain('^(?<user>[a-z0-9_]{3,16})@(?:qq|163)\\.com$');
+check('措辞：转义点号和后面的字母合成一个词（「.com」）', mailEx.sentence.text.indexOf('「.com」') > 0, mailEx.sentence.text);
+check('措辞：中文范围说成「汉字」，不说「一~龥」', explain('^[\\u4e00-\\u9fa5]{2,4}$').sentence.text.indexOf('汉字') > 0, explain('^[\\u4e00-\\u9fa5]{2,4}$').sentence.text);
+check('措辞：「或者」两侧都是引号时不加空格', mailEx.sentence.text.indexOf('」或者「') > 0, mailEx.sentence.text);
+check('措辞：分支字面量合成整词（cat/dog 不是 c、a、t）', explain('(?:cat|dog)').sentence.text.indexOf('「cat」或者「dog」') > 0, explain('(?:cat|dog)').sentence.text);
+check('措辞：整句不出现连续空格', !/ {2,}/.test(timeEx.sentence.text + mailEx.sentence.text), timeEx.sentence.text + mailEx.sentence.text);
+check('长度：11 位算对（1 + [3-9] + \\d{9}）', phoneEx.sentence && phoneEx.sentence.length.min === 11 && phoneEx.sentence.length.max === 11, phoneEx.sentence && phoneEx.sentence.length);
+/* 用户报的那个「12 位」手误 —— 只要改 {9}→{10}，长度必须立刻变 12，这就是自校验的价值 */
+check('长度：把 {9} 改成 {10} 立刻变 12 位', explain('^1[3-9]\\d{10}$').sentence.length.min === 12, explain('^1[3-9]\\d{10}$').sentence.length);
+check('长度：不会因为 \\. 把转义算成两个字符', explain('^v\\d+\\.\\d+$').sentence.length.min === 4, explain('^v\\d+\\.\\d+$').sentence.length);
+
+/* 「算不出来就别编」——这比算错更重要 */
+const starEx = explain('^\\w+$').sentence;
+check('长度：+ 只说「至少 N 位」', starEx.lengthText === '整串至少 1 位', starEx.lengthText);
+check('长度：不定长不返回具体上界', starEx.length.max === Infinity, starEx.length.max);
+const rangeEx = explain('^[A-Z]{2,4}-\\d{6}$').sentence;
+check('长度：区间量词算出 9 到 11', rangeEx.length.min === 9 && rangeEx.length.max === 11, rangeEx.length);
+check('长度：区间说成「9 到 11 位」', rangeEx.lengthText === '整串 9 到 11 位', rangeEx.lengthText);
+check('长度：分支等长才算定长', explain('^(?:cat|dog)$').sentence.length.min === 3 && explain('^(?:cat|dog)$').sentence.length.max === 3, explain('^(?:cat|dog)$').sentence.length);
+check('长度：分支不等长就不能说定长', explain('^(?:qq|163)$').sentence.length.max === 3 && explain('^(?:qq|163)$').sentence.length.min === 2, explain('^(?:qq|163)$').sentence.length);
+check('长度：反向引用算不出长度（给至少 1，不编）', explain('^(a)\\1$').sentence.length.max === Infinity, explain('^(a)\\1$').sentence.length);
+check('长度：任何情况下都不出现 NaN', !/NaN/.test(explain('^(a)\\1$').sentence.text + explain('^\\w+$').sentence.lengthText), 'NaN');
+
+/* 语法错的时候不能给句子 —— 错的式子不配有一句读起来很顺的话 */
+check('句子：语法错时是 null', explain('^(a').sentence === null, explain('^(a').sentence);
+check('句子：空正则说清楚它是空的', explain('').sentence.text.indexOf('空表达式') >= 0, explain('').sentence.text);
+
+/* 不做业务猜测：解释是语法层面的，句子也不能越界说「这是手机号」 */
+check('句子：不猜业务含义（不出现「手机号」）', phoneEx.sentence.text.indexOf('手机号') < 0, phoneEx.sentence.text);
+
+/* segments 给界面点选用：拼起来必须等于整句，否则点到的位置和读到的字对不上 */
+check(
+  '片段：拼起来等于整句',
+  phoneEx.sentence.segments.map((s) => s.text).join('') === phoneEx.sentence.text,
+  phoneEx.sentence.segments.map((s) => s.text).join('')
+);
+check('片段：至少有一段能定位到正则里', phoneEx.sentence.segments.some((s) => typeof s.at === 'number'), 'no at');
+const numSeg = phoneEx.sentence.segments.find((s) => s.text.indexOf('9 个数字') >= 0);
+check('片段：「9 个数字」点下去连量词一起亮（\\d{9}）', !!numSeg && numSeg.at === PHONE.indexOf('\\d') && numSeg.end === PHONE.length - 1, numSeg);
+
+/* ============================================================
+ * 13.1 顺手修掉的两个既有 bug
+ *
+ * 两个都是「解释错了会误导人」级别，不是风格问题：
+ *   1. 字面量段合并以后，量词被挂到了**整段**上：`ab*` 被解释成
+ *      「字面量「ab」重复 0+ 次」，而真实的语义是「a」+「b 重复」。
+ *   2. 合并循环没排除 `.`：`a.c` 被解释成字面量「a.c」，
+ *      等于告诉用户点号不用转义。
+ * ============================================================ */
+const abStar = explain('ab*');
+check('字面量段：量词只作用于最后一个字符（ab* 拆成 3 段）', abStar.nodes.length === 3, abStar.nodes.map((n) => n.raw));
+check('字面量段：拆出来的最后一段是「b」', abStar.nodes[1].raw === 'b', abStar.nodes[1].raw);
+check('字面量段：量词跟的是「b」不是「ab」', abStar.nodes[2].desc.indexOf('「b」') >= 0, abStar.nodes[2].desc);
+check('字面量段：ab* 至少 1 位（a 还得在）', abStar.sentence.length.min === 1, abStar.sentence.length);
+check('字面量段：https? 拆成 http + s?', explain('https?').nodes[0].raw === 'http' && explain('https?').nodes[2].desc.indexOf('「s」') >= 0, explain('https?').nodes.map((n) => n.raw));
+check('字面量段：不加量词时仍然合并（com 是一段）', explain('com').nodes.length === 1, explain('com').nodes.length);
+check('字面量段：分组后面的量词不受影响（(ab)* 是重复整组）', explain('(ab)*').nodes.filter((n) => n.kind === 'literal').length === 1, explain('(ab)*').nodes.map((n) => n.raw));
+
+const dotEx = explain('a.c');
+check('点号：不并进字面量（a.c 是 3 段）', dotEx.nodes.length === 3, dotEx.nodes.map((n) => n.raw));
+check('点号：中间那段被认成「任意一个字符」', dotEx.nodes[1].kind === 'any', dotEx.nodes[1].kind);
+check('点号：长度仍是 3 位', dotEx.sentence.length.min === 3 && dotEx.sentence.length.max === 3, dotEx.sentence.length);
+check('点号：转义的 \\. 仍然算字面量', explain('a\\.c').nodes.every((n) => n.kind === 'literal' || n.kind === 'quantifier'), explain('a\\.c').nodes.map((n) => [n.kind, n.raw]));
+check('点号：转义点号的字面量合并不受影响', explain('a\\.c').nodes.filter((n) => n.kind === 'literal').length === 3, explain('a\\.c').nodes.map((n) => n.raw));
+
+/* ============================================================
+ * 14. 界面接线 —— 逻辑对了不等于用户能看到
  *
  * 这里分两层，别混：
  *   · 真挂载：用 esbuild 转 TSX + react-dom/server 渲染一次，能过说明
@@ -561,16 +662,128 @@ check(
 );
 check(
   '接线：示例区已被移出「仅空输入可见」的分支（这正是回不去的病根）',
-  toolSrc.indexOf('reg-examples') >= 0 && toolSrc.indexOf('EXAMPLES.map') < toolSrc.indexOf('{!src ?'),
+  toolSrc.indexOf('reg-examples') >= 0 && toolSrc.indexOf('EXAMPLES_WITH_LEN.map') < toolSrc.indexOf('{!src ?'),
   'still inside empty-state branch'
 );
+
+/* ---- 一句话概述的接线 ---- */
+check(
+  '接线：句块排在「逐段解释」之前（先读结论，再看细节）',
+  toolSrc.indexOf('reg-sentence-body') >= 0 &&
+    toolSrc.indexOf('reg-sentence-body') < toolSrc.indexOf('>逐段解释<'),
+  'order wrong'
+);
+check('接线：片段绑了点击高亮', /onClick=\{\(\) => flashAt\(s\.at\)\}/.test(toolSrc), 'missing onClick');
+check('接线：高亮用 at 对齐而不是序号', /n\.at === hlAt/.test(toolSrc) && toolSrc.indexOf('reg-node-on') >= 0, 'missing');
+check('界面：示例按钮上的长度由引擎算出来（手机号显示 11 位）', toolUiHtml.indexOf('11 位') >= 0, 'missing len');
+check('界面：长度不是手写的常量（源码里没有 11 位 字样）', toolSrc.indexOf('手机号', toolSrc.indexOf('EXAMPLES_WITH_LEN')) < 0 || toolSrc.indexOf("'11 位'") < 0, 'hardcoded');
 
 const toolCss = fsTool.readFileSync(path.join(ROOT, 'src', 'styles.css'), 'utf8');
 check(
   '样式：新块的类名都定义了',
-  ['.reg-examples', '.reg-ok-sub', '.reg-nomatch', '.reg-nomatch-title', '.reg-nomatch-detail'].every(
-    (c) => toolCss.indexOf(c) >= 0
-  ),
+  [
+    '.reg-examples',
+    '.reg-ok-sub',
+    '.reg-nomatch',
+    '.reg-nomatch-title',
+    '.reg-nomatch-detail',
+    '.reg-sentence',
+    '.reg-sentence-label',
+    '.reg-sentence-body',
+    '.reg-seg',
+    '.reg-seg-on',
+    '.reg-node-on',
+    '.reg-ex-len'
+  ].every((c) => toolCss.indexOf(c) >= 0),
+  'missing css'
+);
+
+/* ---------- 15. 口语档：按位置说话 ---------- */
+/**
+ * 口语档是「整串定长 + 每段都能说准位置」时的另一种说法。
+ * 措辞本身是产品的一部分，所以逐字锁死；更要紧的是锁住**退出的边界** ——
+ * 说不准就该返回 null 让界面退回逐段版，不能哪天悄悄给变长式子编出一句顺口的话。
+ */
+const casualOf = (src) => explain(src).sentenceCasual || null;
+
+check('口语档：R.casualSentence 已导出', typeof R.casualSentence === 'function', typeof R.casualSentence);
+check('口语档：explain() 带 sentenceCasual 字段', 'sentenceCasual' in explain('a'), Object.keys(explain('a')));
+
+const casualCases = [
+  ['手机号', '^1[3-9]\\d{9}$', '整串 11 位：以「1」开头，第 2 位是 3~9 之一，最后 9 位是数字。'],
+  ['6 位验证码', '^\\d{6}$', '整串 6 位：全是数字。'],
+  ['身份证', '^\\d{17}[\\dXx]$', '整串 18 位：前 17 位是数字，最后一位是数字、X、x 之一。'],
+  [
+    '日期',
+    '^\\d{4}-\\d{2}-\\d{2}$',
+    '整串 10 位：前 4 位是数字，第 5 位是「-」，第 6 到 7 位是数字，第 8 位是「-」，最后 2 位是数字。'
+  ],
+  ['色值', '^#[0-9a-fA-F]{6}$', '整串 7 位：以「#」开头，最后 6 位是 0~9、a~f、A~F 中的字符。']
+];
+for (const [name, src, want] of casualCases) {
+  const got = casualOf(src);
+  check('口语档：' + name + ' 逐字对得上', got && got.text === want, got ? got.text : 'null');
+  check(
+    '口语档：' + name + ' 不带逐段版的连接词',
+    got && got.text.indexOf('接着是') < 0 && got.text.indexOf('再是') < 0,
+    got && got.text
+  );
+}
+
+/* 说不准的一律退回：变长、分组、超长、夹锚点、顶层分支 */
+const casualNull = [
+  ['长度不定', '^v\\d+\\.\\d+$'],
+  ['有分组', '^(?<user>[a-z0-9_]{3,16})@(?:qq|163)\\.com$'],
+  ['总长超过 20 位', '\\[\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}:\\d{2}\\]'],
+  ['中文姓名（2 到 4 位）', '^[\\u4e00-\\u9fa5]{2,4}$'],
+  ['顶层分支', '^(cat|dog)$'],
+  ['中间夹锚点', '^\\ba$']
+];
+for (const [name, src] of casualNull) {
+  const got = casualOf(src);
+  check('口语档：' + name + ' 必须退回（null）', got === null, got && got.text);
+  check('口语档：' + name + ' 退回后逐段版仍在', !!explain(src).sentence, src);
+}
+
+/* 两版都在时，说的总长度不能一个说 11 位、一个说 12 位 */
+for (const [name, src] of [['手机号', '^1[3-9]\\d{9}$'], ['日期', '^\\d{4}-\\d{2}-\\d{2}$']]) {
+  const ex = explain(src);
+  check(
+    '口语档：' + name + ' 与逐段版说的长度一致',
+    ex.sentenceCasual.length.min === ex.sentence.length.min &&
+      ex.sentenceCasual.length.max === ex.sentence.length.max,
+    [ex.sentenceCasual.length, ex.sentence.length]
+  );
+  check(
+    '口语档：' + name + ' 的片段都能定位回正则',
+    ex.sentenceCasual.segments
+      .filter((s) => s.at !== null)
+      .every((s) => typeof s.at === 'number' && s.at >= 0 && s.at < src.length),
+    ex.sentenceCasual.segments
+  );
+  check(
+    '口语档：' + name + ' 的片段拼起来就是整句',
+    ex.sentenceCasual.segments.map((s) => s.text).join('') === ex.sentenceCasual.text,
+    ex.sentenceCasual.text
+  );
+}
+
+const toolSrcCasual = fsTool.readFileSync(path.join(ROOT, 'src', 'pages', 'RegexTool.tsx'), 'utf8');
+check(
+  '界面：两个说法之间有小开关',
+  toolSrcCasual.indexOf('setSentMode') >= 0 &&
+    /口语\s*<\/span>/.test(toolSrcCasual) &&
+    /逐段\s*<\/span>/.test(toolSrcCasual),
+  'no toggle'
+);
+check(
+  '界面：口语拿不到时自动落到逐段版',
+  toolSrcCasual.indexOf('sentMode === \'casual\' && casualSentence ? casualSentence : ex.sentence') >= 0,
+  'no fallback'
+);
+check(
+  '样式：开关的类名都定义了',
+  ['.reg-mode', '.reg-mode-i', '.reg-mode-on'].every((c) => toolCss.indexOf(c) >= 0),
   'missing css'
 );
 

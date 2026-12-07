@@ -311,7 +311,46 @@ function parseTerm(st, depth) {
     return;
   }
 
+  /*
+   * 字面量是「连续的普通字符合并成一段」的（界面更好读），但量词只作用于
+   * **紧挨着它的那一个字符**：`ab*` 是「a」然后「b 重复」，不是「ab 重复」。
+   *
+   * 合并段直接挂量词会把语义解释错 —— 这是比「不解释」严重得多的错，
+   * 所以这里把最后一个字符拆出来当原子，剩下的留在原节点里。
+   * 只在真的跟着量词时才拆，不加量词的 `com` 仍然是一段。
+   */
+  if (atom.kind === 'literal' && st.i < st.src.length && isQuantifierStart(st.src, st.i)) {
+    const tail = splitLastUnit(st, atom);
+    if (tail) return parseQuantifier(st, depth, tail);
+  }
+
   parseQuantifier(st, depth, atom);
+}
+
+/**
+ * 把合并的字面量段最后一个字符拆成独立节点，返回新节点（拆不了返回 null）。
+ * 普通字面量段里只会出现普通字符（`\` 会终止合并），所以按字符切就够。
+ */
+function splitLastUnit(st, atom) {
+  const tailEnd = atom.end;
+  if (tailEnd - atom.start <= 1) return null;
+  const cut = tailEnd - 1;
+  const src = st.src;
+
+  atom.end = cut;
+  atom.raw = rawOf(src, atom.start, cut);
+  atom.desc = '字面量「' + src.slice(atom.start, cut) + '」';
+
+  const item = {
+    depth: atom.depth,
+    start: cut,
+    end: tailEnd,
+    raw: rawOf(src, cut, tailEnd),
+    desc: '字面量「' + src.slice(cut, tailEnd) + '」',
+    kind: 'literal'
+  };
+  st.items.push(item);
+  return item;
 }
 
 /** 当前位置是不是量词开头（`{` 要额外确认像 `{2}` 而不是字面花括号） */
@@ -559,9 +598,11 @@ function parseAtom(st, depth) {
     return false;
   }
 
-  /* 字面量（连续的普通字符合并成一段，界面更好读） */
+  /* 字面量（连续的普通字符合并成一段，界面更好读）
+     `.` 必须排除：它匹配任意字符，不属于「普通字符」。
+     漏掉的话 `a.c` 会被解释成字面量「a.c」，等于告诉用户点号不用转义。 */
   let end = at;
-  while (end < src.length && !/[\\([*+?{^$|)\]}]/.test(src[end])) end++;
+  while (end < src.length && !/[.(\\[*+?{^$|)\]}]/.test(src[end])) end++;
   if (end === at) end = at + 1;
   st.i = end;
 
@@ -1213,6 +1254,611 @@ function checkSyntax(src, dialect) {
 /**
  * 完整解释：结构树 + 分组清单 + 危险写法 + 方言提示。
  */
+/* ============================================================
+ * 一句话概述：把逐段解释折成「一句人话」，并算出能确定的长度
+ *
+ * 两条铁律（违反任何一条就宁可不给句子）：
+ *   1. **只折叠，不另解析**。句子完全从 explain 已经产出的节点上长出来，
+ *      不重写一个解析器 —— 两份解析器迟早会不一致，而「句子说错了」
+ *      比「没有句子」更坑人，因为用户会照着句子去相信它。
+ *   2. **长度只有定长才报具体数字**。`\d{9}` 定长、`[3-9]` 定长、
+ *      `a+` 不定长、`(qq|163)` 两支等长才算定长。不确定就写「至少 N 位」，
+ *      绝不为了句子好看而编一个数字出来 —— 长度正是这类手误的照妖镜。
+ * ============================================================ */
+
+/** 字符类简写的「量词单位」 */
+const CLASS_UNIT = Object.freeze({
+  '\\d': '数字',
+  '\\D': '非数字字符',
+  '\\w': '单词字符',
+  '\\W': '非单词字符',
+  '\\s': '空白字符',
+  '\\S': '非空白字符',
+  '.': '任意字符'
+});
+
+/**
+ * 把平铺节点折成 term 树。
+ *
+ * 解析器把量词当成**兄弟节点**压栈（`{9}` 的 desc 自己写着「前面的「\d」」），
+ * 所以拼句子必须先折叠：`原子 + 紧随其后的量词` = 一个短语。
+ * 分组是特例：组本身在 depth d，组内子项在 d+1，组后面跟的量词又回到 d。
+ */
+function foldTerms(items) {
+  let i = 0;
+  function level(depth) {
+    const branches = [[]];
+    while (i < items.length) {
+      const it = items[i];
+      if (it.depth < depth) break;
+      if (it.depth > depth) {
+        /* 防呆：结构异常时跳过，别让整个解释崩掉 */
+        i++;
+        continue;
+      }
+      if (it.kind === 'alt') {
+        i++;
+        branches.push([]);
+        continue;
+      }
+      if (it.kind === 'quantifier') {
+        /* 没有原子可挂（语法错时会出现），直接丢掉 */
+        i++;
+        continue;
+      }
+      const node = { item: it, quant: null, branches: null };
+      i++;
+      if (it.kind === 'group') node.branches = level(depth + 1).branches;
+      while (i < items.length && items[i].depth === depth && items[i].kind === 'quantifier') {
+        node.quant = items[i];
+        i++;
+      }
+      branches[branches.length - 1].push(node);
+    }
+    return { branches };
+  }
+  return level(0).branches;
+}
+
+/** 量词的下界/上界；上界 Infinity 表示不限 */
+function quantBounds(raw) {
+  let s = String(raw || '');
+  if (s.length > 1 && (s[0] === '*' || s[0] === '+' || s[0] === '?')) s = s[0];
+  if (s === '*') return { min: 0, max: Infinity };
+  if (s === '+') return { min: 1, max: Infinity };
+  if (s === '?') return { min: 0, max: 1 };
+  const m = /^\{(\d+)(?:,(\d*))?\}/.exec(s);
+  if (m) {
+    const a = parseInt(m[1], 10);
+    if (m[2] === undefined) return { min: a, max: a };
+    return { min: a, max: m[2] === '' ? Infinity : parseInt(m[2], 10) };
+  }
+  return { min: 0, max: Infinity };
+}
+
+/**
+ * 字面量真正占几个字符（`\.` 占 1 个，不是 2 个）。
+ * 返回 -1 表示「不知道」—— 节点 raw 超过 40 字符会被截断成 `…`，
+ * 这时候宁可报不知道，也不能按源码长度瞎算。
+ */
+function literalLength(raw) {
+  if (!raw) return 0;
+  let n = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === '…') return -1;
+    if (c === '\\') {
+      const rest = raw.slice(i + 1);
+      if (/^u[0-9a-fA-F]{4}/.test(rest)) {
+        i += 5;
+        n++;
+        continue;
+      }
+      if (/^x[0-9a-fA-F]{2}/.test(rest)) {
+        i += 3;
+        n++;
+        continue;
+      }
+      i += 1;
+      n++;
+      continue;
+    }
+    n++;
+  }
+  return n;
+}
+
+function addLen(a, b) {
+  return {
+    min: a.min + b.min,
+    max: a.max === Infinity || b.max === Infinity ? Infinity : a.max + b.max
+  };
+}
+
+function sequenceLength(nodes) {
+  let len = { min: 0, max: 0 };
+  for (const n of nodes) len = addLen(len, termLength(n));
+  return len;
+}
+
+function branchesLength(branches) {
+  if (!branches || !branches.length) return { min: 0, max: 0 };
+  let min = Infinity;
+  let max = 0;
+  for (const br of branches) {
+    const l = sequenceLength(br);
+    if (l.min < min) min = l.min;
+    if (l.max > max) max = l.max;
+  }
+  return { min: min === Infinity ? 0 : min, max };
+}
+
+function termLength(node) {
+  const it = node.item;
+  let base;
+  if (it.kind === 'anchor' || it.kind === 'noop' || it.kind === 'flags' || it.kind === 'ignored') {
+    base = { min: 0, max: 0 };
+  } else if (it.kind === 'literal') {
+    const n = literalLength(it.raw);
+    base = n < 0 ? { min: 0, max: Infinity } : { min: n, max: n };
+  } else if (it.kind === 'char' || it.kind === 'charclass' || it.kind === 'class' || it.kind === 'any') {
+    base = { min: 1, max: 1 };
+  } else if (it.kind === 'group') {
+    base = branchesLength(node.branches);
+  } else {
+    /* quoted（\Q…\E）/ backref（\1）/ 其它未知构造：长度真的算不出来 */
+    base = { min: 0, max: Infinity };
+  }
+
+  if (!node.quant) return base;
+  const q = quantBounds(node.quant.raw);
+  if (q.max === 0) return { min: 0, max: 0 };
+  const max = base.max === Infinity || q.max === Infinity ? Infinity : base.max * q.max;
+  return { min: base.min * q.min, max };
+}
+
+/** 句子开头的长度交代 */
+function lenTextOf(len) {
+  if (!len) return '长度不定';
+  if (len.min === len.max) return '整串 ' + len.min + ' 位';
+  if (len.max === Infinity) return len.min > 0 ? '整串至少 ' + len.min + ' 位' : '整串长度不定';
+  return '整串 ' + len.min + ' 到 ' + len.max + ' 位';
+}
+
+/** 字面量在句子里怎么念：`\.` 读作 `.`，其余原样 */
+function litOf(raw) {
+  return String(raw || '').replace(/\\([^a-zA-Z0-9])/g, '$1');
+}
+
+/** 看不见的字符说名字，否则句子里会出现一个莫名其妙的空格 */
+const LIT_NAMES = { ' ': '空格', '\t': '制表符', '\n': '换行', '\r': '回车' };
+
+/** 相邻的单字面量合成一个词：`\.com` → 「.com」 */
+function mergeLiterals(terms) {
+  const out = [];
+  for (const t of terms) {
+    const prev = out[out.length - 1];
+    if (prev && prev.lit && t.lit && !LIT_NAMES[prev.lit] && !LIT_NAMES[t.lit]) {
+      prev.lit += t.lit;
+      prev.text = '「' + prev.lit + '」';
+      prev.end = t.end;
+      continue;
+    }
+    out.push(t);
+  }
+  return out;
+}
+
+/** 字符集合 `[3-9]` → `3~9`；`[a-z0-9_]` → `a-z、0-9、_`。认不出来就返回空串，交回 desc，不猜 */
+function charClassCore(raw) {
+  const s = String(raw || '');
+  if (s.length < 3 || s[0] !== '[' || s[s.length - 1] !== ']') return '';
+  let body = s.slice(1, -1);
+  let neg = false;
+  if (body[0] === '^') {
+    neg = true;
+    body = body.slice(1);
+  }
+  /* 先把 \uXXXX / \xHH 还原成真实字符：`[\u4e00-\u9fa5]` 这种中文范围很常见，
+     不还原就会被当成「字面量 u、4、e、0、0」念出来 —— 那是纯误导 */
+  body = body
+    .replace(/\\u([0-9a-fA-F]{4})/g, (m, h) => String.fromCharCode(parseInt(h, 16)))
+    .replace(/\\x([0-9a-fA-F]{2})/g, (m, h) => String.fromCharCode(parseInt(h, 16)));
+  const out = [];
+  let i = 0;
+  while (i < body.length) {
+    const c = body[i];
+    if (c === '\\') {
+      const n = body[i + 1];
+      if (n === undefined) return '';
+      if (CLASS_UNIT['\\' + n]) {
+        out.push(CLASS_UNIT['\\' + n]);
+        i += 2;
+        continue;
+      }
+      if (/[a-zA-Z0-9]/.test(n)) return ''; /* \p{…} / \xHH 之类，不猜 */
+      out.push(n);
+      i += 2;
+      continue;
+    }
+    if (body[i + 1] === '-' && body[i + 2] !== undefined) {
+      out.push(body[i] + '~' + body[i + 2]);
+      i += 3;
+      continue;
+    }
+    out.push(body[i]);
+    i++;
+  }
+  /* 认得出来的常用范围就说名字：`[\u4e00-\u9fa5]` 说「汉字」比说「一~龥」像人话 */
+  if (out.length === 1 && (out[0] === '\u4e00~\u9fa5' || out[0] === '\u4e00~\u9fff')) {
+    return (neg ? '不是 ' : '') + '汉字';
+  }
+  return (neg ? '不是 ' : '') + out.join('、');
+}
+
+/** 汉字后面紧跟数字/字母时补一个空格，否则「接着是3 个数字」会黏在一起 */
+function sp(text) {
+  return /^[0-9A-Za-z]/.test(String(text || '')) ? ' ' : '';
+}
+
+/** 量词 → 数量说法 */
+function countOf(q) {
+  if (!q) return null;
+  const b = quantBounds(q.raw);
+  if (b.min === b.max && b.max !== Infinity) return { kind: 'exact', n: b.min };
+  if (b.max === Infinity && b.min === 0) return { kind: 'star' };
+  if (b.max === Infinity && b.min === 1) return { kind: 'plus' };
+  if (b.max === Infinity) return { kind: 'atleast', n: b.min };
+  if (b.min === 0 && b.max === 1) return { kind: 'maybe' };
+  return { kind: 'range', a: b.min, b: b.max };
+}
+
+/** 数量 + 单位 → 短语，例如 (exact 9, '数字') → '9 个数字' */
+function measured(count, unit) {
+  if (!count) return unit;
+  const g = sp(unit);
+  switch (count.kind) {
+    case 'exact':
+      return count.n + ' 个' + g + unit;
+    case 'plus':
+      return '一个或多个' + g + unit;
+    case 'star':
+      return '任意个' + g + unit;
+    case 'atleast':
+      return '至少 ' + count.n + ' 个' + g + unit;
+    case 'maybe':
+      return '可有可无的' + g + unit;
+    case 'range':
+      return count.a + ' 到 ' + count.b + ' 个' + g + unit;
+    default:
+      return unit;
+  }
+}
+
+/** 分组的数量说法（「组」不是普通量词单位，单独处理） */
+function measuredGroups(count, inner) {
+  if (!count) return inner ? '（' + inner + '）' : '（空组）';
+  const body = inner ? '（' + inner + '）' : '（空组）';
+  switch (count.kind) {
+    case 'exact':
+      return count.n + ' 组' + body;
+    case 'plus':
+      return '一组或多组' + body;
+    case 'star':
+      return '任意组' + body;
+    case 'atleast':
+      return '至少 ' + count.n + ' 组' + body;
+    case 'maybe':
+      return '可有可无的一组' + body;
+    case 'range':
+      return count.a + ' 到 ' + count.b + ' 组' + body;
+    default:
+      return body;
+  }
+}
+
+/* 一句话里的连接词。句子读起来像「A，接着是 B，接着是 C」 */
+const JOIN = '，接着是';
+
+/**
+ * 生成一个 term 的短语片段。
+ * @returns {{text:string, at:number|null, end:number|null}}
+ */
+function termPhrase(node) {
+  const it = node.item;
+  const at = it.start;
+  /* 点击短语要高亮的范围：有量词就带上量词（`\d{9}` 一起亮） */
+  const end = node.quant ? node.quant.end : it.end;
+  const count = countOf(node.quant);
+
+  if (it.kind === 'anchor') {
+    if (it.raw === '^') return { text: '从头开始', at, end };
+    if (it.raw === '$') return { text: '到结尾为止', at, end };
+    return { text: it.desc, at, end };
+  }
+  if (it.kind === 'noop' || it.kind === 'flags' || it.kind === 'ignored') {
+    return { text: '', at: null, end: null };
+  }
+  if (it.kind === 'literal' || it.kind === 'char') {
+    const lit = litOf(it.raw);
+    /* 空格/换行这类看不见的字符直接说名字，比「「 」」好读 */
+    const shown = LIT_NAMES[lit] || '「' + lit + '」';
+    if (count) return { text: measured(count, shown), at, end };
+    /* lit 留给 mergeLiterals：`\.com` 要合成一个「.com」，不是「.」「com」两截 */
+    return { text: shown, at, end, lit };
+  }
+  if (it.kind === 'charclass') {
+    const core = charClassCore(it.raw);
+    if (!core) {
+      /* 认不出来就老实按 desc 念，不硬翻 */
+      return { text: it.desc, at, end };
+    }
+    /* 「汉字」这种已经是一个完整单位的，直接当单位用，别再说「汉字 中的字符」 */
+    if (core === '汉字') {
+      return { text: count ? measured(count, '汉字') : '一个汉字', at, end };
+    }
+    const one = core.indexOf('不是 ') === 0 ? core + ' 的任意一个字符' : core + ' 中的一个字符';
+    const unit = core.indexOf('不是 ') === 0 ? core + ' 的字符' : core + ' 中的字符';
+    return { text: count ? measured(count, unit) : one, at, end };
+  }
+  if (it.kind === 'class') {
+    const unit = CLASS_UNIT[it.raw] || '字符';
+    return { text: count ? measured(count, unit) : '一个' + unit, at, end };
+  }
+  if (it.kind === 'any') {
+    return { text: count ? measured(count, '任意字符') : it.desc, at, end };
+  }
+  if (it.kind === 'group') {
+    const inner = groupInner(node);
+    return { text: measuredGroups(count, inner), at, end };
+  }
+  /* quoted / backref / 其它：用已经写好的 desc，不自己编 */
+  return { text: it.desc, at, end };
+}
+
+/** 组内多支用「或者」连；单支用顿号把片段串起来（组内不用「接着是」，太啰嗦） */
+function groupInner(node) {
+  const branches = node.branches || [];
+  const texts = branches
+    .map((br) =>
+      sequenceParts(br)
+        .map((p) => p.text)
+        /* 括号里不要「，接着是」——用顿号串，读起来才像一句话里的一个成分 */
+        .filter((t) => !/^，(接着是|再是|然后是|最后是)/.test(t))
+        .map((t) => t.replace(/^，/, ''))
+        .join('、')
+    )
+    .filter((t) => t !== '');
+  if (!texts.length) return '';
+  if (texts.length === 1) return texts[0];
+  /* 两侧都是英文数字才加空格：「cat 或者 dog」要空格，「「qq」或者「163」」不要 */
+  let out = texts[0];
+  for (let i = 1; i < texts.length; i++) {
+    const a = out[out.length - 1];
+    const b = texts[i][0];
+    out += (/[A-Za-z0-9]/.test(a) && /[A-Za-z0-9]/.test(b) ? ' 或者 ' : '或者') + texts[i];
+  }
+  return out;
+}
+
+/**
+ * 句子里的连接词。**不能一路「接着是」**，那样读起来像逐段翻译。
+ * 三段以内各用不同词，再长就循环，最后一段固定用「最后是」。
+ */
+const CONNECTORS = ['，接着是', '，再是', '，然后是'];
+
+/**
+ * 一个序列（可能有多个 term）→ 片段数组。
+ * `^` / `$` 单独抽出来，让句子能以「以 X 开头」「到结尾为止」收尾，
+ * 而不是干巴巴念「从头开始，接着是…」。
+ */
+function sequenceParts(nodes) {
+  const segs = [];
+  let startAnchored = false;
+  let endAnchored = false;
+  const terms = [];
+
+  for (const node of nodes) {
+    if (node.item.kind === 'anchor' && node.item.raw === '^' && !terms.length) {
+      startAnchored = true;
+      continue;
+    }
+    if (node.item.kind === 'anchor' && node.item.raw === '$' && !node.quant) {
+      endAnchored = true;
+      continue;
+    }
+    const p = termPhrase(node);
+    if (p.text) terms.push(p);
+  }
+
+  const merged = mergeLiterals(terms);
+
+  merged.forEach((t, i) => {
+    const first = i === 0;
+    if (first) {
+      /* 第一段不带连接词；有 `^` 就说清「以它开头」 */
+      segs.push({
+        text: startAnchored ? '以' + sp(t.text) + t.text + '开头' : t.text,
+        at: t.at,
+        end: t.end
+      });
+      return;
+    }
+    const last = i === merged.length - 1;
+    const conn = last ? '，最后是' : CONNECTORS[(i - 1) % CONNECTORS.length];
+    segs.push({ text: conn + sp(t.text), at: null, end: null });
+    segs.push({ text: t.text, at: t.at, end: t.end });
+  });
+
+  if (endAnchored) segs.push({ text: '，到结尾为止', at: null, end: null });
+  return segs;
+}
+
+/**
+ * 把整条正则概述成一句人话。
+ *
+ * @returns {{text:string, segments:Array<{text:string,at:number|null,end:number|null}>,
+ *            length:{min:number,max:number}, lengthText:string}|null}
+ */
+function buildSentence(st) {
+  if (!st || st.stop || !st.items.length) return null;
+  const branches = foldTerms(st.items);
+  /* 顶层有分支（`a|b`）：句子得说「要么…要么…」，不能糊成一句 */
+  let segs = [];
+  if (branches.length === 1) {
+    segs = sequenceParts(branches[0]);
+  } else {
+    const alts = branches.map((br) => sequenceParts(br).map((p) => p.text).join(''));
+    const text = '以下之一：' + alts.join('；或者：');
+    segs = [{ text, at: st.items.length ? st.items[0].start : null, end: null }];
+  }
+  if (!segs.length) return null;
+
+  const length = branchesLength(branches);
+  const head = { text: lenTextOf(length) + '：', at: null, end: null };
+  segs = [head].concat(segs);
+  segs.push({ text: '。', at: null, end: null });
+
+  return {
+    text: segs.map((s) => s.text).join(''),
+    segments: segs.filter((s) => s.text !== ''),
+    length,
+    lengthText: lenTextOf(length)
+  };
+}
+
+/* ------------------------------------------------------------------ *
+ * 口语档（实验）：整串定长、且每一段都能说准位置时，改用「第几位」说话。
+ * 只要有一处说不准（变长、分组、反向引用、中间夹锚点）就返回 null，
+ * 由调用方退回逐段版 —— 退化的判断集中写在这里，不散到 UI 里。
+ * 段数/长度也设上限：日志时间那种 21 位 12 段的，逐段版反而更好读。
+ * ------------------------------------------------------------------ */
+const CASUAL_MAX_TERMS = 6;
+const CASUAL_MAX_LEN = 20;
+
+/** 一个片段怎么念。数量不念：位置短语里已经带了「前 4 位」「最后 9 位」 */
+function casualUnitText(u, n) {
+  if (u.kind === 'lit') {
+    const shown = u.name ? u.name : '「' + u.lit + '」';
+    return n > 1 ? n + ' 个' + shown : shown;
+  }
+  if (u.kind === 'set') return n > 1 ? u.core + ' 中的字符' : u.core + ' 之一';
+  return u.name;
+}
+
+/**
+ * 口语档句子。返回 null 表示「这一段说不准」，调用方用 buildSentence 兜底。
+ * @param {Array<Array<object>>} branches foldTerms() 的结果
+ */
+function casualSentence(branches) {
+  if (!branches || branches.length !== 1) return null;
+  const terms = branches[0];
+  if (!terms || !terms.length) return null;
+
+  /* 首尾锚点不影响位置；中间的锚点会让后面所有位置算不准，直接退回 */
+  let from = 0;
+  let to = terms.length;
+  if (terms[0] && terms[0].item.kind === 'anchor' && terms[0].item.raw === '^') from = 1;
+  if (to - 1 >= from && terms[to - 1].item.kind === 'anchor' && terms[to - 1].item.raw === '$') to -= 1;
+
+  const body = terms.slice(from, to);
+  if (!body.length || body.length > CASUAL_MAX_TERMS) return null;
+
+  const units = [];
+  for (const t of body) {
+    const kind = t.item.kind;
+    if (kind === 'anchor' || kind === 'noop' || kind === 'flags' || kind === 'ignored') return null;
+
+    let n = 1;
+    if (t.quant) {
+      const q = quantBounds(t.quant.raw);
+      if (q.max === Infinity || q.min !== q.max) return null;
+      n = q.min;
+    }
+    if (n === 0) continue;
+
+    const at = t.item.start;
+    const end = t.quant ? t.quant.end : t.item.end;
+
+    if (kind === 'literal' || kind === 'char') {
+      const lit = litOf(t.item.raw);
+      const name = LIT_NAMES[lit] || null;
+      units.push({ kind: 'lit', lit: name ? null : lit, name, len: n, at, end });
+      continue;
+    }
+    if (kind === 'charclass') {
+      const core = charClassCore(t.item.raw);
+      if (!core) return null;
+      if (core === '汉字') units.push({ kind: 'unit', name: '汉字', len: n, at, end });
+      else units.push({ kind: 'set', core, len: n, at, end });
+      continue;
+    }
+    if (kind === 'class' || kind === 'any') {
+      const key = kind === 'any' ? '.' : t.item.raw;
+      units.push({ kind: 'unit', name: CLASS_UNIT[key] || '字符', len: n, at, end });
+      continue;
+    }
+    /* 分组 / 反向引用 / \Q…\E / 其它：位置说不准，交给逐段版 */
+    return null;
+  }
+  if (!units.length) return null;
+
+  /* 相邻的字面量合成一个词（`\.` `c` `o` `m` → 「.com」），否则会念成一堆单字 */
+  const merged = [];
+  for (const u of units) {
+    const prev = merged[merged.length - 1];
+    if (prev && prev.kind === 'lit' && u.kind === 'lit' && !prev.name && !u.name && prev.len === 1 && u.len === 1) {
+      prev.lit += u.lit;
+      prev.sp = '';
+      prev.len = 1;
+      prev.end = u.end;
+      continue;
+    }
+    merged.push(u);
+  }
+
+  const total = merged.reduce((sum, u) => sum + u.len, 0);
+  if (total <= 0 || total > CASUAL_MAX_LEN) return null;
+
+  const parts = [];
+  let pos = 1;
+  for (const u of merged) {
+    const n = u.len;
+    const at = pos;
+    const stop = pos + n - 1;
+    const text = casualUnitText(u, n);
+    const isFirst = at === 1;
+    const isLast = stop === total;
+    let seg;
+    if (isFirst && isLast) {
+      /* 整串就这一段：句首已经说了「整串 N 位」，这里别再重复一遍 */
+      seg = n === 1 ? '就是' + text : '全是' + text;
+    } else if (isFirst) {
+      seg = n === 1 ? '以' + text + '开头' : '前 ' + n + ' 位是' + sp(text) + text;
+    } else if (isLast) {
+      seg = n === 1 ? '最后一位是' + sp(text) + text : '最后 ' + n + ' 位是' + sp(text) + text;
+    } else if (n === 1) {
+      seg = '第 ' + at + ' 位是' + sp(text) + text;
+    } else {
+      seg = '第 ' + at + ' 到 ' + stop + ' 位是' + sp(text) + text;
+    }
+    /* 逗号算进这一段自己的文字里，界面才能「片段的拼起来 = 整句」 */
+    parts.push({ text: (parts.length === 0 ? '' : '，') + seg, at: u.at, end: u.end });
+    pos = stop + 1;
+  }
+  if (pos - 1 !== total) return null;
+
+  const bodyText = parts.map((p) => p.text).join('');
+  const head = { text: '整串 ' + total + ' 位：', at: null, end: null };
+  return {
+    text: head.text + bodyText + '。',
+    /* 句首的「整串 N 位：」和收尾的「。」也放进 segments，跟 buildSentence 保持一致 */
+    segments: [head].concat(parts, [{ text: '。', at: null, end: null }]),
+    length: { min: total, max: total },
+    lengthText: '整串 ' + total + ' 位'
+  };
+}
+
 function explain(src, dialect) {
   const dia = dialect || DEFAULT_DIALECT;
   const text = String(src == null ? '' : src);
@@ -1246,7 +1892,18 @@ function explain(src, dialect) {
     /** JS 没有的构造 */
     javaOnly: st.javaOnly,
     /** 需要 u 标志才能被 JS 跑 */
-    needUnicode: st.needUnicode
+    needUnicode: st.needUnicode,
+    /**
+     * 一句话概述 + 能确定的长度。
+     * `segments` 给界面点选用：点哪一段就高亮正则里对应的那几个字符。
+     * 语法错（ok=false）时是 null —— 错的式子不配有一句读起来很顺的话。
+     */
+    sentence: st.stop ? null : buildSentence(st),
+    /**
+     * 口语档（实验）：整串定长时用「第几位」说话，读起来更像人话。
+     * 说不准就是 null —— 界面必须用 `sentence` 兜底，不许空着。
+     */
+    sentenceCasual: st.stop ? null : casualSentence(foldTerms(st.items))
   };
 }
 
@@ -1469,5 +2126,6 @@ module.exports = {
   explainNoMatch,
   captureSnippets,
   flagList,
-  locate
+  locate,
+  casualSentence
 };

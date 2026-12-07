@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { Input, Button, Space, Tag, Checkbox, Tooltip } from 'antd';
 import { CopyOutlined } from '@ant-design/icons';
 import api from '../api';
@@ -33,6 +33,16 @@ const EXAMPLES: Array<{ label: string; src: string }> = [
   { label: '中文姓名', src: '^[\\u4e00-\\u9fa5]{2,4}$' }
 ];
 
+/**
+ * 示例旁边那个「几位」必须由引擎算，不能手写。
+ * 手写过一次就出过事：`^1[3-9]\\d{9}$` 明明是 11 位，被当成 12 位。
+ * 现在改哪个数字，这格立刻跟着变，数错一眼能看见。
+ */
+const EXAMPLES_WITH_LEN = EXAMPLES.map((e) => {
+  const s = explain(e.src, DEFAULT_DIALECT).sentence;
+  return { ...e, len: s ? s.lengthText.replace(/^整串\s*/, '') : '' };
+});
+
 export default function RegexTool() {
   const [src, setSrc] = useState('');
   const [flags, setFlags] = useState<string[]>([]);
@@ -42,6 +52,18 @@ export default function RegexTool() {
    * 之前示例区只在输入框为空时出现，点了就再也回不去 —— 用户要的就是能退回来。
    */
   const [prevSrc, setPrevSrc] = useState<string | null>(null);
+
+  /**
+   * 点「一句话概述」里某个片段时，把下面「逐段解释」对应的那一行闪一下。
+   * 用 `at`（在正则里的起始下标）对齐，**不用序号** —— 序号会因为嵌套、量词拆分而错位。
+   */
+  const [hlAt, setHlAt] = useState<number | null>(null);
+  const hlTimer = useRef<number | null>(null);
+  const flashAt = (at: number) => {
+    setHlAt(at);
+    if (hlTimer.current) window.clearTimeout(hlTimer.current);
+    hlTimer.current = window.setTimeout(() => setHlAt(null), 1600);
+  };
 
   const flagStr = useMemo(() => flags.slice().sort().join(''), [flags]);
 
@@ -70,6 +92,19 @@ export default function RegexTool() {
   /* 解释与检查都只用 java 方言 */
   const ex = useMemo(() => explain(src, DEFAULT_DIALECT), [src]);
   const syntax = useMemo(() => checkSyntax(src, DEFAULT_DIALECT), [src]);
+
+  /**
+   * 一句话概述的两种说法：
+   *   casual（口语）：整串定长时按位置说，「第 2 位是 3~9 之一」——更像人话；
+   *   step（逐段）：按正则里出现的先后说，「接着是…再是…」——对复杂式子更清楚。
+   *
+   * `explain()` 只在能说准位置时才给 casual，给不出就是 null。
+   * 所以默认用 casual，拿不到自动落到 step；**两版都在时留个开关让用户自己切**。
+   */
+  const [sentMode, setSentMode] = useState<'casual' | 'step'>('casual');
+  const casualSentence = (ex as any).sentenceCasual;
+  const canToggle = !!(casualSentence && ex.sentence);
+  const sent = sentMode === 'casual' && casualSentence ? casualSentence : ex.sentence;
   const runnable = useMemo(() => (src ? toJsRun(src, flagStr) : null), [src, flagStr]);
   const run = useMemo(() => {
     if (!text || !runnable || !runnable.ok) return null;
@@ -153,9 +188,10 @@ export default function RegexTool() {
         {/* 示例常驻：之前只在空输入时出现，点一下就再也回不去 */}
         <Space wrap size={6} className="reg-examples">
           <span className="reg-examples-label">示例</span>
-          {EXAMPLES.map((e) => (
+          {EXAMPLES_WITH_LEN.map((e) => (
             <Button key={e.label} size="small" onClick={() => applyExample(e)}>
               {e.label}
+              {e.len ? <span className="reg-ex-len">{e.len}</span> : null}
             </Button>
           ))}
           {src ? (
@@ -263,13 +299,57 @@ export default function RegexTool() {
         ) : null}
       </div>
 
-      {/* ---------------- 右：解释树 + 捕获组 ---------------- */}
+      {/* ---------------- 右：一句话概述 + 解释树 + 捕获组 ---------------- */}
       <div className="reg-col">
+        {sent ? (
+          <div className="reg-sentence">
+            <div className="reg-sentence-label">
+              一句话概述
+              {canToggle ? (
+                <span className="reg-mode">
+                  <span
+                    className={'reg-mode-i' + (sentMode === 'casual' ? ' reg-mode-on' : '')}
+                    onClick={() => setSentMode('casual')}
+                  >
+                    口语
+                  </span>
+                  <span
+                    className={'reg-mode-i' + (sentMode === 'step' ? ' reg-mode-on' : '')}
+                    onClick={() => setSentMode('step')}
+                  >
+                    逐段
+                  </span>
+                </span>
+              ) : null}
+              <span className="reg-sentence-tip">点带下划线的片段，可定位到下面那一段</span>
+            </div>
+            <div className="reg-sentence-body">
+              {sent.segments.map((s: any, i: number) =>
+                typeof s.at === 'number' ? (
+                  <span
+                    key={i}
+                    className={'reg-seg' + (hlAt === s.at ? ' reg-seg-on' : '')}
+                    onClick={() => flashAt(s.at)}
+                  >
+                    {s.text}
+                  </span>
+                ) : (
+                  <span key={i}>{s.text}</span>
+                )
+              )}
+            </div>
+          </div>
+        ) : null}
+
         <div className="reg-label">逐段解释</div>
         {ex.ok && ex.nodes.length ? (
           <div className="reg-tree">
             {ex.nodes.map((n: any, i: number) => (
-              <div key={i} className="reg-node" style={{ paddingLeft: n.depth * 14 }}>
+              <div
+                key={i}
+                className={'reg-node' + (hlAt !== null && n.at === hlAt ? ' reg-node-on' : '')}
+                style={{ paddingLeft: n.depth * 14 }}
+              >
                 <code className="reg-raw">{n.raw === '' ? '(空)' : n.raw}</code>
                 <span className="reg-desc">{n.desc}</span>
               </div>
