@@ -1,0 +1,261 @@
+import React, { useMemo, useState } from 'react';
+import { Input, Button, Space, Tag, Checkbox, Tooltip } from 'antd';
+import { CopyOutlined } from '@ant-design/icons';
+import api from '../api';
+import { toast } from '../msg';
+import {
+  DIALECTS,
+  DEFAULT_DIALECT,
+  checkSyntax,
+  explain,
+  toJsRun,
+  runOnText,
+  captureSnippets,
+  flagList
+} from '../../shared/regexExplain';
+
+/**
+ * 正则表达式解释器（工具箱里的那张大卡片）。
+ *
+ * 三条不可让步的规矩：
+ *   1. 只解释 Java 方言。用 JS 引擎去校验 Java 正则会假报错，「假报错」比「不检查」更糟。
+ *   2. 解释是**语法层面**的，不做业务猜测。它不会告诉你「这是在匹配手机号」，
+ *      只会说「这是 1 个数字，重复 11 次」。
+ *   3. 测试区遇到 Java 独有写法（a++、\Q…\E、\p{InGreek}）时**拒绝执行**并说明原因，
+ *      绝不硬跑一个「看着像对、其实语义不同」的结果。
+ */
+
+const EXAMPLES: Array<{ label: string; src: string }> = [
+  { label: '邮箱', src: '^(?<user>[a-z0-9_]{3,16})@(?:qq|163)\\.com$' },
+  { label: '手机号', src: '^1[3-9]\\d{9}$' },
+  { label: '日志时间', src: '\\[(\\d{4}-\\d{2}-\\d{2}) (\\d{2}:\\d{2}:\\d{2})\\]' },
+  { label: '中文姓名', src: '^[\\u4e00-\\u9fa5]{2,4}$' }
+];
+
+export default function RegexTool() {
+  const [src, setSrc] = useState('');
+  const [flags, setFlags] = useState<string[]>([]);
+  const [text, setText] = useState('');
+
+  const flagStr = useMemo(() => flags.slice().sort().join(''), [flags]);
+
+  /* 解释与检查都只用 java 方言 */
+  const ex = useMemo(() => explain(src, DEFAULT_DIALECT), [src]);
+  const syntax = useMemo(() => checkSyntax(src, DEFAULT_DIALECT), [src]);
+  const runnable = useMemo(() => (src ? toJsRun(src, flagStr) : null), [src, flagStr]);
+  const run = useMemo(() => {
+    if (!text || !runnable || !runnable.ok) return null;
+    return runOnText(runnable.source, runnable.jsFlags, text);
+  }, [text, runnable]);
+
+  const caps = useMemo(() => captureSnippets(ex.captures), [ex]);
+  const flagItems = useMemo(() => flagList(), []);
+
+  const copy = async (value: string, label: string) => {
+    if (!value) {
+      toast('没有内容', 'warning');
+      return;
+    }
+    await api.copy(value, false);
+    toast(label);
+  };
+
+  /** 把测试文本按匹配位置切成「普通 / 命中」片段 */
+  const highlighted = useMemo(() => {
+    if (!run || !run.ok || !text) return null;
+    const parts: React.ReactNode[] = [];
+    const hits = run.matches.filter((m) => m.text !== '').sort((a, b) => a.index - b.index);
+    let cursor = 0;
+    hits.forEach((m, i) => {
+      if (m.index < cursor) return;
+      if (m.index > cursor) parts.push(<span key={'t' + i}>{text.slice(cursor, m.index)}</span>);
+      parts.push(
+        <mark key={'m' + i} className="reg-hit">
+          {m.text}
+        </mark>
+      );
+      cursor = m.index + m.text.length;
+    });
+    if (cursor < text.length) parts.push(<span key="tail">{text.slice(cursor)}</span>);
+    return parts;
+  }, [run, text]);
+
+  const dialectLabel = (DIALECTS as any)[DEFAULT_DIALECT]?.label || DEFAULT_DIALECT;
+
+  return (
+    <div className="reg-grid">
+      {/* ---------------- 左：输入 + 语法检查 + 测试区 ---------------- */}
+      <div className="reg-col">
+        <div className="reg-label">
+          正则表达式
+          <Tooltip title="只按 Java（java.util.regex）的规则解释和校验；JS / Python 的方言差异会单独标出来">
+            <Tag style={{ marginLeft: 8, fontSize: 11 }}>{dialectLabel}</Tag>
+          </Tooltip>
+        </div>
+        <Input.TextArea
+          className="code-area"
+          value={src}
+          onChange={(e) => setSrc(e.target.value)}
+          autoSize={{ minRows: 2, maxRows: 6 }}
+          placeholder="把正则粘到这里，不用带两侧的斜杠，例如 ^1[3-9]\d{9}$"
+          spellCheck={false}
+        />
+
+        <div className="reg-label">匹配标志</div>
+        <Checkbox.Group
+          value={flags}
+          onChange={(v) => setFlags(v as string[])}
+          className="reg-flag"
+          options={flagItems.map((f) => ({
+            label: (
+              <Tooltip title={f.desc + (f.js ? '' : '（JS 没有对应物，开了就不跑测试）')}>
+                <span>{f.key}</span>
+              </Tooltip>
+            ),
+            value: f.key
+          }))}
+        />
+
+        {!src ? (
+          <div className="reg-hint">
+            <div>粘一条正则进来，右边会逐层解释它的每一段。</div>
+            <Space wrap size={6} style={{ marginTop: 8 }}>
+              {EXAMPLES.map((e) => (
+                <Button key={e.label} size="small" onClick={() => setSrc(e.src)}>
+                  {e.label}
+                </Button>
+              ))}
+            </Space>
+          </div>
+        ) : syntax.ok ? (
+          <div className="reg-ok">
+            <div className="reg-ok-title">
+              语法没问题
+              {syntax.confidence !== 'full' ? (
+                <Tag color="orange" style={{ marginLeft: 8, fontSize: 11 }}>
+                  有 {syntax.unknown.length} 处没完全识别
+                </Tag>
+              ) : null}
+            </div>
+            <div>
+              共 {ex.nodes.length} 段，{ex.captures.length} 个捕获组
+              {ex.javaOnly.length ? `，其中 ${ex.javaOnly.length} 处是 Java 独有写法` : ''}
+            </div>
+            {syntax.confidence !== 'full' && syntax.unknown.length ? (
+              <ul className="reg-unknown">
+                {syntax.unknown.slice(0, 6).map((u: any, i: number) => (
+                  <li key={i}>
+                    第 {u.charNo} 字符：{u.message || String(u)}
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+          </div>
+        ) : (
+          <div className="reg-err">
+            <div className="reg-err-title">
+              第 {syntax.error.charNo} 个字符：{syntax.error.message}
+            </div>
+            {syntax.error.hint ? <div className="reg-err-hint">提示：{syntax.error.hint}</div> : null}
+            <div className="reg-caret">
+              {syntax.error.context}
+              {'\n'}
+              {syntax.error.caret}
+            </div>
+          </div>
+        )}
+
+        {ex.warnings.length ? (
+          <div className="reg-warn">
+            {ex.warnings.map((w: any, i: number) => (
+              <div key={i}>
+                · 第 {w.index + 1} 字符：{w.message}
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="reg-label">测试区（在本机用 JS 引擎跑，只用来验证匹配效果）</div>
+        <Input.TextArea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          autoSize={{ minRows: 3, maxRows: 8 }}
+          placeholder="粘一段要被匹配的文本，命中的部分会高亮"
+          spellCheck={false}
+        />
+        {runnable && !runnable.ok ? (
+          <div className="reg-blocked">
+            <div className="reg-blocked-title">这条正则不在测试区执行</div>
+            <div>{runnable.reason}</div>
+            <ul className="reg-unknown">
+              {(runnable.details || []).slice(0, 6).map((d: string, i: number) => (
+                <li key={i}>{d}</li>
+              ))}
+            </ul>
+          </div>
+        ) : run && run.ok ? (
+          <>
+            <div className="reg-hits">
+              命中 {run.matches.length} 处{run.truncated ? '（只显示前 500 处）' : ''}
+              {run.matches.length ? '' : ' —— 这段文本里没有匹配'}
+            </div>
+            {text ? <div className="reg-preview">{highlighted}</div> : null}
+          </>
+        ) : null}
+      </div>
+
+      {/* ---------------- 右：解释树 + 捕获组 ---------------- */}
+      <div className="reg-col">
+        <div className="reg-label">逐段解释</div>
+        {ex.ok && ex.nodes.length ? (
+          <div className="reg-tree">
+            {ex.nodes.map((n: any, i: number) => (
+              <div key={i} className="reg-node" style={{ paddingLeft: n.depth * 14 }}>
+                <code className="reg-raw">{n.raw === '' ? '(空)' : n.raw}</code>
+                <span className="reg-desc">{n.desc}</span>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="reg-hint">输入正则后，这里从左到右逐段说明它在做什么。</div>
+        )}
+
+        {caps.length ? (
+          <>
+            <div className="reg-label">捕获组取值代码（直接贴进 Java）</div>
+            <div className="reg-caps">
+              {caps.map((c: any) => {
+                const meta = ex.captures.find((g: any) => g.index === c.index);
+                return (
+                  <div key={c.index} className="reg-cap">
+                    <div className="reg-cap-head">
+                      <span className="reg-cap-label">{c.label}</span>
+                      {meta && meta.brief ? <span className="reg-cap-brief">{meta.brief}</span> : null}
+                    </div>
+                    <div className="reg-cap-row">
+                      <code className="reg-cap-code">{c.code}</code>
+                      <Button
+                        size="small"
+                        type="link"
+                        icon={<CopyOutlined />}
+                        onClick={() => copy(c.code, '已复制取值代码')}
+                      >
+                        复制
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </>
+        ) : null}
+
+        {ex.groups.length > caps.length ? (
+          <div className="reg-hint" style={{ marginTop: 8 }}>
+            另有 {ex.groups.length - caps.length} 个分组不产生取值（非捕获组 / 断言），它们只影响匹配规则。
+          </div>
+        ) : null}
+      </div>
+    </div>
+  );
+}

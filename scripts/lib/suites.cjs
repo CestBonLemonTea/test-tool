@@ -92,6 +92,7 @@ const unit = [
   'test-pin-workspace.cjs',
   'test-record-batch.cjs',
   'test-recycle.cjs',
+  'test-regex-explain.cjs',
   'test-report-archive.cjs',
   'test-rules.cjs',
   'test-runner.cjs',

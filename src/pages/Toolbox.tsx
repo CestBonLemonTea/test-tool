@@ -5,6 +5,7 @@ import dayjs, { Dayjs } from 'dayjs';
 import api from '../api';
 import { toast } from '../msg';
 import { TIME_UNITS, fmtDuration } from '../utils';
+import RegexTool from './RegexTool';
 
 const enc = (s: string) => {
   const bytes = new TextEncoder().encode(s);
@@ -129,7 +130,7 @@ export default function Toolbox() {
       </div>
 
       <div className="tool-grid">
-        <div className="tool-card wide">
+        <div className="tool-card">
           <div className="tool-card-title">时间计算</div>
           <Segmented
             size="small"
@@ -440,12 +441,25 @@ export default function Toolbox() {
           />
         </div>
 
-        <div className="tool-card">
+        {/* 正则工具整行宽：左右两栏（左输入+检查+测试，右解释树+捕获组），
+            塞进单列会挤成一条看不清 */}
+        <div className="tool-card wide">
+          <div className="tool-card-title">
+            正则表达式
+            <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+              解释每一段、检查语法、生成捕获组取值代码
+            </span>
+          </div>
+          <RegexTool />
+        </div>
+
+        <div className="tool-card wide">
           <div className="tool-card-title">说明</div>
           <div className="muted" style={{ fontSize: 12.5, lineHeight: 1.9 }}>
             <div>· 所有换算都在本机完成，不走网络。</div>
             <div>· 哈希在 Electron 主进程用 Node crypto 计算，支持 MD5 / SHA-1 / SHA-256。</div>
             <div>· 随机密码默认 16 位，已排除易混淆字符（0/O、1/l/I）。</div>
+            <div>· 正则工具只按 Java（java.util.regex）方言解释和校验，不做联网、不调模型。</div>
             <div style={{ marginTop: 8 }}>
               <Tag style={{ fontSize: 11 }}>本地</Tag>
               <Tag style={{ fontSize: 11 }}>离线可用</Tag>

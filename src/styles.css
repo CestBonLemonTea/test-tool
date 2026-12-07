@@ -1165,6 +1165,254 @@ body {
   grid-column: 1 / -1;
 }
 
+/* ---------- 正则工具（工具箱里那张整行宽的卡片） ----------
+ * 左右两栏：左边输入 + 检查结果 + 测试区，右边解释树 + 捕获组。
+ * 窄窗口下退回单栏，而不是把两栏硬挤成一条。
+ */
+.reg-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.reg-col {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.reg-label {
+  display: flex;
+  align-items: center;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  margin: 10px 0 5px;
+}
+
+.reg-label:first-child {
+  margin-top: 0;
+}
+
+.reg-flag {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 14px;
+}
+
+.reg-hint {
+  font-size: 12.5px;
+  color: var(--muted);
+  background: var(--bg-subtle);
+  border: 1px dashed var(--line-strong);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-top: 10px;
+  line-height: 1.8;
+}
+
+.reg-ok {
+  font-size: 12.5px;
+  line-height: 1.8;
+  background: var(--success-soft);
+  border: 1px solid var(--success-line);
+  color: var(--success-text);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-top: 10px;
+}
+
+.reg-ok-title {
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+}
+
+.reg-err {
+  font-size: 12.5px;
+  line-height: 1.8;
+  background: var(--danger-soft);
+  border: 1px solid var(--danger-line);
+  color: var(--danger-text);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-top: 10px;
+}
+
+.reg-err-title {
+  font-weight: 600;
+}
+
+.reg-err-hint {
+  margin-top: 4px;
+  opacity: 0.92;
+}
+
+.reg-caret {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  white-space: pre;
+  overflow-x: auto;
+  background: var(--surface);
+  border: 1px solid var(--danger-line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  margin-top: 6px;
+  color: var(--text-body);
+}
+
+.reg-warn {
+  font-size: 12.5px;
+  line-height: 1.8;
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-line);
+  color: var(--warning);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-top: 10px;
+}
+
+.reg-blocked {
+  font-size: 12.5px;
+  line-height: 1.8;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-strong);
+  color: var(--text-body);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-top: 10px;
+}
+
+.reg-blocked-title {
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 2px;
+}
+
+.reg-unknown {
+  margin: 4px 0 0;
+  padding-left: 18px;
+  font-size: 12px;
+}
+
+.reg-hits {
+  font-size: 12.5px;
+  color: var(--muted);
+  margin-top: 8px;
+}
+
+.reg-preview {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Courier New', monospace;
+  font-size: 12.5px;
+  line-height: 1.9;
+  white-space: pre-wrap;
+  word-break: break-all;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  margin-top: 6px;
+  max-height: 200px;
+  overflow: auto;
+}
+
+.reg-hit {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  border-radius: 3px;
+  padding: 0 2px;
+  box-shadow: inset 0 -2px 0 var(--primary-line-strong);
+}
+
+.reg-tree {
+  font-size: 12.5px;
+  line-height: 1.85;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px 10px;
+  max-height: 320px;
+  overflow: auto;
+}
+
+.reg-node {
+  display: flex;
+  gap: 8px;
+  align-items: baseline;
+}
+
+.reg-raw {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  background: var(--fill);
+  border-radius: 4px;
+  padding: 0 5px;
+  color: var(--primary-text);
+  white-space: pre;
+  flex: 0 0 auto;
+}
+
+.reg-desc {
+  color: var(--text-body);
+  min-width: 0;
+}
+
+.reg-caps {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.reg-cap {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 10px;
+  background: var(--surface);
+}
+
+.reg-cap-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reg-cap-label {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.reg-cap-brief {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.reg-cap-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 2px;
+}
+
+.reg-cap-code {
+  font-family: ui-monospace, SFMono-Regular, Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  background: var(--fill);
+  border-radius: 4px;
+  padding: 2px 6px;
+  color: var(--text-body);
+  white-space: pre-wrap;
+  word-break: break-all;
+  min-width: 0;
+}
+
+@media (max-width: 1100px) {
+  .reg-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
 .calc-row {
   display: flex;
   flex-wrap: wrap;
