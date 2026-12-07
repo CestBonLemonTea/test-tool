@@ -36,6 +36,9 @@ import ImportReportModal from './ImportReportModal';
 import CurlImportModal from './CurlImportModal';
 import PageShell from './shell/PageShell';
 import { parseAccounts, AccountRow } from './AccountsEditor';
+import { OverflowTip } from './OverflowTip';
+import { parseElements } from './PageElementsEditor';
+import { rowTipOf } from './rowTips';
 import { ROLE_OPTIONS } from '../../shared/collections';
 import { asArray, fieldOptions, getOptionsSync, loadOptions, OptionsMap } from '../options';
 import { capabilitiesOf, hasHeaderAction, HeaderAction } from '../features/collections/capabilities';
@@ -1293,11 +1296,12 @@ export default function CollectionPage({
       const opt = fieldOptions(f, opts).find((o: any) => o.value === value);
       return <Tag color={opt ? opt.color : 'default'}>{opt ? opt.label || value : value}</Tag>;
     }
-    if (f.type === 'url') return <span className="ellipsis mono muted">{String(value)}</span>;
+    // v0.76.4：长文本一律走 OverflowTip —— 截断了才弹气泡，看得见全文（原来只有原生 title）
+    if (f.type === 'url') return <OverflowTip className="ellipsis mono muted" text={String(value)} />;
     if (f.type === 'secret') return <span className="mono muted">••••••</span>;
     if (f.type === 'datetime') return <span className="muted">{fmtTime(Number(value), true)}</span>;
-    if (f.type === 'link') return <span className="ellipsis">{linkMap[String(value)] || '（已删除）'}</span>;
-    return <span className="ellipsis">{String(value)}</span>;
+    if (f.type === 'link') return <OverflowTip className="ellipsis" text={linkMap[String(value)] || '（已删除）'} />;
+    return <OverflowTip className="ellipsis" text={String(value)} />;
   };
 
   const titleLabel = (conf.fields.find((f: any) => f.key === conf.titleField) || {}).label || '名称';
@@ -1339,9 +1343,30 @@ export default function CollectionPage({
       render: (text: string, r: any) => (
         <div className="title-cell">
           {!noFav && r.favorite ? <StarFilled style={{ color: '#f5b301', fontSize: 12, flex: '0 0 auto' }} /> : null}
-          <span className="t" title={text}>
-            {text}
-          </span>
+          {/*
+            v0.76.4：名称格悬停。
+            集合在 src/components/rowTips.ts 里有摘要 → 弹摘要（正文不在列表里的那些集合）；
+            没有 → OverflowTip（名称真的被截断了才弹）。两种情况都不会挡住点击。
+          */}
+          {(() => {
+            const tip = rowTipOf(conf.key, r.data);
+            if (tip) {
+              return (
+                <Tooltip
+                  title={<span style={{ whiteSpace: 'pre-line', wordBreak: 'break-word' }}>{tip}</span>}
+                  overlayStyle={{ maxWidth: 460 }}
+                  mouseEnterDelay={0.2}
+                >
+                  <span className="t">{text}</span>
+                </Tooltip>
+              );
+            }
+            return (
+              <OverflowTip className="t" text={text}>
+                {text}
+              </OverflowTip>
+            );
+          })()}
           {/*
             关联报告：只有能力里配了字段、且这条记录真的存了目录才显示。
             点它不进详情（行本身可点），所以必须 stopPropagation。

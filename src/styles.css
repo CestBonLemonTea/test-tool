@@ -2874,6 +2874,19 @@ body {
 .accounts-table td.acct-who {
   white-space: nowrap;
 }
+/*
+ * v0.76.4：整格包进 Tooltip（悬停看完整信息）后需要一层内联容器。
+ * 用 flex + width:100%，让下面 40% / 58% 的百分比仍然对着**列宽**算，
+ * 不会因为多包了一层就变成对着内容宽度算（那样两个字段都会被挤窄）。
+ */
+.accounts-table .acct-who-inner {
+  display: flex;
+  align-items: baseline;
+  gap: 0;
+  width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+}
 .accounts-table .acct-label {
   display: inline-block;
   /* 用途通常 2~4 字：给 40%，剩下的留给账号（11 位手机号需要更多） */

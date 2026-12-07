@@ -77,6 +77,7 @@ const unit = [
   'test-jmx-writeback.cjs',
   'test-linebuffer.cjs',
   'test-links.cjs',
+  'test-list-tooltip.cjs',
   'test-locator-mode.cjs',
   'test-locator-refine.cjs',
   'test-snippet-multiline.cjs',

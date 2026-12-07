@@ -241,6 +241,28 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
   // 只读：5 列表格（用途/账号 / 密码 / 角色 / 备注 / 默认）
   if (readOnly) {
     if (!rows.length) return <span className="muted">—</span>;
+    /**
+     * 悬停提示（v0.76.4）：跟「网站管理」列表页账号单元格是同一套写法。
+     *
+     * 为什么加：列表页那格悬停能看清「用途/账号/角色/还有几个」，点进详情反而只有
+     * 浏览器原生 title —— 又慢又没样式，长备注也看不全。用户要求两边一致。
+     *
+     * 密码只报「已填写 / 未填」，绝不把明文塞进提示气泡（截图、录屏都会带出去）。
+     * 账号文字仍然点一下就复制，所以提示里留一行说明，否则新用户不知道能点。
+     */
+    const rowTip = (r: AccountRow) =>
+      [
+        r.label ? `用途：${r.label}` : '',
+        `账号：${r.account || '—'}`,
+        `密码：${r.password ? '已填写（不在这里显示）' : '未填'}`,
+        r.role && r.role.length ? `角色：${r.role.join('、')}` : '',
+        r.note ? `备注：${r.note}` : '',
+        r.tags && r.tags.length ? `标签：${r.tags.join('、')}` : '',
+        r.isDefault ? '默认账号（一键启动时用这个）' : '',
+        '点账号即可复制'
+      ]
+        .filter(Boolean)
+        .join('\n');
     return (
       <table className="jmx-table accounts-table">
         <thead>
@@ -271,30 +293,29 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
           {rows.map((r, i) => (
             <tr key={i}>
               <td className="acct-who">
-                <span className="acct-label" title={r.label || ''}>
-                  {r.label || <span className="muted">—</span>}
-                </span>
-                {r.account ? (
-                  <Tooltip title="点一下复制账号">
-                    <span
-                      className="acct-account mono copyable"
-                      title={r.account}
-                      role="button"
-                      tabIndex={0}
-                      onClick={() => copyAccount(r.account)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' || e.key === ' ') {
-                          e.preventDefault();
-                          copyAccount(r.account);
-                        }
-                      }}
-                    >
-                      {r.account}
-                    </span>
-                  </Tooltip>
-                ) : (
-                  <span className="acct-account mono">—</span>
-                )}
+                <Tooltip title={<span style={{ whiteSpace: 'pre-line' }}>{rowTip(r)}</span>}>
+                  <span className="acct-who-inner">
+                    <span className="acct-label">{r.label || <span className="muted">—</span>}</span>
+                    {r.account ? (
+                      <span
+                        className="acct-account mono copyable"
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => copyAccount(r.account)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            copyAccount(r.account);
+                          }
+                        }}
+                      >
+                        {r.account}
+                      </span>
+                    ) : (
+                      <span className="acct-account mono">—</span>
+                    )}
+                  </span>
+                </Tooltip>
               </td>
               <td>
                 {r.password ? (
