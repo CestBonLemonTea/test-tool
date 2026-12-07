@@ -1562,13 +1562,28 @@ npm install
 node scripts/build.mjs        # 生产构建
 node scripts/build.mjs -- --preview   # 预览构建（含 mock，浏览器可开）
 
-npm test                      # unit 档 72 套件（自检先跑）
+npm test                      # unit 档 75 套件（自检先跑）
 npm run test:env              # env 档 5 套件（需设 4 个目录变量，含 GUI 冒烟）
-npm run test:all              # 全量 77 套件
+npm run test:all              # 全量 80 套件
 npm run test:one -- test-gui-smoke.cjs   # 只跑一个套件（19 路由 + 5 类交互）
 npm run check                 # 只跑提交前自检
 npm run dist:installer        # 打 NSIS 安装包（先跑 npm test，打完自动 verify:asar）
 ```
+
+**打包只用一条命令**（人、AI 都一样）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\pack.ps1 -NoPause
+```
+
+它跑的就是上面那条 `dist:installer` 全链，末尾核对「安装包 = 当前源码」和
+「`latest.yml` 版本 = `package.json` 版本」，不一致就非 0 退出。
+
+**输出目录被别的程序占着怎么办**：`electron-builder` 清 `release\win-unpacked` 时可能删不掉
+`resources\app.asar`（日志尾巴 `⨯ EBUSY: resource busy or locked`），以前只能手工删目录重来。
+现在 `pack.ps1` 只在**日志里真出现 `EBUSY`** 时自动降级：换到系统临时目录重新打包 → 合并回
+`release\` → **再跑一次 `verify:asar`**（不过照样判失败）。测试红、类型错、包内不一致这些
+真问题**不会**被它吞掉。想看正常报错就加 `-SkipFallback`。
 
 **验证安装包**（打完必做，比时间戳可靠）：
 

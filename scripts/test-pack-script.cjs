@@ -73,6 +73,34 @@ check('降级结束清理临时目录', /rmSync\(out, \{ recursive: true, force:
 check('降级支持 nsis（与 pack.ps1 的 dist:installer 一致）', /--target=|'nsis'/.test(fbText) && /nsis/.test(fbText), 'target mismatch');
 check('降级只搬 exe / blockmap / yml（不搬别的进 release 根）', /\\\.\(exe\|blockmap\|yml\)/.test(fbText), 'artifact filter missing');
 
+/* ---------- 6. 占用方「只许读」时的诚实降级（实测踩到） ----------
+ *
+ * 第一版降级默认「被占文件总能就地写」，真跑一次才发现：占用方若以 share=Read
+ * 打开，连 `open(..., 'r+')` 都会被拒（EBUSY），于是整条降级崩在中间 ——
+ * 临时目录白建、安装包搬了一半。所以这一节钉住「写不进去也得说清楚」。
+ */
+const verifyText = fs.readFileSync(path.join(ROOT, 'scripts', 'verify-asar.cjs'), 'utf8');
+
+check(
+  '就地写失败不抛栈（认 EBUSY/EPERM/EACCES 后返回 false）',
+  /e\.code === 'EBUSY' \|\| e\.code === 'EPERM' \|\| e\.code === 'EACCES'/.test(fbText) && /return false;/.test(fbText),
+  '占用方不放行写入时会在中途崩掉'
+);
+check('写不进去的文件记进 stale 列表', /stale\.push\(name\)/.test(fbText), 'stale file not tracked');
+check('写不进去时不拿旧 asar 冒充验收', /stale\.indexOf\('app\.asar'\) >= 0/.test(fbText), 'verifies the stale asar -> false red or false green');
+check('真验「打进安装包的那一份」（TT_ASAR_PATH 透传）', /TT_ASAR_PATH = asarOverride/.test(fbText), 'verify target not redirected');
+check(
+  'verify-asar 认得 TT_ASAR_PATH，且只接受 .asar',
+  /process\.env\.TT_ASAR_PATH/.test(verifyText) && /必须指向 \.asar 文件/.test(verifyText),
+  'override unvalidated -> could silently verify the wrong thing'
+);
+check(
+  '有文件没刷新时必须明说（含「别单独跑 verify:asar」的提醒）',
+  /别单独跑 npm run verify:asar/.test(fbText),
+  'silent partial success'
+);
+check('main 被 try/catch 包住，失败打印一行而不是整段栈', /catch \(e\) \{[\s\S]{0,200}降级\] 失败/.test(fbText), 'raw stack instead of a usable message');
+
 /* ---------- 输出 ---------- */
 let pass = 0;
 for (const r of results) {

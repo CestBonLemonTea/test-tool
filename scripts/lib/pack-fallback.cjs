@@ -79,10 +79,24 @@ function isLocked(file) {
   return false;
 }
 
-/** 用「就地写」覆盖一个被占用的文件：不删、不建，只改内容。 */
+/**
+ * 用「就地写」覆盖一个被占用的文件：不删、不建，只改内容。
+ *
+ * 能不能成**取决于占用方给的共享权限**：如果它是带着 FILE_SHARE_WRITE 打开的
+ * （Node / libuv 的默认行为），这里能写进去；如果它只允许读（share=Read），
+ * 连以写权限 open 都会被拒 —— 那不是我们能绕的，只能如实报出来。
+ *
+ * 返回值：true 覆盖成功 / false 关闭方不许写（调用方负责降级说明）。
+ */
 function overwriteInPlace(destFile, srcFile) {
   const buf = fs.readFileSync(srcFile);
-  const fd = fs.openSync(destFile, 'r+');
+  let fd;
+  try {
+    fd = fs.openSync(destFile, 'r+');
+  } catch (e) {
+    if (e && (e.code === 'EBUSY' || e.code === 'EPERM' || e.code === 'EACCES')) return false;
+    throw e;
+  }
   try {
     fs.ftruncateSync(fd, 0);
     let off = 0;
@@ -93,6 +107,7 @@ function overwriteInPlace(destFile, srcFile) {
   } finally {
     fs.closeSync(fd);
   }
+  return true;
 }
 
 /** 递归拷贝目录，跳过指定的文件名（那些单独就地写）。 */
@@ -121,10 +136,19 @@ function runElectronBuilder(outDir) {
   if (r.status !== 0) fail('electron-builder 退出码 ' + r.status);
 }
 
-function runVerify() {
-  log('跑 verify:asar（安装包 = 当前源码）');
+/**
+ * 跑 verify:asar（安装包 = 当前源码）。
+ *
+ * asarOverride：要验证的 asar 绝对路径。不传就验 release\win-unpacked 里那份。
+ * 只在「release\ 里那份因为被占用没法刷新」时才会传，用来验收真正的产物。
+ */
+function runVerify(asarOverride) {
+  if (asarOverride) log('跑 verify:asar（验的是 ' + path.basename(path.dirname(path.dirname(asarOverride))) + '\\resources\\app.asar）');
+  else log('跑 verify:asar（安装包 = 当前源码）');
   const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
-  const r = spawnSync(npm, ['run', 'verify:asar'], { cwd: ROOT, stdio: 'inherit', shell: process.platform === 'win32' });
+  const env = Object.assign({}, process.env);
+  if (asarOverride) env.TT_ASAR_PATH = asarOverride;
+  const r = spawnSync(npm, ['run', 'verify:asar'], { cwd: ROOT, stdio: 'inherit', env: env, shell: process.platform === 'win32' });
   if (r.error) fail('verify:asar 启动失败：' + r.error.message);
   if (r.status !== 0) fail('verify:asar 未通过（退出码 ' + r.status + '）—— 这次降级没有换来一个可信的安装包');
 }
@@ -160,6 +184,8 @@ function main() {
   log('搬回 release\\win-unpacked（跳过 ' + (locked.size || 0) + ' 个被占文件）');
   copyTree(builtWin, DEST_WIN, locked);
 
+  /* 被占文件就地覆盖；写不进去的记下来，最后要如实告诉人 */
+  const stale = [];
   for (const name of locked) {
     const src = path.join(builtRes, name);
     const dest = path.join(DEST_RES, name);
@@ -167,7 +193,11 @@ function main() {
       log('  包内没有 ' + name + '，保持原样');
       continue;
     }
-    overwriteInPlace(dest, src);
+    if (!overwriteInPlace(dest, src)) {
+      stale.push(name);
+      log('  ' + name + ' 占用方不放行写入 —— release\\ 里这份保持旧内容');
+      continue;
+    }
     const a = sha256(src);
     const b = sha256(dest);
     if (a !== b) fail(name + ' 就地覆盖后 sha256 不一致（' + a.slice(0, 12) + ' vs ' + b.slice(0, 12) + '）');
@@ -184,8 +214,20 @@ function main() {
     log('搬回 ' + ent.name);
   }
 
-  /* ---- 5. 验收（红就是红，不吞） ---- */
-  runVerify();
+  /* ---- 5. 验收（红就是红，不吞） ----
+   *
+   * 如果 release\ 里的 app.asar 没能刷新，就不能拿它来验收（那验的是旧货）。
+   * 这时改成验证「真正被打进安装包的那一份」——临时目录里的那一份 ——
+   * 不是放宽标准，而是把验收对象换成实际产物。
+   */
+  const builtAsar = path.join(builtRes, 'app.asar');
+  if (stale.indexOf('app.asar') >= 0) {
+    if (!fs.existsSync(builtAsar)) fail('临时构建里没有 app.asar，无法验收：' + builtAsar);
+    log('release\\ 里的 app.asar 没刷新，改为验证打进安装包的那一份：' + builtAsar);
+    runVerify(builtAsar);
+  } else {
+    runVerify();
+  }
 
   /* ---- 6. 清临时目录（删不掉不致命） ---- */
   try {
@@ -195,8 +237,22 @@ function main() {
   }
 
   console.log('');
+  if (stale.length) {
+    log('完成：安装包与 latest.yml 已更新，asar 验收也过了（验的是打进安装包的那份）。');
+    log('但要老实说一句：下面这些文件还被别的进程占着，release\\win-unpacked 里仍是旧内容 ——');
+    for (const n of stale) log('    resources\\' + n);
+    log('用完关掉占用它的程序，再删掉 release\\win-unpacked 目录即可（那目录只是打包中间产物）。');
+    log('在那之前别单独跑 npm run verify:asar：它读的是 release\\ 里这份旧的，会红。');
+    process.exit(0);
+  }
   log('完成：release\\win-unpacked 与 release\\*' + targetArg + '* 都已更新，verify:asar 通过。');
   process.exit(0);
 }
 
-main();
+try {
+  main();
+} catch (e) {
+  console.error('');
+  console.error('[降级] 失败：' + (e && e.message ? e.message : String(e)));
+  process.exit(1);
+}

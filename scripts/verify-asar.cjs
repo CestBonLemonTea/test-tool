@@ -25,8 +25,26 @@ const path = require('path');
 const crypto = require('crypto');
 
 const ROOT = path.resolve(__dirname, '..');
+
+/**
+ * 默认验证 release\win-unpacked\resources\app.asar。
+ *
+ * TT_ASAR_PATH 是给「打包降级」用的逃生口（scripts/lib/pack-fallback.cjs）：
+ * 当 release\ 里的 asar 被别的进程咬住、连就地写都写不进去时，安装包只能由
+ * 工作区外那份 worker 目录打出来 —— 那就必须验证**真正打进安装包的那一份**，
+ * 而不是 release\ 里那份旧的。只允许指向 .asar 文件；指错了直接判红，不许静默退回默认值。
+ */
 const ASAR_REL = 'release/win-unpacked/resources/app.asar';
-const ASAR_PATH = path.join(ROOT, 'release', 'win-unpacked', 'resources', 'app.asar');
+const ASAR_OVERRIDE = (process.env.TT_ASAR_PATH || '').trim();
+if (ASAR_OVERRIDE) {
+  const abs = path.resolve(ASAR_OVERRIDE);
+  if (!/\.asar$/i.test(abs)) {
+    console.error('[verify-asar] TT_ASAR_PATH 必须指向 .asar 文件：' + abs);
+    process.exit(2);
+  }
+}
+const ASAR_PATH = ASAR_OVERRIDE ? path.resolve(ASAR_OVERRIDE) : path.join(ROOT, 'release', 'win-unpacked', 'resources', 'app.asar');
+const ASAR_LABEL = ASAR_OVERRIDE ? path.relative(ROOT, ASAR_PATH) || ASAR_PATH : ASAR_REL;
 
 /** 包内路径 → 可 require 的绝对路径（Electron 的 fs 认 asar 路径） */
 const A = (p) => path.join(ASAR_PATH, p.split('/').join(path.sep));
@@ -124,13 +142,13 @@ function releaseEvidence() {
 
 async function main() {
   console.log('===== asar 真实加载验证（发布链路 P0-4）=====');
-  console.log('  asar: ' + ASAR_REL);
+  console.log('  asar: ' + ASAR_LABEL + (ASAR_OVERRIDE ? '  （TT_ASAR_PATH 指定：打包降级时验证真正进安装包的那一份）' : ''));
   console.log('  node: ' + process.version + ' / electron: ' + (process.versions.electron || '（无，不是 Electron 环境）'));
 
   /* ---------- 门 1：产物在不在 ---------- */
   if (!fs.existsSync(ASAR_PATH)) {
     cannotVerify(
-      ['找不到 ' + ASAR_REL + ' —— 还没打出 win-unpacked，asar 无从验证。'].concat(releaseEvidence()),
+      ['找不到 ' + ASAR_LABEL + ' —— 还没打出 win-unpacked，asar 无从验证。'].concat(releaseEvidence()),
       [
         '先打一次 --dir 包（NSIS 在沙箱里内存不够，--dir 可以）：',
         '  $env:ELECTRON_BUILDER_CACHE="D:\\AI_Workspace\\_scratch\\2026-10-28\\builder-cache"',
