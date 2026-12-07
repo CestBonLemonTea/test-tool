@@ -104,6 +104,7 @@ const unit = [
   'test-sniff-browser.cjs',
   'test-sniff-highlight.cjs',
   'test-startup.cjs',
+  'test-table-hover.cjs',
   'test-templates.cjs',
   'test-theme.cjs',
   'test-ui-bricks.cjs',

@@ -2417,6 +2417,18 @@ body {
 .jmx-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
 .jmx-table th { text-align: left; color: var(--text-3); font-weight: 500; padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
 .jmx-table td { padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-faint); }
+/* ---------- 表格行悬停 ---------- */
+/*
+ * 自己写的 <table>（.jmx-table / .tpl-table）原来没有行悬停，鼠标横着扫过去不知道落在哪一行；
+ * 而 antd Table（接口记录、用例索引那些）自带行悬停，于是同一个应用里两种观感。
+ * 这里统一补上，颜色用 --fill（全站 hover 底色），**不写死色值**——5 套主题要跟着变。
+ * 只加在 tbody 上：表头不该跟着亮。
+ * 注意 tpl-table 不是 .jmx-table（模板库抽屉自己那套），两条选择器都得写。
+ */
+.jmx-table tbody tr:hover,
+.tpl-table tbody tr:hover {
+  background: var(--fill);
+}
 .jmx-samplers { display: flex; flex-direction: column; gap: 4px; }
 .jmx-sampler { display: flex; align-items: center; gap: 8px; font-size: var(--fs-sm); padding: 3px 0; }
 .jmx-sampler-off { opacity: 0.45; }
@@ -4588,9 +4600,8 @@ body {
   color: var(--text-body);
   z-index: 1;
 }
-.data-multi-table tbody tr:hover {
-  background: var(--bg-subtle);
-}
+/* 行悬停统一由上面 `.jmx-table tbody tr:hover` 那条管（这里原本单独写死 --bg-subtle，
+   两张表两种底色，已合并） */
 /* ===== 压测报告：按接口统计 ===== */
 .report-labels-title {
   margin-top: var(--sp-3);
