@@ -78,12 +78,33 @@ check(
     (a.params || []).filter((p) => UI_PARAM_TYPES.indexOf(p.type) < 0).map((p) => a.id + '.' + p.key + ':' + p.type)
   )
 );
+/**
+ * 纯注释模板（v0.76.2 起「退出 iframe」就是），语言风格校验要放行。
+ *
+ * 原来的断言是「Java 模板必须以 ; 或 } 收尾」—— 对纯注释来说这条没有意义：
+ * 注释不是语句，没有可分号收尾的东西。但放行不能变成「随便写」，
+ * 所以加了三个约束：必须**两门都是**纯注释（不能一边语句一边注释）、
+ * 注释符要用对（Java `//`、Python `#`）、而且整体仍不许出现分号收尾。
+ */
+const commentOnly = (src, marker) =>
+  String(src)
+    .trim()
+    .split('\n')
+    .every((l) => l.trim().startsWith(marker));
 check(
   '两门语言模板风格不同（Java 语句带分号或块尾 }，Python 不带分号）',
-  UI_ACTIONS.every(
-    (a) => /[;}]\s*$/.test(a.java.trim()) && !a.python.trim().endsWith(';')
-  ),
-  UI_ACTIONS.filter((a) => !/[;}]\s*$/.test(a.java.trim()) || a.python.trim().endsWith(';')).map((a) => a.id)
+  UI_ACTIONS.every((a) => {
+    const jc = commentOnly(a.java, '//');
+    const pc = commentOnly(a.python, '#');
+    if (jc || pc) return jc && pc && !a.python.trim().endsWith(';');
+    return /[;}]\s*$/.test(a.java.trim()) && !a.python.trim().endsWith(';');
+  }),
+  UI_ACTIONS.filter((a) => {
+    const jc = commentOnly(a.java, '//');
+    const pc = commentOnly(a.python, '#');
+    if (jc || pc) return !(jc && pc) || a.python.trim().endsWith(';');
+    return !/[;}]\s*$/.test(a.java.trim()) || a.python.trim().endsWith(';');
+  }).map((a) => a.id)
 );
 
 /** 逐条动作校验模板里的 %key% 都在 params 里定义过（拼写错误在这里现形） */
@@ -1638,6 +1659,56 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
     '异常：非法变量名必须给警告（不静默改写）',
     (badName.warnings || []).some((w) => w.indexOf('不是合法标识符') >= 0),
     badName.warnings
+  );
+
+  /**
+   * 退出 iframe 不能生成赋值语句。
+   *
+   * 原来模板是 `%name% = null;`，两个坑都踩过：
+   *   1. 变量名和「切进 iframe」不一致时（那边 payFrame、这边还用默认 frame）
+   *      → Python 是动态属性还好，Java 得到 `frame = null;` 而 frame 从未声明 → 编译不过，
+   *      而且**不报任何警告**；
+   *   2. 名字对上也是死代码：给局部 FrameLocator 赋 null 什么也不改变。
+   * 所以现在只生成一行注释，真正的作用是让后面的步回到 page 定位。
+   */
+  const frameExitJava = mk('java', frameSteps);
+  check(
+    'iframe（java）：退出不生成 `= null` 赋值',
+    frameExitJava.code.indexOf('= null') < 0,
+    frameExitJava.code
+  );
+  check(
+    'iframe（java）：退出留一行注释说明定位回到 page',
+    frameExitJava.code.indexOf('// 之后的定位回到 page') >= 0,
+    frameExitJava.code
+  );
+  check(
+    'iframe（python）：退出不生成 `= None` 赋值',
+    framePy.code.indexOf('= None') < 0,
+    framePy.code
+  );
+  /* 反向：名字不一致（最容易发生的手滑）也不能再吐出让 Java 编译不过的语句 */
+  const exitMismatch = mk('java', [
+    { actionId: 'frame-enter', params: { selector: 'iframe#pay', name: 'payFrame' } },
+    { actionId: 'frame-exit', params: {} },
+    { actionId: 'click', params: { el: '外层按钮' } }
+  ]);
+  check(
+    '异常：退出 iframe 的变量名不一致，也不生成未声明变量',
+    exitMismatch.code.indexOf('frame = null') < 0 &&
+      exitMismatch.code.indexOf('FrameLocator frame') < 0 &&
+      exitMismatch.code.lastIndexOf('page.locator("#outerBtn")') >= 0,
+    exitMismatch.code
+  );
+  /* 反向：没切进去就退出 —— 流程错，要提示「可以直接删掉」，而不是静默无事发生 */
+  const exitNoEnter = mk('java', [
+    { actionId: 'frame-exit', params: {} },
+    { actionId: 'click', params: { el: '按钮' } }
+  ]);
+  check(
+    '异常：没切进 iframe 就退出 → 给警告',
+    (exitNoEnter.warnings || []).some((w) => w.indexOf('没有「切进 iframe」') >= 0),
+    exitNoEnter.warnings
   );
 
   /* --- 弹窗 --- */

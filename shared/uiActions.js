@@ -85,12 +85,20 @@ const UI_ACTIONS = [
     id: 'frame-exit',
     category: 'nav',
     name: '退出 iframe',
-    desc: '从 iframe 里退出来，后续步骤回到主页面找元素（变量名要和切进去时一致）',
+    desc: '从 iframe 里退出来，后续步骤回到主页面找元素；只生成一行注释，不产生运行代码',
     params: [
-      { key: 'name', type: 'text', required: false, default: 'frame', label: '变量名', placeholder: 'frame' }
+      { key: 'name', type: 'text', required: false, default: 'frame', label: '变量名（只用于注释）', placeholder: 'frame' }
     ],
-    java: '%name% = null;',
-    python: 'self.%name% = None'
+    /*
+     * 这里原来生成的是 `%name% = null;`，有两个问题：
+     *   1. 变量名和「切进 iframe」不一致时（比如那边叫 payFrame、这边没改还用默认 frame），
+     *      Java 会得到 `frame = null;` —— frame 从未声明 → 编译不过，而且不报任何警告；
+     *   2. 名字对上了也是死代码：给局部 FrameLocator 赋 null 不改变任何行为，
+     *      真正的效果是「后面那些步的定位根对象换回 page」，那是生成器的状态，不是运行代码。
+     * 所以改成只留一行注释，把「退回主页面」这件事写进生成结果里给人看。
+     */
+    java: '// 之后的定位回到 page（不再用 %name%）',
+    python: '# 之后的定位回到 self.page（不再用 %name%）'
   },
 
   /* ---------------- 断言 ---------------- */

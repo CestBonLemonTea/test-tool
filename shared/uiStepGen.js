@@ -567,6 +567,18 @@ function generateSteps(o) {
       ctx.frameVar = varName;
       ctx.usesFrame = true;
     } else if (action.id === 'frame-exit') {
+      /*
+       * 退出本身不再生成运行代码（见 uiActions.js 里 frame-exit 的注释），
+       * 真正的作用是把 ctx.frameVar 清掉，让**后面**那些步回到 page 定位。
+       * 这里只提醒一种真实的流程错误：根本没切进去就退出。
+       */
+      if (!ctx.frameVar) {
+        const msg = '没有「切进 iframe」就调了「退出 iframe」：这一步不影响生成结果，可以直接删掉';
+        if (!ctx.warned.has(msg)) {
+          ctx.warned.add(msg);
+          warnings.push(msg);
+        }
+      }
       ctx.frameVar = null;
     }
 

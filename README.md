@@ -598,6 +598,12 @@ where order_no = {{orderNo}} and create_time > {{today}}
 > iframe 那条**只换定位根对象**（`page.xxx` → `payFrame.xxx`），不是重写整条链 ——
 > 重写等于再实现一遍 `locatorModes.js`，那是第二份事实源。
 > POM 模式下切 iframe 会**明确警告**：页面对象自己攥着 `self.page`，它生成的方法套不进 `FrameLocator`。
+>
+> **「退出 iframe」只生成一行注释，不生成赋值语句。** 它原来的模板是 `%name% = null;`，
+> 这里踩过一个真坑：变量名和「切进 iframe」不一致时（那边叫 `payFrame`、这边没改还用默认 `frame`），
+> Java 会得到 `frame = null;` —— `frame` 从未声明 → **编译不过，而且不给任何警告**。
+> 就算名字对上，给局部 `FrameLocator` 赋 `null` 也是死代码：真正起作用的是「后面那些步的定位根对象换回 `page`」，
+> 那是生成器的状态，不是运行代码。所以现在只留注释；另外「没切进去就退出」会给一条「可以直接删掉」的提示。
 
 **「失败截图」开关**（工具条上，默认**关**）：打开后方法体整段包进 `try/catch`，用例失败时先截图到
 `target/screenshots/<用例名>.png` 再往上抛。默认关是因为它是**产物形态**的开关——
