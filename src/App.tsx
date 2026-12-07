@@ -458,7 +458,7 @@ function AppBody({ boot, setBoot }: { boot: any; setBoot: (v: any) => void }) {
     // version 一路从 app:init 递下来：生成物文件头里的「由 X 生成」就是 package.json 那个号，
     // 不让页面自己写死（以前 ConfigPage 写死 '0.74.0'，漂了六个版本没人发现）
     config: () => <ConfigPage version={boot && boot.version} />,
-    data: () => <DataTool />,
+    data: () => <DataTool onNavigate={setRoute} />,
     json: () => <JsonTool />,
     toolbox: () => <Toolbox />
   };

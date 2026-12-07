@@ -246,6 +246,203 @@ function appToolPageLanded(src, key) {
 
 check('App 有 scriptgen 落点（TOOL_KEYS + toolPages）', appToolPageLanded(appSrc, 'scriptgen'), { toolKeys: !!balancedBlock(appSrc, 'const TOOL_KEYS'), toolPages: !!balancedBlock(appSrc, 'const toolPages') });
 
+/* ============================================================
+ * 六、并发场景 / 集合点 / CSV 路径（v0.76.3）
+ * ============================================================ */
+
+const presets = require('../shared/jmxPresets.js');
+const jmxCsv = require('../shared/jmxCsv.js');
+
+/* ---------- 1. 集合点校验 ---------- */
+const syncOff = presets.checkSync({ syncEnabled: false, syncGroupSize: 500, threads: 10 });
+check('集合点：没启用就不提示', syncOff.length === 0, syncOff);
+
+const syncOver = presets.checkSync({ syncEnabled: true, syncGroupSize: 500, threads: 100, syncTimeout: 0 });
+check('集合点：人数 > 线程数 报 error', syncOver.length === 1 && syncOver[0].level === 'error', syncOver);
+check(
+  '集合点：人数 > 线程数 且超时 0 要说「卡住不结束」',
+  /卡住不结束/.test(syncOver[0].text) && /无限等/.test(syncOver[0].text),
+  syncOver[0].text
+);
+
+const syncOverTimeout = presets.checkSync({ syncEnabled: true, syncGroupSize: 500, threads: 100, syncTimeout: 3000 });
+check(
+  '集合点：超时非 0 时不说「卡住」（到点会放行）',
+  !/卡住不结束/.test(syncOverTimeout[0].text),
+  syncOverTimeout[0].text
+);
+
+const syncUnder = presets.checkSync({ syncEnabled: true, syncGroupSize: 300, threads: 500 });
+check(
+  '集合点：人数 < 线程数 报 warn 并算出波数',
+  syncUnder.length === 1 && syncUnder[0].level === 'warn' && /分成 2 波/.test(syncUnder[0].text),
+  syncUnder[0].text
+);
+check('集合点：人数刚好等于线程数不提示', presets.checkSync({ syncEnabled: true, syncGroupSize: 500, threads: 500 }).length === 0);
+
+const syncZero = presets.checkSync({ syncEnabled: true, syncGroupSize: 0, threads: 500 });
+check('集合点：人数 0 报 error', syncZero.length === 1 && syncZero[0].level === 'error', syncZero);
+
+/* ---------- 2. 场景预设 ---------- */
+const st = presets.applyScenario('steady', { threads: 500, loops: 5 });
+check('场景 steady：Ramp-Up 按每秒 50 算', st.threads === 500 && st.rampUp === 10, st);
+check('场景 steady：不用集合点、按循环跑', st.syncEnabled === false && st.duration === 0, st);
+
+const fl = presets.applyScenario('flash', { threads: 500 });
+check('场景 flash：Ramp-Up 归 0 + 开集合点', fl.rampUp === 0 && fl.syncEnabled === true, fl);
+check('场景 flash：集合人数 = 线程数、超时 0', fl.syncGroupSize === 500 && fl.syncTimeout === 0, fl);
+check('场景 flash：只跑一圈', fl.loops === 1, fl);
+
+const sk = presets.applyScenario('soak', { threads: 200, loops: 3 });
+check('场景 soak：持续 300 秒、不用集合点', sk.duration === 300 && sk.syncEnabled === false, sk);
+
+check('场景 custom：返回 null（不动表单）', presets.applyScenario('custom', {}) === null);
+check('场景 未知 key：返回 null', presets.applyScenario('nope', {}) === null);
+
+/* 预设返回的是完整表单值：少一个字段就会让上一个场景的值残留下来 */
+const FULL_KEYS = ['threads', 'rampUp', 'loops', 'duration', 'syncEnabled', 'syncGroupSize', 'syncTimeout'];
+for (const s of presets.SCENARIOS) {
+  const v = presets.applyScenario(s.key, { threads: 100, loops: 2 });
+  const missing = FULL_KEYS.filter((k) => !(k in v));
+  check('场景 ' + s.key + '：返回完整表单值（不残留）', missing.length === 0, missing);
+}
+
+/* ---------- 3. 生成器输出集合点 ---------- */
+const genSync = generateJmx({
+  apis,
+  name: '秒杀计划',
+  threads: 500,
+  rampUp: 0,
+  loops: 1,
+  syncTimer: { groupSize: 500, timeout: 0 }
+});
+check('jmx 带集合点元件', /<SynchronizingTimer /.test(genSync.xml), 'no SynchronizingTimer');
+check('jmx 集合点 testname 是中文名称', /testname="集合点（同步定时器）"/.test(genSync.xml));
+check('jmx 集合点写 groupSize', /<stringProp name="groupSize">500<\/stringProp>/.test(genSync.xml));
+check('jmx 集合点写 timeoutInMs（JMeter 真实属性名）', /<stringProp name="timeoutInMs">0<\/stringProp>/.test(genSync.xml));
+check('jmx 集合点紧跟 hashTree', /<\/SynchronizingTimer>\s*\n\s*<hashTree\/>/.test(genSync.xml));
+
+const genNoSync = generateJmx({ apis, name: '无集合点', threads: 10, rampUp: 1, loops: 1 });
+check('没用集合点就不生成元件', !/SynchronizingTimer/.test(genNoSync.xml));
+check('没用集合点就没有警告', (genNoSync.warnings || []).length === 0, genNoSync.warnings);
+
+const genSyncBad = generateJmx({ apis, name: '凑不满', threads: 100, rampUp: 0, loops: 1, syncTimer: { groupSize: 500, timeout: 0 } });
+check('生成器把「凑不满」写进 warnings', (genSyncBad.warnings || []).some((w) => /凑不满/.test(w)), genSyncBad.warnings);
+
+/* 自己生成的必须能自己解析回来（结构合法性的唯一标准） */
+const parsedSync = parseJmx(genSync.xml, 'C:/tmp/秒杀计划.jmx');
+const syncFound = (parsedSync.syncTimers || [])[0] || {};
+check('集合点能被自己的解析器读回', !parsedSync.parseError && parsedSync.syncTimers.length === 1, parsedSync.parseError);
+check('读回的集合人数正确', String(syncFound.groupSize) === '500', syncFound);
+check('读回的超时正确（读 timeoutInMs 而不是 timeout）', String(syncFound.timeout) === '0', syncFound);
+
+/* ---------- 4. CSV 路径规划 ---------- */
+const pRelative = jmxCsv.planCsvPath('data.csv', 'D:\\proj');
+check('CSV：裸文件名 → relative', pRelative.kind === 'relative' && pRelative.fileName === 'data.csv', pRelative);
+
+const pSame = jmxCsv.planCsvPath('D:\\proj\\data.csv', 'D:\\proj\\');
+check('CSV：和 jmx 同目录 → 只写文件名', pSame.kind === 'same-dir' && pSame.fileName === 'data.csv', pSame);
+
+const pOther = jmxCsv.planCsvPath('D:\\other\\data.csv', 'D:\\proj');
+check('CSV：在别处 → copy 并给出目标路径', pOther.kind === 'copy' && pOther.copyTo === 'D:\\proj\\data.csv', pOther);
+check('CSV：copy 要带一句人话警告', !!pOther.warning && /复制/.test(pOther.warning), pOther.warning);
+
+const pUnc = jmxCsv.planCsvPath('\\\\srv\\share\\a.csv', 'D:\\proj');
+check('CSV：UNC 路径也认作绝对路径', pUnc.kind === 'copy' && pUnc.fileName === 'a.csv', pUnc);
+
+check('CSV：空名字 → none', jmxCsv.planCsvPath('', 'D:\\proj').kind === 'none');
+check('CSV：斜杠混写也认作同一目录', jmxCsv.planCsvPath('D:/proj/data.csv', 'D:\\proj').kind === 'same-dir');
+check('CSV：大小写不同也算同一目录（Windows）', jmxCsv.planCsvPath('D:\\PROJ\\data.csv', 'd:\\proj').kind === 'same-dir');
+
+/* 生成器用 csvDir 把绝对路径改成文件名 */
+const genCsvAbs = generateJmx({
+  apis,
+  name: '带CSV',
+  threads: 10,
+  rampUp: 1,
+  loops: 1,
+  csv: { fileName: 'D:\\other\\phone.csv', variableNames: 'mobile', ignoreFirstLine: true },
+  csvDir: 'D:\\proj'
+});
+check('生成器：CSV 绝对路径改写成文件名', /<stringProp name="filename">phone\.csv<\/stringProp>/.test(genCsvAbs.xml), 'still absolute');
+check('生成器：CSV 被搬走时给警告', (genCsvAbs.warnings || []).some((w) => /复制/.test(w)), genCsvAbs.warnings);
+
+const genCsvNoDir = generateJmx({
+  apis,
+  name: '带CSV-无目录',
+  threads: 10,
+  rampUp: 1,
+  loops: 1,
+  csv: { fileName: 'D:\\other\\phone.csv', variableNames: 'mobile' }
+});
+check('生成器：不知道目录时原样写绝对路径', /phone\.csv/.test(genCsvNoDir.xml));
+check('生成器：知道不知道目录都不改变 CSV 元件存在', /<CSVDataSet /.test(genCsvNoDir.xml));
+
+/* ---------- 5. 表头读取 ---------- */
+const hdr = jmxCsv.readHeaderNames('\uFEFFmobile,password\r\n13800138000,123456');
+check('表头：剥掉 BOM', hdr[0] === 'mobile', hdr);
+check('表头：按逗号切并去空白', hdr.length === 2 && hdr[1] === 'password', hdr);
+check('表头：带引号的列名去引号', jmxCsv.readHeaderNames('"userName","mobile"')[0] === 'userName');
+check('表头：空文件返回空数组', jmxCsv.readHeaderNames('').length === 0);
+
+/* ---------- 6. 接线（源码契约） ---------- */
+const dataToolSrc = fs.readFileSync(path.join(__dirname, '../src/pages/DataTool.tsx'), 'utf8');
+const scriptGenSrc = fs.readFileSync(path.join(__dirname, '../src/pages/ScriptGenPage.tsx'), 'utf8');
+const appSrc2 = fs.readFileSync(path.join(__dirname, '../src/App.tsx'), 'utf8');
+const ipcJmxSrc = fs.readFileSync(path.join(__dirname, '../electron/ipc/ipc-jmx.js'), 'utf8');
+const ipcRecSrc = fs.readFileSync(path.join(__dirname, '../electron/ipc/ipc-records.js'), 'utf8');
+
+check('「测试数据」有「用作压测参数」按钮', /用作压测参数/.test(dataToolSrc));
+/**
+ * 路由是判别联合（`{ type: 'tool', key }`），不是字符串。
+ * 曾经写成 `onNavigate('scriptgen')` —— 类型检查放过了（页面 props 当时是 `(route: string) => void`），
+ * 运行期 `route.type` 是 undefined，直接落到 PageMissing。
+ * 这条断言钉死形状：改动后必须是 `onNavigate({ type: 'tool', key: 'scriptgen' })`。
+ */
+check(
+  '「测试数据」点击后写交接并跳转（路由是 {type,key} 对象，不是裸字符串）',
+  /setCsvHandoff\(/.test(dataToolSrc) && /onNavigate\(\{\s*type:\s*'tool',\s*key:\s*'scriptgen'\s*\}\)/.test(dataToolSrc)
+);
+check('「测试数据」的 onNavigate 用 OnNavigate 类型（不再自造 string 签名）', /onNavigate\?:\s*OnNavigate/.test(dataToolSrc) && /import type \{ OnNavigate \} from '\.\.\/route'/.test(dataToolSrc));
+check('「测试数据」的表头来自后端回包（不再重读文件）', /headers:\s*Array\.isArray\(res\.headers\)/.test(dataToolSrc));
+check('App 给 DataTool 传了 onNavigate', /<DataTool\s+onNavigate=/.test(appSrc2));
+check('mock 的 jmxgenPreview 也返回 warnings（预览模式也能看到警告）', /warnings:\s*issues\.map/.test(fs.readFileSync(path.join(__dirname, '../src/mockApi.ts'), 'utf8')));
+check('「脚本生成」消费 CSV 交接', /takeCsvHandoff\(\)/.test(scriptGenSrc));
+check('「脚本生成」交接时勾上「忽略首行」', /setCsvIgnoreFirst\(true\)/.test(scriptGenSrc));
+check('「脚本生成」有场景预设入口', /SCENARIOS\.map/.test(scriptGenSrc) && /pickScenario\(/.test(scriptGenSrc));
+check('「脚本生成」集合点即时校验（和生成器同一个函数）', /checkSync\(\{\s*syncEnabled/.test(scriptGenSrc));
+check('「脚本生成」把 syncTimer 传给生成通道', /syncTimer:\s*buildSync\(\)/.test(scriptGenSrc));
+check('「脚本生成」显示生成器回来的 warnings', /setGenWarnings\(Array\.isArray\(res\.warnings\)/.test(scriptGenSrc));
+/**
+ * 同一条警告不该并排出现两次。
+ * 集合点凑不满在字段旁已经是红字，生成器又把同一句话写进 warnings —— 两处一模一样的字
+ * 会让人以为是两个问题。所以渲染前按文本做一次去重（就近那条留着）。
+ */
+check(
+  '「脚本生成」渲染 warnings 前按文本去重（不和就近提示重复）',
+  /const shownWarnings = useMemo\(/.test(scriptGenSrc) &&
+    /genWarnings\.filter\(\(w\) => !syncIssues\.some\(\(i\) => i\.text === w\)\)/.test(scriptGenSrc) &&
+    /shownWarnings\.length/.test(scriptGenSrc)
+);
+check('ipc-jmx 保存时复制 CSV 到脚本目录', /fs\.copyFileSync\(csvPlan\.copyFrom, csvPlan\.copyTo\)/.test(ipcJmxSrc));
+check('ipc-jmx 保存结果回报 csvCopiedTo', /csvCopiedTo:/.test(ipcJmxSrc));
+check('ipc-jmx 预览也传 csvDir（预览与保存一致）', /csvDir:\s*String\(payload\.dir/.test(ipcJmxSrc));
+/**
+ * 「先定目录、再生成」的顺序是这次修的核心：反过来的话，只能把 CSV 绝对路径写进 jmx
+ * （因为生成时还不知道脚本会存到哪），换台机器就 FileNotFoundException。
+ * 顺序回归不会报错、只会让路径悄悄变回绝对路径，所以用源码顺序钉住。
+ */
+const saveIdx = ipcJmxSrc.indexOf("handle('jmxgen:save'");
+const dialogIdx = ipcJmxSrc.indexOf('showOpenDialog', saveIdx);
+const genIdx = ipcJmxSrc.indexOf('generateJmx(', saveIdx);
+const copyIdx = ipcJmxSrc.indexOf('copyFileSync', saveIdx);
+check(
+  'ipc-jmx 保存顺序：先定目录 → 再生成 → 再复制 CSV',
+  saveIdx > 0 && dialogIdx > saveIdx && genIdx > dialogIdx && copyIdx > genIdx,
+  { saveIdx, dialogIdx, genIdx, copyIdx }
+);
+check('data:genFile 回包带上表头', /^\s*headers$/m.test(ipcRecSrc) && /^\s*format,$/m.test(ipcRecSrc));
+
 const failed = results.filter((r) => !r.ok);
 console.log('===== 脚本生成测试 =====');
 for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

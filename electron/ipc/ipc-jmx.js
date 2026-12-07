@@ -7,6 +7,8 @@
  */
 const jmxIndex = require('../jmx');
 const jmxgen = require('../../shared/jmxgen');
+// CSV 路径规划（纯字符串，和渲染进程共用同一份判断）
+const jmxCsv = require('../../shared/jmxCsv');
 const jmxWriteback = require('../jmx-writeback');
 const { acceptScanRoot } = require('../shared-helpers');
 
@@ -165,6 +167,14 @@ function register(deps) {
       port: payload.port,
       onError: payload.onError,
       csv: payload.csv,
+      // 集合点（同步定时器）：凑满多少人一起放行
+      syncTimer: payload.syncTimer,
+      /**
+       * 预览也要传 csvDir：否则预览里 CSV 显示绝对路径、保存后变成文件名，
+       * 「预览和保存不一致」正是这类工具最容易骗人的地方。
+       * 优先用调用方指定的目录，其次用上次保存过的目录（就是保存时 dialog 的默认值）。
+       */
+      csvDir: String(payload.dir || '').trim() || settings.jmxDir || '',
       // 附加 JSR223 代码（脚本生成页的「附加代码」/ 脚本模板带过来的断言、前置、后置）
       extraElements: payload.extraElements,
       jmeterVersion
@@ -199,24 +209,14 @@ function register(deps) {
 
     const jmeterVersion = settings.jmeterPath ? jmeterVersionOf(settings.jmeterPath) : '';
 
-    const gen = jmxgen.generateJmx({
-      apis,
-      name: payload.name,
-      threads: payload.threads,
-      rampUp: payload.rampUp,
-      loops: payload.loops,
-      duration: payload.duration,
-      rtLimit: payload.rtLimit,
-      domain: payload.domain,
-      port: payload.port,
-      onError: payload.onError,
-      csv: payload.csv,
-      // 保存走的是同一套生成逻辑，附加代码必须一起带上，否则「预览有、保存丢」
-      extraElements: payload.extraElements,
-      jmeterVersion
-    });
-    if (!gen.ok) return gen;
-
+    /**
+     * 先定目录、再生成（v0.76.3）。
+     *
+     * 以前是「先生成、后选目录」，结果 CSV 的绝对路径被原样写进 jmx ——
+     * JMeter 的 <filename> 是按 .jmx 所在目录解析的，换台机器立刻
+     * FileNotFoundException，而 GUI 里脚本看着完全正常。
+     * 要让 CSV 写成相对文件名，生成时就必须知道 jmx 落到哪个目录。
+     */
     let dir = wantDir;
     if (!dir) {
       const picked = await dialog.showOpenDialog(getWindow(), {
@@ -230,18 +230,64 @@ function register(deps) {
       rememberPicked(dir);
     }
 
+    const gen = jmxgen.generateJmx({
+      apis,
+      name: payload.name,
+      threads: payload.threads,
+      rampUp: payload.rampUp,
+      loops: payload.loops,
+      duration: payload.duration,
+      rtLimit: payload.rtLimit,
+      domain: payload.domain,
+      port: payload.port,
+      onError: payload.onError,
+      csv: payload.csv,
+      syncTimer: payload.syncTimer,
+      csvDir: dir,
+      // 保存走的是同一套生成逻辑，附加代码必须一起带上，否则「预览有、保存丢」
+      extraElements: payload.extraElements,
+      jmeterVersion
+    });
+    if (!gen.ok) return gen;
+
     /**
      * M1：同名文件已存在 → 先问（覆盖 / 另存为 / 取消），**绝不静默覆盖**。
      * 契约见 resolveOverwrite 的注释（渲染层怎么接线写在那儿）。
      */
+    let targetDir = dir;
     const full = path.join(dir, gen.filename);
     if (fs.existsSync(full)) {
       const decided = await resolveOverwrite(payload, dir, gen.filename);
       if (decided.action === 'stop') return decided.result;
-      return writeJmxFile(decided.dir, gen.filename, gen.xml);
+      targetDir = decided.dir;
     }
 
-    return writeJmxFile(dir, gen.filename, gen.xml);
+    /**
+     * CSV 必须和脚本待在同一目录（JMeter 按 .jmx 所在目录找它）。
+     * 用 copy 不用 move：CSV 是用户的资产，「只读优先」不能因为我们生成脚本
+     * 就把它从原处搬走。复制失败就不写 jmx —— 写一份找不到 CSV 的脚本
+     * 比直接失败更坑（跑起来才报错，还得回头查）。
+     */
+    const csvName = payload.csv && String(payload.csv.fileName || '').trim();
+    const csvPlan = csvName ? jmxCsv.planCsvPath(csvName, targetDir) : { kind: 'none' };
+    if (csvPlan.kind === 'copy') {
+      if (!fs.existsSync(csvPlan.copyFrom)) {
+        return { ok: false, code: 'CSV_MISSING', message: 'CSV 找不到：' + csvPlan.copyFrom };
+      }
+      try {
+        fs.mkdirSync(targetDir, { recursive: true });
+        fs.copyFileSync(csvPlan.copyFrom, csvPlan.copyTo);
+      } catch (err) {
+        return { ok: false, code: 'CSV_COPY_FAILED', message: 'CSV 复制到脚本目录失败：' + (err && err.message) };
+      }
+    }
+
+    const written = writeJmxFile(targetDir, gen.filename, gen.xml);
+    if (!written.ok) return written;
+    return Object.assign(written, {
+      warnings: gen.warnings || [],
+      csvCopiedTo: csvPlan.kind === 'copy' ? csvPlan.copyTo : ''
+    });
   });
 
   // ---- JMeter jmx 索引（只读，文件为准） ----

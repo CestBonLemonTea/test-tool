@@ -668,7 +668,21 @@ function register(deps) {
       fs.mkdirSync(dir, { recursive: true });
       const full = path.join(dir, fileName);
       fs.writeFileSync(full, content, 'utf8');
-      return { ok: true, file: full, count, bytes: Buffer.byteLength(content, 'utf8') };
+      return {
+        ok: true,
+        file: full,
+        count,
+        bytes: Buffer.byteLength(content, 'utf8'),
+        format,
+        mode,
+        /**
+         * 表头回给渲染层（v0.76.3）：压测要用它当 JMeter 变量名。
+         * 「测试数据」这边本来就知道表头，前端不用再读一遍文件。
+         * 单类型模式的表头是中文标签（如「手机号」），变量名会变成 ${手机号}
+         * ——这个坑交给界面提示，不在这里偷偷改名。
+         */
+        headers
+      };
     } catch (err) {
       return { ok: false, message: '写文件失败：' + (err && err.message) };
     }

@@ -1699,7 +1699,10 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                     <span className="muted">集合人数</span>
                     <span>{t.groupSize || '—'}</span>
                     <span className="muted">超时</span>
-                    <span>{t.timeout ? t.timeout + ' ms' : '—'}</span>
+                    <span>
+                      {/* 0 不是「没配」，是 JMeter 的「无限等」——凑不满就永远不结束 */}
+                      {t.timeout === '0' ? '0（无限等）' : t.timeout ? t.timeout + ' ms' : '—'}
+                    </span>
                   </div>
                 ))}
               </section>

@@ -15,6 +15,9 @@ import { useHotkeys } from '../hooks/useHotkeys';
 // 生成逻辑抽到 shared/faker.js，前后端共用（大数量在 Node 侧生成写文件）
 // 字段名序号器也放那边：纯函数，Node 测试能直接跑（.tsx 跑不了）
 import { TYPES, TYPE_MAP, createFieldNamer, genOne, genDate, toCsv, toJson } from '../../shared/faker';
+// 「用作压测参数」：把 CSV 的路径/表头/跳过首行一次性交给「脚本生成」
+import { buildCsvHandoff, setCsvHandoff } from '../features/jmx/csvHandoff';
+import type { OnNavigate } from '../route';
 
 
 /** 多字段组合里的一个字段 */
@@ -78,7 +81,7 @@ const LARGE_THRESHOLD = 200;
 /** 大数量时最多展示多少条 */
 const PREVIEW_ROWS = 200;
 
-export default function DataTool() {
+export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
   // 单类型模式
   const [type, setType] = useState('phone');
   const [rows, setRows] = useState<string[]>([]);
@@ -144,7 +147,15 @@ export default function DataTool() {
 
   const [count, setCount] = useState(5);
   /** 最近一次「大数量导出」的结果 */
-  const [lastExport, setLastExport] = useState<{ file: string; count: number; bytes: number } | null>(null);
+  const [lastExport, setLastExport] = useState<{
+    file: string;
+    count: number;
+    bytes: number;
+    /** 表头（= JMeter 变量名），v0.76.3 加：交给「脚本生成」用，不用再读文件 */
+    headers: string[];
+    /** single = 单类型（表头是中文标签）/ multi = 多字段组合（表头是字段名） */
+    mode: 'single' | 'multi';
+  } | null>(null);
   const [busyFile, setBusyFile] = useState(false);
   /** 日期范围（只在「日期」类型时用） */
   const [dateFrom, setDateFrom] = useState('2020-01-01');
@@ -194,7 +205,13 @@ export default function DataTool() {
         toast((res && res.message) || '生成失败', 'error');
         return;
       }
-      setLastExport({ file: res.file, count: res.count, bytes: res.bytes });
+      setLastExport({
+        file: res.file,
+        count: res.count,
+        bytes: res.bytes,
+        headers: Array.isArray(res.headers) ? res.headers : [],
+        mode
+      });
       setRows([]);
       setMultiRows([]);
       // 行没了，快照也必须一起失效，否则后面会拿旧快照去配一份空表
@@ -207,10 +224,38 @@ export default function DataTool() {
     }
   };
 
-  const generate = async () => {
-    const n = normalizeCount();
+  /**
+   * 把刚生成的 CSV 带去「脚本生成」当压测参数（v0.76.3）。
+   *
+   * 一次交接三样东西：文件路径、变量名（表头）、跳过首行。
+   * 这三样生成端都知道，让用户手抄的代价是「抄错一个就一跑就报错」。
+   */
+  const useAsJmxParam = () => {
+    if (!lastExport) return;
+    const handoff = buildCsvHandoff({
+      ok: true,
+      file: lastExport.file,
+      headers: lastExport.headers,
+      count: lastExport.count,
+      mode: lastExport.mode
+    });
+    if (!handoff) {
+      toast('这份导出没有可用的表头，当不了压测参数——换「多字段组合」重新生成一份', 'error');
+      return;
+    }
+    if (!onNavigate) {
+      toast('这个页面没接跳转，请从左侧「脚本生成」进去手动选文件', 'error');
+      return;
+    }
+    setCsvHandoff(handoff);
+    // 注意：路由是判别联合，简单页跳转必须写成 { type: 'tool', key }。
+    // 曾经写成 onNavigate('scriptgen') —— 运行期 route.type 是 undefined，直接落到 PageMissing。
+    onNavigate({ type: 'tool', key: 'scriptgen' });
+    toast('已带到「脚本生成」：文件名、变量名、跳过首行都填好了');
+  };
 
-    /**
+  const generate = async () => {
+    const n = normalizeCount();    /**
      * 大数量：**展示前 200 条 + 同时导出全量文件**。
      *
      * 之前是「完全不展示，只出文件」——用户反馈看不到数据长什么样不放心。
@@ -636,6 +681,15 @@ export default function DataTool() {
                   }}
                 >
                   复制路径
+                </Button>
+                <Button
+                  size="small"
+                  type="primary"
+                  ghost
+                  icon={<ThunderboltOutlined />}
+                  onClick={useAsJmxParam}
+                >
+                  用作压测参数
                 </Button>
               </Space>
             </div>

@@ -256,7 +256,12 @@ function parseSyncTimer(el) {
     name: el.getAttribute('testname') || '',
     enabled: el.getAttribute('enabled') !== 'false',
     groupSize: p['groupSize'] || '',
-    timeout: p['timeout'] || ''
+    /**
+     * JMeter 真实写的属性名是 `timeoutInMs`（不是 `timeout`）。
+     * 以前只读 `timeout` → 别人的脚本导进来，超时永远显示空，
+     * 看着像「没设超时」，实际可能是 30000。两个都读，兼容手写的老文件。
+     */
+    timeout: p['timeoutInMs'] || p['timeout'] || ''
   };
 }
 
@@ -541,7 +546,14 @@ function parseJmx(raw, filePath) {
           out.jsonExtractors.push(Object.assign(parseJsonExtractor(el), { scope }));
           if (sub) visit(sub, scope, owner);
           break;
+        /**
+         * 集合点。真实 jmx 里 testclass 是 `SynchronizingTimer`，
+         * 以前只写了 `SyncTimer` —— 永远匹配不上，别人的脚本导进来
+         * 「集合点」区块一直是空的（而自家生成器又生成不出集合点，
+         * 两边一起错，谁都没发现）。两个都认。
+         */
         case 'SyncTimer':
+        case 'SynchronizingTimer':
           out.syncTimers.push(Object.assign(parseSyncTimer(el), { scope }));
           if (sub) visit(sub, scope, owner);
           break;

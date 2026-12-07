@@ -21,6 +21,11 @@
  *    这样同一份 jmx 能跑不同环境。
  */
 
+// CSV 绝对路径改写（纯字符串，渲染进程也能跑）
+const jmxCsv = require('./jmxCsv');
+// 场景预设里的「集合点校验」——和 UI 用同一份判断，避免界面说不卡、生成出来卡死
+const presets = require('./jmxPresets');
+
 /** XML 转义 */
 function esc(s) {
   return String(s === undefined || s === null ? '' : s)
@@ -315,7 +320,12 @@ function sampleXml(api, depth, rtLimit, extras) {
  *   - csv  参数化配置（可选）：
  *          { fileName: 'data.csv', variableNames: 'userName,mobile',
  *            delimiter: ',', recycle: true, stopThread: false, encoding: 'UTF-8' }
- * @returns {{ok: boolean, xml?: string, filename?: string, message?: string}}
+ *   - csvDir  jmx 将要保存到的目录（可选）。
+ *          传了才会把 CVS 的绝对路径改写成相对文件名（JMeter 按脚本目录找 CSV）；
+ *          不传（预览时不知道存哪）就原样写绝对路径，并在 warnings 里说明它不可移植。
+ *   - syncTimer  集合点（同步定时器，可选）：
+ *          { groupSize: 500, timeout: 0 }  timeout 单位毫秒，0 = 无限等
+ * @returns {{ok: boolean, xml?: string, filename?: string, warnings?: string[], message?: string}}
  */
 function generateJmx(opts = {}) {
   const apis = Array.isArray(opts.apis) ? opts.apis : [];
@@ -409,7 +419,24 @@ function generateJmx(opts = {}) {
 
   // ---- CSV 数据文件设置（参数化）----
   // 放在线程组下、采样器之前，对这个线程组里所有请求生效。
-  const csv = opts.csv && String(opts.csv.fileName || '').trim() ? opts.csv : null;
+  const rawCsv = opts.csv && String(opts.csv.fileName || '').trim() ? opts.csv : null;
+  let csv = rawCsv;
+  const warnings = [];
+  if (rawCsv) {
+    /**
+     * 绝对路径要在这里改写：
+     *   JMeter 的 <filename> 按 .jmx 所在目录解析，绝对路径换台机器就废。
+     *   csvDir 只有「保存」时才知道（预览时不知道存哪），所以保存路径和预览路径
+     *   各走一次：预览先按用户填的来 + 给出警告，保存时由 ipc-jmx 把文件复制过去。
+     */
+    const plan = jmxCsv.planCsvPath(rawCsv.fileName, opts.csvDir || '');
+    if (plan.kind === 'same-dir' || plan.kind === 'copy') {
+      csv = Object.assign({}, rawCsv, { fileName: plan.fileName });
+      if (plan.warning) warnings.push(plan.warning);
+    } else if (plan.kind === 'relative' && opts.csvDir) {
+      warnings.push('CSV 按相对路径写入（' + plan.fileName + '），JMeter 会去脚本所在目录找它——文件不在那儿就会报 FileNotFoundException。');
+    }
+  }
   if (csv) {
     const varNames = String(csv.variableNames || '').trim();
     L.push(`${pad(3)}<CSVDataSet guiclass="TestBeanGUI" testclass="CSVDataSet" testname="CSV 数据文件设置" enabled="true">`);
@@ -426,6 +453,40 @@ function generateJmx(opts = {}) {
     L.push(`${pad(3)}<hashTree/>`);
   }
 
+  // ---- 集合点（同步定时器）----
+  /**
+   * 放在线程组下、采样器之前：SynchronizingTimer 是**作用域元件**，
+   * 对同一层里它后面的所有采样器生效。
+   *
+   * 注意它对线程组里**每个**采样器都生效：选了 5 个接口时，用户会在每个请求前
+   * 各被集合一次（全员齐步走）。只压单接口时，这就是「同一毫秒一起发」。
+   */
+  const sync =
+    opts.syncTimer && Number(opts.syncTimer.groupSize) > 0
+      ? { groupSize: Math.round(Number(opts.syncTimer.groupSize)), timeout: Math.max(0, Math.round(Number(opts.syncTimer.timeout) || 0)) }
+      : null;
+  if (sync) {
+    L.push(`${pad(3)}<SynchronizingTimer guiclass="TestBeanGUI" testclass="SynchronizingTimer" testname="集合点（同步定时器）" enabled="true">`);
+    L.push(`${pad(4)}<stringProp name="groupSize">${sync.groupSize}</stringProp>`);
+    L.push(`${pad(4)}<stringProp name="timeoutInMs">${sync.timeout}</stringProp>`);
+    L.push(`${pad(3)}</SynchronizingTimer>`);
+    L.push(`${pad(3)}<hashTree/>`);
+    /**
+     * 凑不满人数的集合点会让压测**卡住**（线程全等、一个请求都不发），
+     * 这是最需要提前说清的一种失败，所以由生成器直接算进 warnings，
+     * 而不是指望每个调用方自己记得校验。
+     */
+    for (const w of presets.checkSync({
+      syncEnabled: true,
+      syncGroupSize: sync.groupSize,
+      syncTimeout: sync.timeout,
+      threads
+    })) {
+      warnings.push(w.text);
+    }
+  }
+
+
   // ---- 采样器 ----
   for (const api of apis) {
     const d = api.data ? api.data : api;
@@ -439,7 +500,7 @@ function generateJmx(opts = {}) {
 
   // 文件名：去掉不合法字符
   const safeName = planName.replace(/[\\/:*?"<>|]/g, '_');
-  return { ok: true, xml: L.join('\n'), filename: `${safeName}.jmx` };
+  return { ok: true, xml: L.join('\n'), filename: `${safeName}.jmx`, warnings };
 }
 
 module.exports = { generateJmx, splitUrl, headerPairs, bodyParams, normalizeExtras };

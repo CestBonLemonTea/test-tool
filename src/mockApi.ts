@@ -20,6 +20,7 @@ import { buildTemplate, templateFileName } from '../shared/importTemplate';
  * 带模板的 `codegen.js` 不行（它 require ejs → fs，浏览器打包会炸）。
  */
 import { TARGET_META } from '../shared/codegenTargetMeta';
+import { checkSync } from '../shared/jmxPresets';
 import type { RendererApi, RunCase } from './platform/api';
 
 const now = () => Date.now();
@@ -1171,12 +1172,34 @@ const isTrashed = (id: string) => {
     onRunnerExit: () => () => {},
 
     /* ---- JMeter 脚本生成（mock）---- */
-    jmxgenPreview: async () => ({
-      ok: true,
-      jmeterVersion: '5.6.3',
-      filename: '压测计划.jmx',
-      xml: '<?xml version="1.0" encoding="UTF-8"?>\n<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">\n  <hashTree>\n    <!-- mock 预览 -->\n  </hashTree>\n</jmeterTestPlan>\n'
-    }),
+    /**
+     * 预览。
+     *
+     * `warnings` 用**和真机同一个函数**算（`shared/jmxPresets.checkSync`），不是另写一份：
+     * 预览模式下也得能看到「集合人数大于线程数 → 会卡住」这条警告，否则这个提示
+     * 只有在真展示器里才出现，预览就变成了「看起来一切正常」。
+     * xml 仍是固定文本（mock 不重造生成器），所以元件细节以真机为准。
+     */
+    jmxgenPreview: async (payload: any) => {
+      // payload.syncTimer 是生成器口径 { groupSize, timeout }，**有对象就代表启用**（没有 enabled 字段）；
+      // checkSync 是表单口径 { syncEnabled, syncGroupSize, syncTimeout, threads }，这里转一次。
+      const st = payload && payload.syncTimer;
+      const issues = st
+        ? checkSync({
+            syncEnabled: true,
+            syncGroupSize: st.groupSize,
+            syncTimeout: st.timeout,
+            threads: payload && payload.threads
+          })
+        : [];
+      return {
+        ok: true,
+        jmeterVersion: '5.6.3',
+        filename: '压测计划.jmx',
+        xml: '<?xml version="1.0" encoding="UTF-8"?>\n<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">\n  <hashTree>\n    <!-- mock 预览 -->\n  </hashTree>\n</jmeterTestPlan>\n',
+        warnings: issues.map((i: any) => i.text)
+      };
+    },
     /**
      * 保存 jmx（**契约已冻结**）。
      *

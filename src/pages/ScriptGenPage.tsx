@@ -21,6 +21,11 @@ import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
 import CodeBlock from '../components/CodeBlock';
 import { takeJmxHandoff } from '../features/jmx/handoff';
 import type { JmxHandoff } from '../features/jmx/handoff';
+// 「测试数据」→「脚本生成」的 CSV 交接（文件 / 变量名 / 跳过首行）
+import { takeCsvHandoff, csvVariableNames, headerHint } from '../features/jmx/csvHandoff';
+import type { CsvHandoff } from '../features/jmx/csvHandoff';
+// 并发场景预设 + 集合点校验（和生成器用的是同一份判断）
+import { SCENARIOS, applyScenario, checkSync } from '../../shared/jmxPresets';
 import { TOOLS } from '../../shared/collections';
 import type { OnNavigate } from '../route';
 
@@ -42,7 +47,13 @@ const TOOL = TOOLS.find((t: any) => t.key === 'scriptgen') || {
  * 一次界面改动去动公共契约，会让另外 3 个副本（preload / mockApi / ipc）一起对不上。
  * 这里用局部类型把主进程真正会回的字段说出来，够了。
  */
-type JmxSaveReply = JmxSaveResult & { needConfirm?: boolean };
+type JmxSaveReply = JmxSaveResult & {
+  needConfirm?: boolean;
+  /** 生成器算出来的提醒（v0.76.3：集合人数凑不满、CSV 不在同目录等） */
+  warnings?: string[];
+  /** CSV 被复制到脚本目录后的完整路径（空 = 没复制） */
+  csvCopiedTo?: string;
+};
 
 /** 同名文件三选的结果 */
 type OverwriteChoice = 'overwrite' | 'saveas' | 'cancel';
@@ -220,6 +231,23 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
   const [csvRecycle, setCsvRecycle] = useState(true);
   const [csvStopThread, setCsvStopThread] = useState(false);
   const [csvIgnoreFirst, setCsvIgnoreFirst] = useState(false);
+  /** 从「测试数据」带过来的 CSV 信息（只用于表头提示 + 说明变量名怎么来的） */
+  const [csvFrom, setCsvFrom] = useState<CsvHandoff | null>(null);
+
+  /**
+   * 并发场景（v0.76.3）：常规加压 / 秒杀冲击 / 稳定性 / 自定义。
+   *
+   * 为什么要有预设：线程数和 Ramp-Up 的**组合**才决定并发语义。
+   * Ramp-Up=10 是「10 秒铺开、逐步上压」，Ramp-Up=0 + 集合点是「凑齐一起打」——
+   * 这两个在界面上只是两个数字，用户很难意识到填错了就测的不是同一件事。
+   */
+  const [scenario, setScenario] = useState('custom');
+  /** 集合点（同步定时器）：凑满多少人再一起放行 */
+  const [syncEnabled, setSyncEnabled] = useState(false);
+  const [syncGroupSize, setSyncGroupSize] = useState(500);
+  const [syncTimeout, setSyncTimeout] = useState(0);
+  /** 生成/保存时主进程算出来的提醒（集合人数凑不满、CSV 要复制…） */
+  const [genWarnings, setGenWarnings] = useState<string[]>([]);
 
   /** 脚本模板抽屉 */
   const [tplOpen, setTplOpen] = useState(false);
@@ -274,6 +302,25 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
   }, []);
 
   /**
+   * 从「测试数据」点「用作压测参数」跳过来：CSV 路径、变量名、跳过首行一次填好。
+   *
+   * 为什么「跳过首行」直接勾上：我们生成 CSV 时第一行就是表头，
+   * 而变量名已经通过 CSV Data Set 的 variableNames 显式给了 ——
+   * 首行必须跳过，否则它会被当成第一条数据（真的会压出一条 mobile=手机号）。
+   * 顺带把 BOM 一起跳过（shared/faker.js 的 toCsv 为了 Excel 显示加了 \uFEFF）。
+   */
+  useEffect(() => {
+    const h = takeCsvHandoff();
+    if (!h) return;
+    setCsvFrom(h);
+    setCsvEnabled(true);
+    setCsvFile(h.file);
+    setCsvVars(csvVariableNames(h.headers));
+    setCsvIgnoreFirst(true);
+    toast('已带入 CSV「' + h.file + '」（' + h.count.toLocaleString() + ' 行），变量名：' + csvVariableNames(h.headers));
+  }, []);
+
+  /**
    * 生成器决定协议的只有这一条 URL：selected 接口里的第一个
    * （shared/jmxgen.js 的 splitUrl(apis[0].data.url)）。
    * 拿它和源脚本的协议比一比，不一致就必须说出来 —— 否则用户会以为「重新生成」和源脚本等价。
@@ -307,6 +354,54 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
       ignoreFirstLine: csvIgnoreFirst
     };
   };
+
+  /** 组装集合点（没启用就返回 undefined，jmxgen 会跳过） */
+  const buildSync = () => (syncEnabled ? { groupSize: syncGroupSize, timeout: syncTimeout } : undefined);
+
+  /**
+   * 集合点的即时校验：不用等生成，填错当场说。
+   * 和生成器用的是同一个函数（shared/jmxPresets.js 的 checkSync），
+   * 不会出现「界面说没事、生成出来卡死」。
+   */
+  const syncIssues = checkSync({ syncEnabled, syncGroupSize, syncTimeout, threads });
+
+  /**
+   * 生成器 warnings 去掉「界面上已经就近说过的那几条」。
+   *
+   * 集合点凑不满这种事，字段旁边已经红字说了；生成器还会再说一遍同样的字。
+   * 两处一模一样地并排出现，用户会以为是两个问题（还都关不掉）。
+   * 就近的那条留着（离输入框近、能当场改），这里只补它说不出来的那些：
+   * CSV 不在脚本目录、要被复制过去之类。
+   */
+  const shownWarnings = useMemo(
+    () => genWarnings.filter((w) => !syncIssues.some((i) => i.text === w)),
+    [genWarnings, syncIssues]
+  );
+
+  /** 套用场景预设：线程数 / Ramp-Up / 循环 / 时长 / 集合点一起改 */
+  const pickScenario = (key: string) => {
+    setScenario(key);
+    if (key === 'custom') return;
+    const next = applyScenario(key, {
+      threads,
+      rampUp,
+      loops,
+      duration,
+      syncEnabled,
+      syncGroupSize,
+      syncTimeout
+    });
+    setThreads(next.threads);
+    setRampUp(next.rampUp);
+    setLoops(next.loops);
+    setDuration(next.duration);
+    setSyncEnabled(next.syncEnabled);
+    setSyncGroupSize(next.syncGroupSize);
+    setSyncTimeout(next.syncTimeout);
+  };
+
+  /** 当前场景的说明文案（选了自定义就不显示） */
+  const scenarioHint = (SCENARIOS.find((s: any) => s.key === scenario) || {}).hint || '';
 
   /**
    * 组装附加代码。
@@ -349,6 +444,7 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
         port,
         onError,
         csv: buildCsv(),
+        syncTimer: buildSync(),
         extraElements: buildExtras()
       });
       if (!res.ok) {
@@ -357,6 +453,7 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
       }
       setJmxCode(res.xml);
       setJmxFile(res.filename);
+      setGenWarnings(Array.isArray(res.warnings) ? res.warnings : []);
       if (res.jmeterVersion) setJmeterVersion(String(res.jmeterVersion));
       toast(`生成成功（JMeter ${res.jmeterVersion || '5.6.3'}）`);
     } catch (e: any) {
@@ -401,6 +498,7 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
         port,
         onError,
         csv: buildCsv(),
+        syncTimer: buildSync(),
         extraElements: buildExtras()
       };
       let payload: Record<string, any> = base;
@@ -434,7 +532,10 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
           return;
         }
         setSavedJmx(res.file);
+        setGenWarnings(Array.isArray(res.warnings) ? res.warnings : []);
         toast('已保存：' + res.file + '，可去「压测脚本」页查看');
+        // CSV 被复制过去时必须说出来：用户得知道脚本目录里多了一个文件
+        if (res.csvCopiedTo) toast('CSV 已复制到脚本目录：' + res.csvCopiedTo);
         return;
       }
     } catch (e: any) {
@@ -564,6 +665,31 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
               <Input size="small" value={planName} onChange={(e) => setPlanName(e.target.value)} />
             </div>
 
+            {/* 并发场景预设：把「线程数 + Ramp-Up + 循环 + 集合点」这一组值一次填对 */}
+            <div className="scriptgen-field">
+              <label>并发场景</label>
+              <Space size={6} wrap>
+                {SCENARIOS.map((s: any) => (
+                  <Button
+                    key={s.key}
+                    size="small"
+                    type={scenario === s.key ? 'primary' : 'default'}
+                    onClick={() => pickScenario(s.key)}
+                  >
+                    {s.label}
+                  </Button>
+                ))}
+                <Button size="small" type={scenario === 'custom' ? 'primary' : 'default'} onClick={() => pickScenario('custom')}>
+                  自定义
+                </Button>
+              </Space>
+              {scenarioHint ? (
+                <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                  {scenarioHint}
+                </div>
+              ) : null}
+            </div>
+
             <div className="scriptgen-row">
               <div className="scriptgen-field">
                 <label>线程数</label>
@@ -592,6 +718,52 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
                 <label>持续时长（秒，0=按循环）</label>
                 <InputNumber size="small" min={0} max={86400} value={duration} onChange={(v) => setDuration(Number(v) || 0)} style={{ width: '100%' }} />
               </div>
+            </div>
+
+            {/* 集合点（同步定时器）：秒杀那类「同一毫秒一起打」的场景 */}
+            <div className="scriptgen-field">
+              <Checkbox checked={syncEnabled} onChange={(e) => setSyncEnabled(e.target.checked)}>
+                集合点（同步定时器）：凑满人数再一起放行
+              </Checkbox>
+              {syncEnabled ? (
+                <>
+                  <div className="scriptgen-row" style={{ marginTop: 6 }}>
+                    <div className="scriptgen-field">
+                      <label>集合人数</label>
+                      <InputNumber
+                        size="small"
+                        min={1}
+                        max={10000}
+                        value={syncGroupSize}
+                        onChange={(v) => setSyncGroupSize(Number(v) || 1)}
+                        style={{ width: '100%' }}
+                      />
+                    </div>
+                    <div className="scriptgen-field">
+                      <label>超时（毫秒，0=无限等）</label>
+                      <InputNumber
+                        size="small"
+                        min={0}
+                        max={3600000}
+                        value={syncTimeout}
+                        onChange={(v) => setSyncTimeout(Number(v) || 0)}
+                        style={{ width: '100%' }}
+                      />
+                    </div>
+                  </div>
+                  {syncIssues.length
+                    ? syncIssues.map((w: any, i: number) => (
+                        <Alert
+                          key={i}
+                          type={w.level === 'error' ? 'error' : 'warning'}
+                          showIcon
+                          style={{ marginTop: 6 }}
+                          message={w.text}
+                        />
+                      ))
+                    : null}
+                </>
+              ) : null}
             </div>
 
             <div className="scriptgen-row">
@@ -692,6 +864,22 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
                   {/* 用 {'...'} 包起来，否则 esbuild 会把这里当插值 */}
                   {'CSV 里每行一条数据，请求里用 ${变量名} 引用（如 ${userName}）'}
                 </div>
+              </>
+            ) : null}
+
+            {csvEnabled && csvFrom ? (
+              <>
+                <div className="muted scriptgen-handoff" style={{ wordBreak: 'break-all' }}>
+                  {'来自「测试数据」：' + csvFrom.count.toLocaleString() + ' 行 · ' + csvFrom.file}
+                </div>
+                {headerHint(csvFrom.headers, csvFrom.mode) ? (
+                  <Alert
+                    type="info"
+                    showIcon
+                    style={{ marginTop: 6 }}
+                    message={headerHint(csvFrom.headers, csvFrom.mode)}
+                  />
+                ) : null}
               </>
             ) : null}
 
@@ -820,6 +1008,21 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
                   </Button>
                 }
               />
+            ) : null}
+            {/* 生成器算出来的提醒：集合人数凑不满、CSV 不在脚本目录… 这类「脚本看着好好的、一跑就出事」 */}
+            {shownWarnings.length ? (
+              <div style={{ marginBottom: 8 }}>
+                {shownWarnings.map((w: string, i: number) => (
+                  <Alert
+                    key={i}
+                    type="warning"
+                    showIcon
+                    icon={<WarningOutlined />}
+                    style={{ marginBottom: 6 }}
+                    message={w}
+                  />
+                ))}
+              </div>
             ) : null}
             {jmxCode ? (
               // jmx 就是 XML：标签/属性/文本分开染色，行号方便对照 JMeter 树
