@@ -47,3 +47,4 @@ Thumbs.db
 
 # 临时输出目录（绕过 win-unpacked 里被宿主进程占住的 default_app.asar 时用）
 release2/
+release3/
