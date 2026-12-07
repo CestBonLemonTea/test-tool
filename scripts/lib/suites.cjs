@@ -90,6 +90,7 @@ const unit = [
   'test-module-field.cjs',
   'test-notes.cjs',
   'test-openapi.cjs',
+  'test-pack-script.cjs',
   'test-pin-workspace.cjs',
   'test-record-batch.cjs',
   'test-recycle.cjs',

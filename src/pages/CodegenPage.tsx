@@ -241,9 +241,6 @@ export function groupTargets(list: Target[]): { label: string; options: { value:
  */
 export type CodegenPageProps = { onNavigate?: OnNavigate };
 
-/** v0.76.4：「收起设置」的本地记忆键（切换视图 / 重开窗口都保留用户上次的选择） */
-const CFG_COLLAPSED_KEY = 'testtool.codegen.cfgCollapsed';
-
 export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
   /**
    * v0.63：从「流程模板」编辑页点「去生成代码」跳过来的交接（只生效一次）。
@@ -399,25 +396,18 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
    * 顶上那几行（生成目标 / 类名 / 包名 / config 开关 / 包名说明 / 目标说明）都是一次性配置：
    * 定下来之后用户大部分时间在拼积木、看生成结果，全展开时它们占掉小半屏。
    *
-   * 默认**展开**（用户明确要求「按钮默认展开状态，可手动折叠」）；
-   * 折叠状态记在 localStorage —— 切到别的页面再回来、甚至重开窗口，都不该又弹开。
+   * 折叠**只活在这一页的这一趟**：
+   *   - 默认展开（用户明确要求「按钮默认展开状态，可手动折叠」）；
+   *   - 切到别的 tab 再回来、或者重开程序，一律回到展开。
+   *
+   * 所以这里**故意不落 localStorage**。v0.76.4 曾经记在本机，结果是「上次收起了，
+   * 这次进来还是收起的」，而收起后最容易忘的就是「包名 / 生成目标」这些一次性设置，
+   * 用户明确改口要每次默认展开。App.tsx 一次只渲染一个页面（切页 = 卸载旧页面），
+   * 所以不加持久化就天然满足「切回来是展开」——不需要额外监听路由。
    */
-  const [cfgCollapsed, setCfgCollapsed] = useState<boolean>(() => {
-    try {
-      return localStorage.getItem(CFG_COLLAPSED_KEY) === '1';
-    } catch (e) {
-      // 隐私模式 / 存储被禁：读不到就当展开，功能不受影响
-      return false;
-    }
-  });
+  const [cfgCollapsed, setCfgCollapsed] = useState(false);
   const toggleCfg = (next?: boolean) => {
-    const v = typeof next === 'boolean' ? next : !cfgCollapsed;
-    setCfgCollapsed(v);
-    try {
-      localStorage.setItem(CFG_COLLAPSED_KEY, v ? '1' : '0');
-    } catch (e) {
-      /* 存不上就只在本次会话里生效，不值得打扰用户 */
-    }
+    setCfgCollapsed(typeof next === 'boolean' ? next : !cfgCollapsed);
   };
   /**
    * 元素表格里的代码预览按当前生成目标的语言来出。

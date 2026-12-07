@@ -366,27 +366,36 @@ check('页面有复制', /doCopy/.test(pageSrc), 'no copy');
 check('页面支持三种数据源', /kind === 'api'/.test(pageSrc) && /kind === 'page'/.test(pageSrc) && /kind === 'model'/.test(pageSrc), 'missing kind');
 check('页面有元素增删', /addElement/.test(pageSrc) && /removeElement/.test(pageSrc), 'no element edit');
 
-/* ---------- 10.1 「收起设置」（v0.76.4） ---------- */
+/* ---------- 10.1 「收起设置」（v0.76.4 起，v0.76.5 改过默认行为） ---------- */
 /*
- * 这块要钉住的是三件事，任何一件破了功能都会退化：
+ * 这块要钉住的是四件事，任何一件破了功能都会退化：
  *   1) 默认必须是**展开**（用户明确要求），折叠只能是手动触发；
- *   2) 折叠状态要记住（切视图 / 重开窗口不该又弹开）；
+ *   2) 折叠状态**不落 localStorage** —— 切 tab 回来 / 重开程序都要回到展开
+ *      （v0.76.4 曾经记在本机，用户实测「上次收起了这次还是收起的」，v0.76.5 改掉）；
  *   3) 动作按钮必须在折叠区**之外** —— 否则「收起设置」之后页面对象类 /
- *      接口骨架这两个视图就没有生成入口了。
+ *      接口骨架这两个视图就没有生成入口了；
+ *   4) App 一次只渲染一个页面（切页 = 卸载），所以不记忆就天然是「回来即展开」。
  */
 const bricksSrc = fs.readFileSync(
   path.join(__dirname, '..', 'src', 'components', 'ui-bricks', 'BricksPanel.tsx'),
   'utf8'
 );
 const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.tsx'), 'utf8');
 
 check('页面有折叠状态 cfgCollapsed', /const \[cfgCollapsed, setCfgCollapsed\]/.test(pageSrc), 'no state');
+check('默认展开：useState(false)', /const \[cfgCollapsed, setCfgCollapsed\] = useState\(false\)/.test(pageSrc), 'default must be expanded');
 check(
-  '默认展开：只有存过 "1" 才算收起',
-  /getItem\(CFG_COLLAPSED_KEY\) === '1'/.test(pageSrc),
-  'default must be expanded'
+  '折叠状态不落 localStorage（切回来 / 重开都回到展开）',
+  // 只认「真的去读写 localStorage」（localStorage.xxx），注释里提到这个词是说明性的
+  !/localStorage\s*\./.test(pageSrc) && !/CFG_COLLAPSED_KEY/.test(pageSrc),
+  'still persisted — 用户要求每次进来都默认展开'
 );
-check('折叠状态落 localStorage（切视图 / 重开都记住）', /setItem\(CFG_COLLAPSED_KEY/.test(pageSrc), 'not persisted');
+check(
+  'App 一次只渲染一个页面（切页会卸载，回来必然重新初始化）',
+  (appSrc.match(/\{renderPage\(\)\}/g) || []).length === 1 && /toolPages\[route\.key as ToolKey\]/.test(appSrc),
+  'page may stay mounted — 「切回来默认展开」就不成立'
+);
 check(
   '折叠开关双态文案：收起设置 / 展开设置',
   /收起设置/.test(pageSrc) && /展开设置/.test(pageSrc),
@@ -423,7 +432,7 @@ check('CSS 有 .codegen-cfg-head', /\.codegen-cfg-head \{/.test(cssSrc), 'no css
 /* ---------- 11. 侧边栏入口 ---------- */
 const collections = require('../shared/collections.js');
 check('TOOLS 有代码生成', collections.TOOLS.some((t) => t.key === 'codegen'), collections.TOOLS.map((t) => t.key));
-const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.tsx'), 'utf8');
+// appSrc 在 §10.1 折叠断言处已经读过（那里要证明「切页会卸载」），这里直接复用。
 
 /* ============================================================
  * App.tsx 落点检查（评审 §4.6 S4）

@@ -30,6 +30,17 @@
   跳过 npm test，只打包。**调试用**：正常发版绝不能跳过，
   测试里包含「提交前自检」和 6032 条判定。
 
+.PARAMETER SkipFallback
+  关掉「输出目录被占用」的自动降级（默认开）。只在排查降级本身时用。
+
+.NOTES
+  关于自动降级（v0.76.5 起）：electron-builder 打 nsis 前会清空 release\win-unpacked，
+  如果里面的 resources\*.asar 正被别的进程拿着（实测是本会话的宿主进程），
+  它会死在 EBUSY/unlink。这不代表代码有问题，但脚本不能就此「红了等人手工绕」。
+  所以日志里一旦出现 EBUSY，就转去 scripts\lib\pack-fallback.cjs：
+  换到工作区外重新构建 → 搬回来（被占的文件按字节就地覆盖）→ 再跑一次 verify:asar。
+  降级只吞「被占用」，不吞测试失败或一致性失败 —— 那些照样非 0 退出。
+
 .EXAMPLE
   # 人：双击或直接运行
   .\scripts\pack.ps1
@@ -41,7 +52,8 @@
 [CmdletBinding()]
 param(
   [switch]$NoPause,
-  [switch]$SkipTests
+  [switch]$SkipTests,
+  [switch]$SkipFallback
 )
 
 $ErrorActionPreference = 'Continue'
@@ -96,6 +108,27 @@ if ($SkipTests) {
   & npm run dist:installer 2>&1 | Tee-Object -FilePath $log
 }
 $code = $LASTEXITCODE
+
+<#
+  自动降级：只在日志里确实出现 EBUSY/unlink 时才走。
+
+  为什么要判日志、而不是「失败就重试」：
+    测试失败、类型错误、缺依赖、verify:asar 报「包内 X 与本地不一致」这些
+    都是**真问题**，换个法子重跑只会把红字变成绿字，那是最坏的失败方式。
+    所以这里只认一个特征串 —— electron-builder 清不掉被占的文件。
+#>
+if ($code -ne 0 -and -not $SkipFallback -and (Test-Path $log)) {
+  $busy = Select-String -Path $log -Pattern 'EBUSY' -Quiet
+  if ($busy) {
+    Write-Host ''
+    Write-Host '==== 输出目录里有文件被别的进程占着（EBUSY），走自动降级 ====' -ForegroundColor Yellow
+    Write-Host '  release\win-unpacked\resources\*.asar 被占用时 electron-builder 删不掉它。' -ForegroundColor DarkGray
+    Write-Host '  换到工作区外重新构建，再搬回来（被占的文件就地覆盖）。' -ForegroundColor DarkGray
+    Write-Host ''
+    & node (Join-Path $PSScriptRoot 'lib\pack-fallback.cjs') 2>&1 | Tee-Object -FilePath $log -Append
+    $code = $LASTEXITCODE
+  }
+}
 $cost = [math]::Round(((Get-Date) - $started).TotalSeconds, 1)
 
 Write-Host ''
