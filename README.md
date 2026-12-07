@@ -1628,6 +1628,11 @@ $env:ELECTRON_RUN_AS_NODE="1"
 # 8. 验证「应用内更新」这条链路真的通（9 项：最新 tag / latest.yml / sha512 / 能下载）
 #    仓库名从 git remote 取、版本从 package.json 取，不写死 —— 改名/升版本都不用改脚本
 npm run probe:update
+#    v0.76.3 起探针自己会找代理（PROBE_PROXY / HTTPS_PROXY → 系统注册表 ProxyServer），
+#    并且优先用 curl 发请求（没有 curl 才退回 node https）。
+#    原因：有些代理下 node 自己走 CONNECT + TLS 会收到「301 且 Location 就是原地址」，
+#    于是一直原地打转、看起来像卡死；同一个代理 curl 能正常拿到 302。
+#    探针会先打印「代理: …」和「网络层: curl」，这两行就能看出它到底走没走代理。
 # 9. 清理旧产物，只留最新一版（先 --dry-run 看一眼再删）
 node scripts/clean-release.cjs --dry-run
 node scripts/clean-release.cjs
