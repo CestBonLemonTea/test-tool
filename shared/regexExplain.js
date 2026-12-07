@@ -1362,6 +1362,100 @@ function runOnText(source, jsFlags, text) {
   return { ok: true, matches: out, truncated: out.length >= limit };
 }
 
+/**
+ * 扫出「真正起锚点作用的」^ 和 $。
+ * 跳过转义（\$ 是字面美元）和字符类内部（[^a] 的 ^ 是取反、[$] 的 $ 是字面量），
+ * 只留顶层的 ^ / $ —— 只有它们会被 m 标志改变含义。
+ */
+function outsideAnchors(source) {
+  let caret = false;
+  let dollar = false;
+  let cls = 0;
+  for (let i = 0; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '\\') {
+      i++;
+      continue;
+    }
+    if (cls > 0) {
+      if (ch === ']') cls -= 1;
+      continue;
+    }
+    if (ch === '[') {
+      cls += 1;
+      /* 紧跟在 [ 后面的 ^ 是取反；紧跟的 ] 是字面量 */
+      if (source[i + 1] === '^') i++;
+      if (source[i + 1] === ']') i++;
+      continue;
+    }
+    if (ch === '^') caret = true;
+    else if (ch === '$') dollar = true;
+  }
+  return { caret, dollar };
+}
+
+/**
+ * 「一处都没命中」时给出**能解释原因**的提示，而不是只丢一句「没有匹配」。
+ *
+ * 只处理两类真实存在、且用户一定会撞上的情况：
+ *
+ * 1. 文本有多行 + 正则用了 ^ / $ + 没开 m
+ *    —— 不开 m 时 ^ 只匹配整段开头、$ 只匹配整段结尾，N 行最多命中 1 处。
+ *    这不是缺陷：Java 在同一条件下同样是 0（用 JDK 17 实测：三行邮箱 无 M -> 0，+M -> 2）。
+ *    工具该做的是说清原因并给一键开 m，而不是擅自替用户改语义。
+ *
+ * 2. 文本只有一行、但**末尾带了换行**，正则用了 $
+ *    —— 这里 Java 和 JS **真的不一样**：Java 的 $ 允许在末尾那个换行之前收尾，
+ *    JS 不允许。实测 `^abc$` 对 "abc\n"：Java 命中 1 处，JS 0 处。
+ *    测试区跑的是 JS，所以必须明说「这条在你的 Java 代码里能命中」，
+ *    否则用户会以为正则写错了。
+ *
+ * 其余情况返回 null（不加噪音）。
+ * @returns {null|{kind:string, title:string, detail:string, suggestFlag?:string, suggestLabel?:string}}
+ */
+function explainNoMatch(source, javaFlags, text, matchCount) {
+  if (!source || !text) return null;
+  if (matchCount > 0) return null;
+  const flags = String(javaFlags || '');
+  if (flags.indexOf('m') >= 0) return null; /* 开了 m，锚点已逐行，没命中就是真没命中 */
+  if (flags.indexOf('x') >= 0) return null; /* 自由模式里空格/换行不算数，不猜 */
+
+  const anchors = outsideAnchors(source);
+  if (!anchors.caret && !anchors.dollar) return null;
+
+  const hasFinalNewline = /\r?\n$/.test(text);
+  const body = hasFinalNewline ? text.replace(/\r?\n$/, '') : text;
+  const bodyLines = body.split(/\r?\n/).length;
+
+  if (bodyLines > 1) {
+    return {
+      kind: 'multiline-no-m',
+      title: `这段文本有 ${bodyLines} 行，但没勾 m`,
+      detail:
+        '不开 m 时，^ 只匹配整段文本的开头、$ 只匹配整段结尾 —— ' +
+        `${bodyLines} 行里最多只能命中 1 处（这也是 Java 的行为，不是工具算错）。` +
+        '勾上 m（多行模式）就是逐行匹配。',
+      suggestFlag: 'm',
+      suggestLabel: '勾上 m 再试'
+    };
+  }
+
+  if (hasFinalNewline && anchors.dollar) {
+    return {
+      kind: 'trailing-newline',
+      title: '文本末尾多了个换行，而正则用了 $',
+      detail:
+        '这里 Java 和 JS 不一样：Java 的 $ 允许在末尾那个换行之前收尾（实测能命中），' +
+        'JS 的 $ 必须贴在最后一个字符之后。测试区跑的是 JS 引擎，所以显示 0 处，' +
+        '但这条正则在你的 Java 代码里是能匹配的。想让两边都一致，就勾上 m。',
+      suggestFlag: 'm',
+      suggestLabel: '勾上 m 再试'
+    };
+  }
+
+  return null;
+}
+
 module.exports = {
   DIALECTS,
   DEFAULT_DIALECT,
@@ -1372,6 +1466,7 @@ module.exports = {
   explain,
   toJsRun,
   runOnText,
+  explainNoMatch,
   captureSnippets,
   flagList,
   locate

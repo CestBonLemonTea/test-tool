@@ -38,6 +38,7 @@ const {
   explain,
   toJsRun,
   runOnText,
+  explainNoMatch,
   captureSnippets,
   flagList,
   locate
@@ -446,6 +447,132 @@ check('长正则节点数合理', longEx.nodes.length > 200, longEx.nodes.length
 const deepSrc = '('.repeat(40) + 'a' + ')'.repeat(40);
 const deepEx = explain(deepSrc);
 check('深嵌套（40 层）不爆栈', deepEx.ok === true, deepEx.error && deepEx.error.message);
+
+/* ============================================================
+ * 12. explainNoMatch —— 0 命中时说清原因（v0.76.3 用户报的两个问题之一）
+ *
+ * 用户粘了三行邮箱 + 没勾 m，看到「命中 0 处」以为工具坏了。
+ * 真相：不开 m 时 ^ / $ 只贴整段首尾，三行最多中 1 处 —— Java 实测也是 0。
+ * 所以工具不替他改语义，而是**说明原因 + 给一键勾 m**。
+ * ============================================================ */
+const EMAIL_SRC = '^(?<user>[a-z0-9_]{3,16})@(?:qq|163)\\.com$';
+const MAIL3 = 'asfasfaf@163.com\n114887@qq.com\n1212313@gmail.com';
+
+const nm1 = explainNoMatch(EMAIL_SRC, '', MAIL3, 0);
+check('explainNoMatch：三行 + 没 m 会出声', nm1 && nm1.kind === 'multiline-no-m', nm1 && nm1.kind);
+check('explainNoMatch：建议的正是 m', nm1 && nm1.suggestFlag === 'm', nm1 && nm1.suggestFlag);
+check('explainNoMatch：标题里带行数', nm1 && nm1.title.indexOf('3 行') >= 0, nm1 && nm1.title);
+check('explainNoMatch：说明里点明 Java 同样为 0（别让用户以为是自己写错）', nm1 && nm1.detail.indexOf('Java') >= 0, nm1 && nm1.detail);
+
+/* 建议必须真的有效：勾上 m 后应当命中 2 处 */
+const emailRun = toJsRun(EMAIL_SRC, 'm');
+const emailRun2 = emailRun.ok ? runOnText(emailRun.source, emailRun.jsFlags, MAIL3) : { matches: [] };
+check('explainNoMatch：按建议勾 m 后命中 2 处', emailRun2.matches.length === 2, emailRun2.matches.length);
+check('explainNoMatch：勾了 m 就不再唠叨', explainNoMatch(EMAIL_SRC, 'm', MAIL3, 0) === null, 'should be null');
+check('explainNoMatch：有命中时不出现', explainNoMatch(EMAIL_SRC, '', MAIL3, 2) === null, 'should be null');
+
+/* 单行 + 末尾换行：Java 和 JS 真的不一样，必须点明 */
+const nm2 = explainNoMatch('^abc$', '', 'abc\n', 0);
+check('explainNoMatch：末尾换行 + $ 会出声', nm2 && nm2.kind === 'trailing-newline', nm2 && nm2.kind);
+check('explainNoMatch：末尾换行那条要点明两边差异', nm2 && nm2.detail.indexOf('JS') >= 0 && nm2.detail.indexOf('Java') >= 0, nm2 && nm2.detail);
+check('explainNoMatch：只 ^ 无 $ 时末尾换行不唠叨', explainNoMatch('^abc', '', 'abc\n', 0) === null, 'should be null');
+
+/* 不该出声的情况 —— 噪音比沉默更烦 */
+check('explainNoMatch：单行文本无动于衷', explainNoMatch(EMAIL_SRC, '', 'a@163.com', 0) === null, 'should be null');
+check('explainNoMatch：多行但没有锚点不说话', explainNoMatch('a+', '', 'a\nb\n', 0) === null, 'should be null');
+check('explainNoMatch：空文本不说话', explainNoMatch('^a$', '', '', 0) === null, 'should be null');
+check('explainNoMatch：转义的 \\$ 不算锚点', explainNoMatch('a\\$', '', 'a\na\n', 0) === null, 'should be null');
+check('explainNoMatch：字符类里的 [^a] 不算锚点', explainNoMatch('[^a]+', '', 'b\nc\n', 0) === null, 'should be null');
+check('explainNoMatch：字符类里的 [$] 不算锚点', explainNoMatch('[$]', '', 'x\ny\n', 0) === null, 'should be null');
+check('explainNoMatch：开了 x 模式不猜', explainNoMatch(EMAIL_SRC, 'x', MAIL3, 0) === null, 'should be null');
+
+/* 界面要用的字段形状 */
+check(
+  'explainNoMatch：返回字段齐全',
+  ['kind', 'title', 'detail', 'suggestFlag', 'suggestLabel'].every((k) => k in nm1),
+  Object.keys(nm1)
+);
+
+/* ============================================================
+ * 13. 界面接线 —— 逻辑对了不等于用户能看到
+ *
+ * 这里分两层，别混：
+ *   · 真挂载：用 esbuild 转 TSX + react-dom/server 渲染一次，能过说明
+ *     新 hook / 新 import / antd 组件用法没写坏（缺 import 会在这里炸）。
+ *   · 接线断言：只在源码文本层面确认「这个块真的写在 JSX 里、按钮真的有 onClick」。
+ *     它**不能**证明运行时渲染成什么样，只是防止改了逻辑忘了改界面。
+ * ============================================================ */
+const fsTool = require('fs');
+const esbuildTool = require('esbuild');
+const SRC_TOOL = path.join(ROOT, 'src', 'pages', 'RegexTool.tsx');
+const toolSrc = fsTool.readFileSync(SRC_TOOL, 'utf8');
+
+function loadRegexTool() {
+  const { code } = esbuildTool.transformSync(toolSrc, {
+    loader: 'tsx',
+    format: 'cjs',
+    jsx: 'automatic',
+    target: 'node18',
+    charset: 'utf8',
+    sourcefile: SRC_TOOL
+  });
+  const mod = { exports: {} };
+  const req = (id) => {
+    if (id === 'react') return require('react');
+    if (id === 'react/jsx-runtime') return require('react/jsx-runtime');
+    if (id === 'antd') return require('antd');
+    if (id === '@ant-design/icons') return require('@ant-design/icons');
+    if (id === '../api') return { __esModule: true, default: { copy: async () => ({ ok: true }) } };
+    if (id === '../msg') return { __esModule: true, toast: () => {} };
+    if (id === '../../shared/regexExplain') return R;
+    throw new Error('测试没有为这个依赖准备桩：' + id);
+  };
+  new Function('require', 'module', 'exports', code)(req, mod, mod.exports);
+  return mod.exports.default;
+}
+
+/* antd 会给正好两个汉字的按钮中间插一个空格（「邮 箱」），所以按字匹配 */
+const hasLabel = (html, s) => new RegExp(s.split('').join('\\s?')).test(html);
+
+let toolUiHtml = '';
+let toolUiErr = '';
+try {
+  const ReactT = require('react');
+  const { renderToStaticMarkup } = require('react-dom/server');
+  const Comp = loadRegexTool();
+  toolUiHtml = renderToStaticMarkup(ReactT.createElement(Comp));
+} catch (e) {
+  toolUiErr = (e && e.message) || String(e);
+}
+
+check('界面：RegexTool 能真实挂载（新 hook 与新 import 没写坏）', !toolUiErr && toolUiHtml.length > 800, toolUiErr || String(toolUiHtml.length));
+check('界面：四个示例常驻在工具栏里', ['邮箱', '手机号', '日志时间', '中文姓名'].every((s) => hasLabel(toolUiHtml, s)), ['邮箱', '手机号', '日志时间', '中文姓名'].filter((s) => !hasLabel(toolUiHtml, s)).join('、') || 'ok');
+check('界面：空输入时没有清空 / 撤销（不该凭空出现）', toolUiHtml.indexOf('清空') < 0 && toolUiHtml.indexOf('撤销') < 0, 'unexpected');
+check('界面：空输入时有引导语', toolUiHtml.indexOf('粘一条正则进来') >= 0, 'missing');
+/* 语法卡只在有输入时才渲染，空输入下挂载不到它 —— 这条只能做文本级断言 */
+check('接线：语法卡上有「与测试文本无关」的附注', toolSrc.indexOf('这两项只跟正则本身有关') >= 0, 'missing');
+
+check('接线：界面确实引入了 explainNoMatch', /explainNoMatch/.test(toolSrc), 'missing');
+check('接线：0 命中时渲染原因块', toolSrc.indexOf('reg-nomatch-title') >= 0 && toolSrc.indexOf('noMatch.detail') >= 0, 'missing');
+check(
+  '接线：清空 / 撤销 都绑了事件（点了要有反应）',
+  /onClick=\{clearSrc\}/.test(toolSrc) && /onClick=\{undoSrc\}/.test(toolSrc),
+  'missing onClick'
+);
+check(
+  '接线：示例区已被移出「仅空输入可见」的分支（这正是回不去的病根）',
+  toolSrc.indexOf('reg-examples') >= 0 && toolSrc.indexOf('EXAMPLES.map') < toolSrc.indexOf('{!src ?'),
+  'still inside empty-state branch'
+);
+
+const toolCss = fsTool.readFileSync(path.join(ROOT, 'src', 'styles.css'), 'utf8');
+check(
+  '样式：新块的类名都定义了',
+  ['.reg-examples', '.reg-ok-sub', '.reg-nomatch', '.reg-nomatch-title', '.reg-nomatch-detail'].every(
+    (c) => toolCss.indexOf(c) >= 0
+  ),
+  'missing css'
+);
 
 /* ---------- 汇总 ---------- */
 const failed = results.filter((r) => !r.ok);

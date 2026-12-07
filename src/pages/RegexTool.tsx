@@ -10,6 +10,7 @@ import {
   explain,
   toJsRun,
   runOnText,
+  explainNoMatch,
   captureSnippets,
   flagList
 } from '../../shared/regexExplain';
@@ -36,8 +37,35 @@ export default function RegexTool() {
   const [src, setSrc] = useState('');
   const [flags, setFlags] = useState<string[]>([]);
   const [text, setText] = useState('');
+  /**
+   * 套用示例/清空之前的输入，用来「撤销」。
+   * 之前示例区只在输入框为空时出现，点了就再也回不去 —— 用户要的就是能退回来。
+   */
+  const [prevSrc, setPrevSrc] = useState<string | null>(null);
 
   const flagStr = useMemo(() => flags.slice().sort().join(''), [flags]);
+
+  /** 套用示例：只记**第一次**套用前的内容，连点几个示例时撤销仍然回到用户自己写的那条 */
+  const applyExample = (e: { label: string; src: string }) => {
+    setPrevSrc((p) => (p === null ? src : p));
+    setSrc(e.src);
+    setFlags([]);
+  };
+
+  const clearSrc = () => {
+    if (!src) return;
+    setPrevSrc(src);
+    setSrc('');
+  };
+
+  const undoSrc = () => {
+    if (prevSrc === null) return;
+    setSrc(prevSrc);
+    setPrevSrc(null);
+  };
+
+  /** 勾上某个标志（「勾上 m 再试」用） */
+  const addFlag = (f: string) => setFlags((prev) => (prev.indexOf(f) >= 0 ? prev : prev.concat(f)));
 
   /* 解释与检查都只用 java 方言 */
   const ex = useMemo(() => explain(src, DEFAULT_DIALECT), [src]);
@@ -47,6 +75,12 @@ export default function RegexTool() {
     if (!text || !runnable || !runnable.ok) return null;
     return runOnText(runnable.source, runnable.jsFlags, text);
   }, [text, runnable]);
+
+  /** 一处都没命中时，能说清原因就说清 —— 只丢一句「没有匹配」等于让用户自己猜 */
+  const noMatch = useMemo(() => {
+    if (!run || !run.ok || run.matches.length > 0) return null;
+    return explainNoMatch(src, flagStr, text, 0);
+  }, [run, src, flagStr, text]);
 
   const caps = useMemo(() => captureSnippets(ex.captures), [ex]);
   const flagItems = useMemo(() => flagList(), []);
@@ -116,16 +150,29 @@ export default function RegexTool() {
           }))}
         />
 
+        {/* 示例常驻：之前只在空输入时出现，点一下就再也回不去 */}
+        <Space wrap size={6} className="reg-examples">
+          <span className="reg-examples-label">示例</span>
+          {EXAMPLES.map((e) => (
+            <Button key={e.label} size="small" onClick={() => applyExample(e)}>
+              {e.label}
+            </Button>
+          ))}
+          {src ? (
+            <Button size="small" type="text" onClick={clearSrc}>
+              清空
+            </Button>
+          ) : null}
+          {prevSrc !== null ? (
+            <Button size="small" type="text" onClick={undoSrc}>
+              撤销
+            </Button>
+          ) : null}
+        </Space>
+
         {!src ? (
           <div className="reg-hint">
-            <div>粘一条正则进来，右边会逐层解释它的每一段。</div>
-            <Space wrap size={6} style={{ marginTop: 8 }}>
-              {EXAMPLES.map((e) => (
-                <Button key={e.label} size="small" onClick={() => setSrc(e.src)}>
-                  {e.label}
-                </Button>
-              ))}
-            </Space>
+            <div>粘一条正则进来，右边会逐层解释它的每一段；也可以用上面的示例先看看效果。</div>
           </div>
         ) : syntax.ok ? (
           <div className="reg-ok">
@@ -141,6 +188,7 @@ export default function RegexTool() {
               共 {ex.nodes.length} 段，{ex.captures.length} 个捕获组
               {ex.javaOnly.length ? `，其中 ${ex.javaOnly.length} 处是 Java 独有写法` : ''}
             </div>
+            <div className="reg-ok-sub">这两项只跟正则本身有关，和下面的测试文本无关。</div>
             {syntax.confidence !== 'full' && syntax.unknown.length ? (
               <ul className="reg-unknown">
                 {syntax.unknown.slice(0, 6).map((u: any, i: number) => (
@@ -199,6 +247,17 @@ export default function RegexTool() {
               命中 {run.matches.length} 处{run.truncated ? '（只显示前 500 处）' : ''}
               {run.matches.length ? '' : ' —— 这段文本里没有匹配'}
             </div>
+            {noMatch ? (
+              <div className="reg-nomatch">
+                <div className="reg-nomatch-title">{noMatch.title}</div>
+                <div className="reg-nomatch-detail">{noMatch.detail}</div>
+                {noMatch.suggestFlag ? (
+                  <Button size="small" onClick={() => addFlag(noMatch.suggestFlag as string)}>
+                    {noMatch.suggestLabel || `勾上 ${noMatch.suggestFlag}`}
+                  </Button>
+                ) : null}
+              </div>
+            ) : null}
             {text ? <div className="reg-preview">{highlighted}</div> : null}
           </>
         ) : null}

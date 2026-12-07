@@ -1272,6 +1272,50 @@ body {
   margin-top: 10px;
 }
 
+/* v0.76.3：示例常驻 + 撤销 / 清空 */
+.reg-examples {
+  margin-top: 8px;
+  align-items: center;
+}
+
+.reg-examples-label {
+  font-size: 12px;
+  color: var(--muted);
+  margin-right: 2px;
+}
+
+/* 「这两项只跟正则本身有关」—— 解释卡上的灰色附注，别和测试区结论混起来 */
+.reg-ok-sub {
+  color: var(--muted);
+  font-size: 12px;
+}
+
+/* 0 命中时的原因说明：比 reg-warn 更显眼一点，因为它要给一条可点的建议 */
+.reg-nomatch {
+  font-size: 12.5px;
+  line-height: 1.8;
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-line);
+  color: var(--text-body);
+  border-radius: 8px;
+  padding: 8px 12px;
+  margin-top: 8px;
+}
+
+.reg-nomatch-title {
+  font-weight: 600;
+  color: var(--warning);
+  margin-bottom: 2px;
+}
+
+.reg-nomatch-detail {
+  color: var(--text-body);
+}
+
+.reg-nomatch .ant-btn {
+  margin-top: 6px;
+}
+
 .reg-blocked {
   font-size: 12.5px;
   line-height: 1.8;
