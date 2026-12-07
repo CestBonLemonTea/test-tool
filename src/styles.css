@@ -1401,6 +1401,95 @@ body {
   min-width: 0;
 }
 
+/* 一句话概述：把「逐段解释」读成一句人话，逐段解释本身不动 */
+.reg-sentence {
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--surface);
+  padding: 8px 10px;
+  margin-bottom: 8px;
+}
+
+.reg-sentence-label {
+  font-size: 12px;
+  color: var(--text-body);
+  margin-bottom: 3px;
+}
+
+.reg-sentence-tip {
+  font-size: 11px;
+  opacity: 0.65;
+  margin-left: 8px;
+}
+
+/* 口语 / 逐段 两种说法的小开关：只在两种说法都给得出时才出现 */
+.reg-mode {
+  display: inline-flex;
+  gap: 2px;
+  margin-left: 8px;
+  padding: 1px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  vertical-align: middle;
+}
+
+.reg-mode-i {
+  padding: 0 6px;
+  font-size: 11px;
+  line-height: 16px;
+  border-radius: 3px;
+  cursor: pointer;
+  color: var(--text-muted, #888);
+}
+
+.reg-mode-i:hover {
+  color: var(--primary);
+}
+
+.reg-mode-on {
+  background: var(--primary-line);
+  color: var(--primary);
+  font-weight: 500;
+}
+
+.reg-sentence-body {
+  font-size: 13px;
+  line-height: 1.9;
+  color: var(--text);
+}
+
+/* 能定位的片段：点一下在下面高亮对应那一段，所以要有「可点」的样子 */
+.reg-seg {
+  cursor: pointer;
+  border-bottom: 1px dashed var(--primary-line-strong);
+  border-radius: 3px;
+  padding: 0 1px;
+  transition: background 0.15s;
+}
+
+.reg-seg:hover {
+  background: var(--fill);
+}
+
+.reg-seg-on {
+  background: var(--primary-line);
+}
+
+/* 被点中的逐段解释行 */
+.reg-node-on {
+  background: var(--primary-line);
+  border-radius: 4px;
+  box-shadow: 0 0 0 3px var(--primary-line);
+}
+
+/* 示例旁边那句「11 位」，由引擎算出来，不手写 */
+.reg-ex-len {
+  font-size: 11px;
+  color: var(--text-body);
+  opacity: 0.75;
+  margin-left: 3px;
+}
+
 .reg-caps {
   display: flex;
   flex-direction: column;
@@ -3210,6 +3299,51 @@ body {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+/*
+ * v0.76.4：「收起设置」顶部条。
+ *
+ * 左边是折叠开关（折叠时后面跟一行摘要：生成什么 / 类名 / 包名 / 页面），
+ * 右边是动作按钮。这两样任何时候都在，所以单独一行放在最上面。
+ * 窄窗口时靠 flex-wrap 换行，别把按钮压成小方块。
+ */
+.codegen-cfg-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-height: 24px;
+}
+.codegen-cfg-toggle.ant-btn {
+  padding: 0 6px;
+  color: var(--text-2);
+  font-size: var(--fs-sm);
+}
+.codegen-cfg-toggle.ant-btn:hover {
+  color: var(--primary-text);
+}
+.codegen-cfg-sum {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+.codegen-cfg-sum b {
+  font-weight: 600;
+  color: var(--text-1);
+}
+.codegen-cfg-dot {
+  color: var(--text-3);
+  padding: 0 1px;
+}
+.codegen-cfg-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
 }
 .codegen-desc {
   font-size: var(--fs-sm);

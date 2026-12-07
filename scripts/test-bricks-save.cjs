@@ -881,6 +881,53 @@ check('defaultFlowName 页面名为空时兜底「未命名页面」', /^未命�
     'missing text'
   );
 
+  /* v0.76.4：hideSettings —— 只藏「设置条」那一行，面板其余部分照旧 */
+  let hiddenHtml = '';
+  let hiddenErr = '';
+  try {
+    const React = require('react');
+    const { renderToStaticMarkup } = require('react-dom/server');
+    const RealBricks = createRealLoader()(BRICKS).default;
+    hiddenHtml = renderToStaticMarkup(
+      React.createElement(RealBricks, {
+        pages: PAGES,
+        pageId: 'pg1',
+        onSelectPage: () => {},
+        pageName: '登录页',
+        pageUrl: '/login',
+        elements: FOUR,
+        lang: 'java',
+        onCopy: () => {},
+        flows: [FLOW_REC],
+        onSaveFlow: () => true,
+        onNotify: () => {},
+        hideSettings: true,
+        pomReady: true,
+        onGoGeneratePom: () => {},
+        initialState: { steps: SAVE_BOOT.steps, pomMode: 'generated', pomClass: '', pomVar: '' },
+        onStateChange: () => {}
+      })
+    );
+  } catch (e) {
+    hiddenErr = (e && e.message) || String(e);
+  }
+  const HIDDEN_TEXT = ['保存为流程', '载入流程', '失败截图', '选择已有类'];
+  check(
+    'hideSettings 仍渲染积木区（没有把整块弄崩）',
+    !hiddenErr && hiddenHtml.indexOf('积木库') >= 0,
+    hiddenErr || hiddenHtml.length
+  );
+  check(
+    'hideSettings 藏掉整条设置条（页面 / POM / 失败截图 / 流程保存）',
+    HIDDEN_TEXT.every((t) => hiddenHtml.indexOf(t) < 0),
+    HIDDEN_TEXT.filter((t) => hiddenHtml.indexOf(t) >= 0).join(',')
+  );
+  check(
+    '藏设置条不影响「用本页生成的」提示（它不属于设置条）',
+    hiddenHtml.indexOf('已生成过') >= 0,
+    'hint lost'
+  );
+
   /* ============================================================
    * 汇总
    * ============================================================ */

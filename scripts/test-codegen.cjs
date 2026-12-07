@@ -366,6 +366,60 @@ check('页面有复制', /doCopy/.test(pageSrc), 'no copy');
 check('页面支持三种数据源', /kind === 'api'/.test(pageSrc) && /kind === 'page'/.test(pageSrc) && /kind === 'model'/.test(pageSrc), 'missing kind');
 check('页面有元素增删', /addElement/.test(pageSrc) && /removeElement/.test(pageSrc), 'no element edit');
 
+/* ---------- 10.1 「收起设置」（v0.76.4） ---------- */
+/*
+ * 这块要钉住的是三件事，任何一件破了功能都会退化：
+ *   1) 默认必须是**展开**（用户明确要求），折叠只能是手动触发；
+ *   2) 折叠状态要记住（切视图 / 重开窗口不该又弹开）；
+ *   3) 动作按钮必须在折叠区**之外** —— 否则「收起设置」之后页面对象类 /
+ *      接口骨架这两个视图就没有生成入口了。
+ */
+const bricksSrc = fs.readFileSync(
+  path.join(__dirname, '..', 'src', 'components', 'ui-bricks', 'BricksPanel.tsx'),
+  'utf8'
+);
+const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+
+check('页面有折叠状态 cfgCollapsed', /const \[cfgCollapsed, setCfgCollapsed\]/.test(pageSrc), 'no state');
+check(
+  '默认展开：只有存过 "1" 才算收起',
+  /getItem\(CFG_COLLAPSED_KEY\) === '1'/.test(pageSrc),
+  'default must be expanded'
+);
+check('折叠状态落 localStorage（切视图 / 重开都记住）', /setItem\(CFG_COLLAPSED_KEY/.test(pageSrc), 'not persisted');
+check(
+  '折叠开关双态文案：收起设置 / 展开设置',
+  /收起设置/.test(pageSrc) && /展开设置/.test(pageSrc),
+  'no toggle label'
+);
+check(
+  '动作按钮提到折叠区之外（收起后仍能生成）',
+  /const actionButtons = inBricksView \? null :/.test(pageSrc) && /codegen-cfg-actions/.test(pageSrc),
+  'buttons still inside collapsible region'
+);
+check(
+  '工具条里不再重复渲染生成预览（全页只有一处 doPreview 按钮）',
+  (pageSrc.match(/onClick=\{doPreview\}/g) || []).length === 1,
+  (pageSrc.match(/onClick=\{doPreview\}/g) || []).length
+);
+check('存在可折叠区（cfgCollapsed ? null : <>）', /\{cfgCollapsed \? null : \(/.test(pageSrc), 'no collapsible region');
+check(
+  '两个积木面板都跟随折叠（hideSettings）',
+  (pageSrc.match(/hideSettings=\{cfgCollapsed\}/g) || []).length === 2,
+  (pageSrc.match(/hideSettings=\{cfgCollapsed\}/g) || []).length
+);
+check(
+  '折叠摘要带动 生成 / 类名 / 包名（收起后还知道在生成什么）',
+  /codegen-cfg-sum/.test(pageSrc) &&
+    /<span className="muted">生成<\/span>/.test(pageSrc) &&
+    /<span className="muted">类名<\/span>/.test(pageSrc) &&
+    /<span className="muted">包名<\/span>/.test(pageSrc),
+  'summary incomplete'
+);
+check('积木面板：hideSettings 只是不渲染设置条', /hideSettings \? null : \(/.test(bricksSrc), 'no guard');
+check('积木面板声明了 hideSettings 入参', /hideSettings\?: boolean/.test(bricksSrc), 'no prop type');
+check('CSS 有 .codegen-cfg-head', /\.codegen-cfg-head \{/.test(cssSrc), 'no css');
+
 /* ---------- 11. 侧边栏入口 ---------- */
 const collections = require('../shared/collections.js');
 check('TOOLS 有代码生成', collections.TOOLS.some((t) => t.key === 'codegen'), collections.TOOLS.map((t) => t.key));

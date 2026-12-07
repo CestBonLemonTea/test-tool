@@ -7,7 +7,9 @@ import {
   CopyOutlined,
   ReloadOutlined,
   FileTextOutlined,
-  FolderOpenOutlined
+  FolderOpenOutlined,
+  UpOutlined,
+  DownOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
@@ -239,6 +241,9 @@ export function groupTargets(list: Target[]): { label: string; options: { value:
  */
 export type CodegenPageProps = { onNavigate?: OnNavigate };
 
+/** v0.76.4：「收起设置」的本地记忆键（切换视图 / 重开窗口都保留用户上次的选择） */
+const CFG_COLLAPSED_KEY = 'testtool.codegen.cfgCollapsed';
+
 export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
   /**
    * v0.63：从「流程模板」编辑页点「去生成代码」跳过来的交接（只生效一次）。
@@ -387,6 +392,33 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
   }, [handoffFlow]);
   /** 两个积木视图都会顶掉工具条上的「生成预览 / 保存到文件 / 复制」 */
   const inBricksView = showBricks || showApiBricks;
+
+  /**
+   * v0.76.4：「收起设置」。
+   *
+   * 顶上那几行（生成目标 / 类名 / 包名 / config 开关 / 包名说明 / 目标说明）都是一次性配置：
+   * 定下来之后用户大部分时间在拼积木、看生成结果，全展开时它们占掉小半屏。
+   *
+   * 默认**展开**（用户明确要求「按钮默认展开状态，可手动折叠」）；
+   * 折叠状态记在 localStorage —— 切到别的页面再回来、甚至重开窗口，都不该又弹开。
+   */
+  const [cfgCollapsed, setCfgCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(CFG_COLLAPSED_KEY) === '1';
+    } catch (e) {
+      // 隐私模式 / 存储被禁：读不到就当展开，功能不受影响
+      return false;
+    }
+  });
+  const toggleCfg = (next?: boolean) => {
+    const v = typeof next === 'boolean' ? next : !cfgCollapsed;
+    setCfgCollapsed(v);
+    try {
+      localStorage.setItem(CFG_COLLAPSED_KEY, v ? '1' : '0');
+    } catch (e) {
+      /* 存不上就只在本次会话里生效，不值得打扰用户 */
+    }
+  };
   /**
    * 元素表格里的代码预览按当前生成目标的语言来出。
    * Java 和 Python 的定位 API 风格不同（getByLabel vs get_by_label），预览不能说谎。
@@ -1011,6 +1043,35 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
     );
   }
 
+  /**
+   * 工具条右侧的三个动作按钮。
+   *
+   * v0.76.4：从工具条里搬到这里 —— 「收起设置」后工具条整块不渲染，
+   * 按钮要是跟着藏起来，「页面对象类」/「接口测试类骨架」两个视图就没法生成。
+   * 积木视图下本来就不出这三个按钮（生成动作在积木面板里）。
+   */
+  const actionButtons = inBricksView ? null : (
+    <>
+      <Button
+        type="primary"
+        size="small"
+        icon={<CodeOutlined />}
+        onClick={doPreview}
+        loading={busy}
+        // 包名非法时按钮先灰掉：点下去只会再弹一次同样的错，不如直接不可点
+        disabled={!!pkgError}
+      >
+        生成预览
+      </Button>
+      <Button size="small" icon={<SaveOutlined />} onClick={doSave} disabled={!code || !!pkgError}>
+        保存到文件
+      </Button>
+      <Button size="small" icon={<CopyOutlined />} onClick={doCopy} disabled={!code}>
+        复制
+      </Button>
+    </>
+  );
+
   return (
     <div className="codegen-page">
       {pageHead}
@@ -1026,6 +1087,51 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
           style={{ marginBottom: 8 }}
         />
       ) : null}
+      {/*
+        顶部：折叠开关 + 摘要 + 动作按钮（v0.76.4）。
+        这几样是**任何时候都该能碰到**的：换视图、生成、保存、复制，
+        以及知道「我现在到底在生成什么」。所以它们不进可折叠区。
+      */}
+      <div className="codegen-cfg-head">
+        <Button
+          size="small"
+          type="text"
+          className="codegen-cfg-toggle"
+          icon={cfgCollapsed ? <DownOutlined /> : <UpOutlined />}
+          onClick={() => toggleCfg()}
+          title={cfgCollapsed ? '把生成目标 / 类名 / 包名这些设置展开' : '把设置折叠起来，多留点地方拼积木'}
+        >
+          {cfgCollapsed ? '展开设置' : '收起设置'}
+        </Button>
+        {cfgCollapsed ? (
+          <span className="codegen-cfg-sum">
+            <span className="muted">生成</span>
+            <b>{current ? String(current.label || current.key) : '—'}</b>
+            <span className="codegen-cfg-dot">·</span>
+            <span className="muted">类名</span>
+            <b>{className.trim() || '自动推断'}</b>
+            {showPkgInput ? (
+              <>
+                <span className="codegen-cfg-dot">·</span>
+                <span className="muted">包名</span>
+                <b className="mono">{pkgEffective}</b>
+              </>
+            ) : null}
+            {showBricks && pageName ? (
+              <>
+                <span className="codegen-cfg-dot">·</span>
+                <span className="muted">页面</span>
+                <b>{pageName}</b>
+              </>
+            ) : null}
+          </span>
+        ) : null}
+        {actionButtons ? <div className="codegen-cfg-actions">{actionButtons}</div> : null}
+      </div>
+
+      {/* 以下都是「一次性配置」：收起后只是不占地方，值一样还在 */}
+      {cfgCollapsed ? null : (
+        <>
       {/* 顶部：生成目标 */}
       <div className="codegen-bar">
         <Space size={8} wrap>
@@ -1088,36 +1194,10 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
             </>
           ) : null}
           {/*
-            积木视图下这三个按钮是「页面对象类」/「接口测试类骨架」视图的操作
-            （生成/保存的是整份骨架文件），留在这儿点了没反应，会让人以为坏了 ——
-            直接不渲染，切回对应视图就有。
+            v0.76.4：三个动作按钮（生成预览 / 保存到文件 / 复制）搬到了上方的
+            `.codegen-cfg-head` 里（见 actionButtons）—— 这一块会随「收起设置」隐藏，
+            按钮留在这儿就等于「收起之后没法生成」。
           */}
-          {inBricksView ? null : (
-            <>
-              <Button
-                type="primary"
-                size="small"
-                icon={<CodeOutlined />}
-                onClick={doPreview}
-                loading={busy}
-                // 包名非法时按钮先灰掉：点下去只会再弹一次同样的错，不如直接不可点
-                disabled={!!pkgError}
-              >
-                生成预览
-              </Button>
-              <Button
-                size="small"
-                icon={<SaveOutlined />}
-                onClick={doSave}
-                disabled={!code || !!pkgError}
-              >
-                保存到文件
-              </Button>
-              <Button size="small" icon={<CopyOutlined />} onClick={doCopy} disabled={!code}>
-                复制
-              </Button>
-            </>
-          )}
         </Space>
       </div>
 
@@ -1209,6 +1289,8 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
       ) : null}
 
       {current ? <div className="codegen-desc muted">{current.desc}</div> : null}
+        </>
+      )}
 
       {/* Playwright POM 目标才有的视图切换：动作拼装（新）/ 页面对象类（原有） */}
       {isBricksTarget ? (
@@ -1266,6 +1348,8 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
           onStateChange={(s: any) => {
             bricksStateRef.current = s;
           }}
+          /* v0.76.4：跟着「收起设置」一起藏（页面 / POM / 变量那一行） */
+          hideSettings={cfgCollapsed}
         />
       ) : showApiBricks ? (
         <ApiBricksPanel
@@ -1286,6 +1370,8 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
           onStateChange={(s: any) => {
             apiBricksStateRef.current = s;
           }}
+          /* v0.76.4：同上（接口流程视图的设置条） */
+          hideSettings={cfgCollapsed}
         />
       ) : (
         <div className="codegen-body">

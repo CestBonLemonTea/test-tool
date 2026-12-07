@@ -104,6 +104,17 @@ type Props = {
    * 平台不存生成的代码，所以只能靠调用方记住「点过页面对象类的生成预览」。
    */
   pomReady?: boolean;
+  /**
+   * v0.76.4：把整条「设置条」（页面 / POM / 变量 / 流程保存）藏起来。
+   *
+   * 代码生成页把它做成「收起设置」：不折叠时设置条占掉小半屏，
+   * 而选项定下来之后大部分时间只是在拼积木、看生成结果。
+   *
+   * 只跳过**渲染**，pomMode / pomClass / 失败截图这些 state 全在组件内部，
+   * 重新展开时原样还在 —— 折叠不是「重置」。
+   * 不传 = 保持老行为（设置条始终在），别的调用方一个字都不用改。
+   */
+  hideSettings?: boolean;
   /** 点「去生成页面对象类」：调用方切到 POM 视图并顺手生成 */
   onGoGeneratePom?: () => void;
   /**
@@ -173,7 +184,8 @@ export default function BricksPanel(props: Props) {
     onGoGeneratePom,
     packageName: packageNameProp,
     initialState,
-    onStateChange
+    onStateChange,
+    hideSettings
   } = props;
 
   /**
@@ -542,7 +554,9 @@ export default function BricksPanel(props: Props) {
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8, flex: 1, minHeight: 0 }}>
-      {/* ---------- 设置条：页面 / POM / 变量 ---------- */}
+      {/* ---------- 设置条：页面 / POM / 变量 ----------
+          v0.76.4：调用方可以要求把整条藏起来（代码生成页的「收起设置」）。 */}
+      {hideSettings ? null : (
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
         <span className="muted">页面</span>
         <Select
@@ -723,6 +737,7 @@ export default function BricksPanel(props: Props) {
           />
         </Space>
       </div>
+      )}
 
       {/* ---------- 「用本页生成的」：产物在哪 / 先做什么 ---------- */}
       {pomMode === 'generated' ? (
