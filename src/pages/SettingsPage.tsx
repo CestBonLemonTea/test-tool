@@ -1541,7 +1541,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
                     release-assets.githubusercontent.com）。可以挂代理重试，或者到 Releases 页面手动下载：
                   </div>
                   <div className="mono" style={{ marginTop: 2, fontSize: 11.5, wordBreak: 'break-all' }}>
-                    https://github.com/1148872017/test-tool/releases/latest
+                    https://github.com/CestBonLemonTea/test-tool/releases/latest
                   </div>
                 </div>
               ) : null}

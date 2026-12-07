@@ -25,7 +25,7 @@ const path = require('path');
 const https = require('https');
 const { execFileSync } = require('child_process');
 
-const REPO = '1148872017/test-tool';
+const REPO = 'CestBonLemonTea/test-tool';
 const ROOT = path.resolve(__dirname, '..');
 const RELEASE_DIR = path.join(ROOT, 'release');
 

@@ -263,7 +263,7 @@ function runProbe(opts) {
    * 2. 更新通道
    * ============================================================ */
   {
-    const GOOD_PREFIX = 'https://github.com/1148872017/test-tool/releases/download/';
+    const GOOD_PREFIX = 'https://github.com/CestBonLemonTea/test-tool/releases/download/';
     const GOOD_NAME = 'test-tool-Setup-0.43.0-x64.exe';
     const GOOD_URL = GOOD_PREFIX + 'v0.43.0/' + GOOD_NAME;
 
@@ -271,7 +271,7 @@ function runProbe(opts) {
     check('更新：官方前缀放行', updater.isAllowedUpdateUrl(GOOD_URL) === true);
     check('更新：http 的任意主机拒绝', updater.isAllowedUpdateUrl('http://evil.com/x.exe') === false);
     check('更新：github 其它仓库拒绝', updater.isAllowedUpdateUrl('https://github.com/evil/repo/releases/download/v1/x.exe') === false);
-    check('更新：同前缀绕过（download-evil）拒绝', updater.isAllowedUpdateUrl('https://github.com/1148872017/test-tool/releases/download-evil/v1/x.exe') === false);
+    check('更新：同前缀绕过（download-evil）拒绝', updater.isAllowedUpdateUrl('https://github.com/CestBonLemonTea/test-tool/releases/download-evil/v1/x.exe') === false);
     check('更新：file:// 拒绝', updater.isAllowedUpdateUrl('file:///C:/Windows/System32/cmd.exe') === false);
     check('更新：空 url 拒绝', updater.isAllowedUpdateUrl('') === false);
 
@@ -320,7 +320,7 @@ function runProbe(opts) {
     );
 
     /* 2.5 update:* 通道带解锁校验（在锁定态下验证，见第 4 部分） */
-    check('更新：频道前缀常量存在', /^https:\/\/github\.com\/1148872017\/test-tool\/releases\/download\/$/.test(updater.DOWNLOAD_PREFIX), updater.DOWNLOAD_PREFIX);
+    check('更新：频道前缀常量存在', /^https:\/\/github\.com\/CestBonLemonTea\/test-tool\/releases\/download\/$/.test(updater.DOWNLOAD_PREFIX), updater.DOWNLOAD_PREFIX);
   }
 
   /* ============================================================

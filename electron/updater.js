@@ -42,7 +42,7 @@ const { execFileSync } = require('child_process');
 const yaml = require('js-yaml');
 const { shell, app, net, session } = require('electron');
 
-const REPO = '1148872017/test-tool';
+const REPO = 'CestBonLemonTea/test-tool';
 const API_LATEST = `https://api.github.com/repos/${REPO}/releases/latest`;
 const REDIRECT_LATEST = `https://github.com/${REPO}/releases/latest`;
 const DOWNLOAD_BASE = `https://github.com/${REPO}/releases/download`;
@@ -151,7 +151,7 @@ let cancelled = false;
  * 下载地址白名单。
  *
  * 用**完整前缀**（含末尾 `/`）比较，防止
- * `https://github.com/1148872017/test-tool/releases/download-evil/x.exe`
+ * `https://github.com/CestBonLemonTea/test-tool/releases/download-evil/x.exe`
  * 这类同前缀绕过。
  *
  * @param {string} url
@@ -355,7 +355,7 @@ function netGet(url, extraHeaders, redirectMode) {
  *   Electron 的 net 模块在 manual 模式下实测报 `ERR_CONNECTION_CLOSED`。
  *
  * 改用 `redirect: 'follow'` 跟到最终页面，从 HTML 里解析 tag：
- *   页面里一定有 `<a href="/1148872017/test-tool/releases/tag/v0.26.8">`
+ *   页面里一定有 `<a href="/CestBonLemonTea/test-tool/releases/tag/v0.26.8">`
  */
 async function checkByRedirect() {
   const res = await netGet(REDIRECT_LATEST, null, 'follow');
