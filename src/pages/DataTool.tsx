@@ -14,7 +14,16 @@ import { useHotkeys } from '../hooks/useHotkeys';
 
 // 生成逻辑抽到 shared/faker.js，前后端共用（大数量在 Node 侧生成写文件）
 // 字段名序号器也放那边：纯函数，Node 测试能直接跑（.tsx 跑不了）
-import { TYPES, TYPE_MAP, createFieldNamer, genOne, genDate, toCsv, toJson } from '../../shared/faker';
+import {
+  TYPES,
+  TYPE_MAP,
+  createFieldNamer,
+  renameOnTypeChange,
+  genOne,
+  genDate,
+  toCsv,
+  toJson
+} from '../../shared/faker';
 // 「用作压测参数」：把 CSV 的路径/表头/跳过首行一次性交给「脚本生成」
 import { buildCsvHandoff, setCsvHandoff } from '../features/jmx/csvHandoff';
 import type { OnNavigate } from '../route';
@@ -28,12 +37,21 @@ type Field = {
   type: string;
   /** 固定值（填了就不用随机生成） */
   fixed: string;
+  /**
+   * 这个名字是不是「按类型自动生成」的。
+   *
+   * true  → 切类型时名字跟着改（电话 → 邮箱，mobile 变 email）
+   * false → 用户亲手敲过，切类型不动它（他可能故意叫 mobile 却存别的）
+   *
+   * 老数据没有这个字段时按 true 算（见 shared/faker.renameOnTypeChange）。
+   */
+  nameAuto: boolean;
 };
 
 /** 字段行自增 id（只在前端用于 React key，不发给主进程） */
 let fieldSeq = 0;
 const makeField = (patch?: Partial<Omit<Field, 'id'>>): Field =>
-  Object.assign({ id: ++fieldSeq, name: '', type: 'name', fixed: '' }, patch || {});
+  Object.assign({ id: ++fieldSeq, name: '', type: 'name', fixed: '', nameAuto: true }, patch || {});
 
 /** 默认字段组合（开箱即用的「用户表」样例） */
 const DEFAULT_FIELDS: Field[] = [
@@ -142,8 +160,6 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
    */
   const namerRef = useRef<ReturnType<typeof createFieldNamer> | null>(null);
   if (!namerRef.current) namerRef.current = createFieldNamer(DEFAULT_FIELDS);
-  /** 取某类型的下一个默认字段名（调用一次就占掉一个号） */
-  const nextNameFor = (type: string) => namerRef.current!.next(type);
 
   const [count, setCount] = useState(5);
   /** 最近一次「大数量导出」的结果 */
@@ -333,26 +349,45 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
    * 用户**选了类型之后**，setFieldType 会自动补默认名（它只在 name 为空时补）。
    * 所以「连着加 5 个手机号」仍然只需要点 5 次下拉，名字自动递增。
    */
+  /**
+   * 加一行空白待填的字段。
+   *
+   * 这里**故意不给名字**（v0.46.0 用户反馈：自动填好名字的新行看起来像已经有数据了）。
+   * 但「空白行 + 再点同一个类型」曾经什么都不发生 —— antd Select 选同一值不触发
+   * onChange，名字就永远空着。现在由 Select 的 onSelect 兜这一种情况（见下方字段行）。
+   */
   const addField = () => {
     setFields((prev) => prev.concat([makeField()]));
   };
   const removeField = (id: number) => setFields((prev) => prev.filter((f) => f.id !== id));
   const setField = (id: number, key: 'name' | 'type' | 'fixed', v: string) => {
-    setFields((prev) => prev.map((f) => (f.id === id ? Object.assign({}, f, { [key]: v }) : f)));
+    setFields((prev) =>
+      prev.map((f) => {
+        if (f.id !== id) return f;
+        // 手改过名字就不能再当成「自动名」——否则切类型会把用户起的名字冲掉
+        if (key === 'name') return Object.assign({}, f, { name: v, nameAuto: false });
+        return Object.assign({}, f, { [key]: v });
+      })
+    );
   };
 
   /**
-   * 切换字段类型。
+   * 切换字段类型（名字要不要跟着改见 shared/faker.renameOnTypeChange）。
    *
-   * 名字有内容就**不动**（用户可能故意保留，比如把「手机号」字段改成文本但
-   * 仍然叫 mobile）；只有当名字是空的才按新类型补一个默认名。
+   * 老逻辑是「名字有内容就不动」，本意是怕覆盖用户手改的名字，但把「自动生成的名字」
+   * 也一起保护了 —— 电话改成邮箱后名字还叫 mobile，导出的表头和内容对不上。
+   * 现在按 nameAuto 分开处理：自动名跟着改，手写名不动。
    */
   const setFieldType = (id: number, v: string) => {
     const target = fields.find((f) => f.id === id);
-    const fillName = target && !target.name.trim() ? nextNameFor(v) : '';
+    if (!target) return;
+    const takenNames = fields.filter((f) => f.id !== id).map((f) => f.name);
+    const renamed = renameOnTypeChange(target, v, namerRef.current!, takenNames);
     setFields((prev) =>
       prev.map((f) =>
-        f.id === id ? Object.assign({}, f, fillName ? { type: v, name: fillName } : { type: v }) : f
+        f.id === id
+          ? Object.assign({}, f, { type: v, name: renamed.name, nameAuto: renamed.nameAuto })
+          : f
       )
     );
   };
@@ -604,6 +639,11 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
                         size="small"
                         value={f.type}
                         onChange={(v) => setFieldType(f.id, v)}
+                        // 选「同一个」类型时 onChange 不触发，但名字还可能空着（用户手动清空过），
+                        // 这里补一手：只在「同值且名字为空」时动，别和 onChange 双触发多占号
+                        onSelect={(v) => {
+                          if (v === f.type && !f.name.trim()) setFieldType(f.id, v);
+                        }}
                         style={{ width: '100%' }}
                         options={TYPES}
                         virtual={false}

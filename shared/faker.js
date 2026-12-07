@@ -314,6 +314,31 @@ function createFieldNamer(initialFields) {
     },
 
     /**
+     * 按「已有的名字」占用序号，只增不减。
+     *
+     * 给「切类型改名」用：改完拿到 `mobile` 这种**基础名**时，如果只是把它写回列表
+     * 而不碰计数器，下一次 `next('phone')` 还会返回 `mobile`（撞名）。
+     * 所以基础名要 claim 成 1，`mobile_3` 要 claim 成 3。
+     *
+     * @param {string} type
+     * @param {string} name
+     */
+    claim(type, name) {
+      const key = TYPE_MAP[type] ? type : TYPES[0].value;
+      const base = defaultNameOf(key);
+      const s = String(name || '').trim();
+      if (!s) return this;
+      if (s === base) {
+        used[key] = Math.max(used[key] || 0, 1);
+        return this;
+      }
+      if (s.indexOf(base + '_') !== 0) return this; // 手写的别的名字，不参与计数
+      const n = Number(s.slice(base.length + 1));
+      if (Number.isInteger(n) && n > 0) used[key] = Math.max(used[key] || 0, n);
+      return this;
+    },
+
+    /**
      * 追加种子（运行期又恢复了外部字段时用），只增不减。
      * @param {Array<{name?: string}>} fields
      */
@@ -329,6 +354,48 @@ function createFieldNamer(initialFields) {
       return out;
     }
   };
+}
+
+/**
+ * 切换字段类型时，字段名该不该跟着改。
+ *
+ * 两种名字必须分开对待（之前混在一起，才会出现「电话改成邮箱，名字还叫 mobile」）：
+ *   - **自动生成的**（`nameAuto !== false`）→ 跟着类型改
+ *   - **用户手写的**（`nameAuto === false`）→ 一律不动（他可能故意叫 mobile 却存别的）
+ *   - 名字**空着**的 → 不管标记如何，都补一个
+ *
+ * 新名字优先用该类型的**默认名**（userName / mobile …）；只有默认名已被别的行占了，
+ * 才退到 namer 取 `userName_2` 这种。这样「电话 → 邮箱 → 电话」能回到 `mobile`，
+ * 而不是一路 `mobile_2`、`mobile_3` 往上飘。
+ *
+ * @param {{name?: string, nameAuto?: boolean}} field 改之前的字段
+ * @param {string} newType 新类型
+ * @param {{next:(t:string)=>string, claim?:(t:string,n:string)=>any}} namer 同一个序号器
+ * @param {string[]} [takenNames] 同一张表里**其他行**正在用的名字（含空值，会被忽略）
+ * @returns {{name: string, nameAuto: boolean}} 改之后的名字与「是否自动生成」标记
+ */
+function renameOnTypeChange(field, newType, namer, takenNames) {
+  const cur = String((field && field.name) || '').trim();
+  const auto = !field || field.nameAuto !== false;
+  // 手写名有内容：原样保留
+  if (!auto && cur) return { name: cur, nameAuto: false };
+  if (!TYPE_MAP[newType]) return { name: cur, nameAuto: auto };
+
+  const taken = new Set(
+    (Array.isArray(takenNames) ? takenNames : []).map((n) => String(n || '').trim()).filter(Boolean)
+  );
+  taken.delete(cur); // 自己这一行的旧名不算占位
+
+  const base = defaultNameOf(newType);
+  if (!taken.has(base)) {
+    if (namer && typeof namer.claim === 'function') namer.claim(newType, base);
+    return { name: base, nameAuto: true };
+  }
+  if (!namer || typeof namer.next !== 'function') return { name: cur, nameAuto: auto };
+
+  let name = namer.next(newType);
+  for (let i = 0; i < 500 && taken.has(name); i++) name = namer.next(newType);
+  return { name, nameAuto: true };
 }
 
 /**
@@ -440,6 +507,7 @@ module.exports = {
   FALLBACK_NAME,
   defaultNameOf,
   createFieldNamer,
+  renameOnTypeChange,
   genOne,
   genRows,
   genColumn,

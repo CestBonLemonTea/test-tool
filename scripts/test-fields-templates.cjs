@@ -17,7 +17,7 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const faker = require('../shared/faker.js');
-const { TYPES, createFieldNamer, defaultNameOf } = faker;
+const { TYPES, createFieldNamer, defaultNameOf, renameOnTypeChange } = faker;
 const templates = require('../shared/scriptTemplates.js');
 const { generateJmx, normalizeExtras } = require('../shared/jmxgen.js');
 const { parseJmx } = require('../electron/jmx.js');
@@ -163,7 +163,11 @@ check('未知类型退回 field', defaultNameOf('not-a-type') === 'field', defau
   const src = read('src/pages/DataTool.tsx');
   check('DataTool 从 shared/faker 引入 createFieldNamer', /createFieldNamer/.test(src) && /from '\.\.\/\.\.\/shared\/faker'/.test(src), 'not imported');
   check('计数器放在 useRef 里（跨渲染连续）', /useRef<ReturnType<typeof createFieldNamer> \| null>/.test(src), 'not in ref');
-  check('有 nextNameFor 取号函数', /const nextNameFor = \(type: string\) => namerRef\.current!\.next\(type\)/.test(src), 'no nextNameFor');
+  check(
+    '取号仍统一走 namer（不再散落的 nextNameFor）',
+    /namerRef\.current = createFieldNamer\(DEFAULT_FIELDS\)/.test(src) && /namerRef\.current!/.test(src),
+    'namer ref not wired'
+  );
   // v0.46.0：用户反馈「类型跟随上一行 + 名字自动填」让新行看起来像已填好的，
   // 改成空白待填行；用户选类型后 setFieldType 会自动补默认名（下面那条断言守着）。
   check(
@@ -173,10 +177,17 @@ check('未知类型退回 field', defaultNameOf('not-a-type') === 'field', defau
   );
   check('makeField 默认是空的 name + name 类型', /name: '',\s*type: 'name'/.test(src), 'makeField 默认值变了');
   check('字段名 placeholder 改为「默认按类型自动命名」', /placeholder="默认按类型自动命名"/.test(src), 'placeholder not updated');
+  // v0.76.3：老逻辑「名字有内容就不动」把**自动生成的名字**也一起保护了，
+  // 于是「电话改成邮箱」后名字还叫 mobile（用户报的 bug）。改成按 nameAuto 分开处理。
   check(
-    '切换类型时不覆盖已有名字，只有名字为空才补默认名',
-    /const fillName = target && !target\.name\.trim\(\) \? nextNameFor\(v\) : ''/.test(src) && /setFieldType\(f\.id, v\)/.test(src),
+    '切换类型走 renameOnTypeChange（自动名跟着改、手写名不动）',
+    /const renamed = renameOnTypeChange\(target, v, namerRef\.current!, takenNames\)/.test(src) && /renameOnTypeChange,/.test(src),
     'type switch logic missing'
+  );
+  check(
+    '手改名字后不再被当成自动名（否则切类型会冲掉用户起的名字）',
+    /key === 'name'\)\s*return Object\.assign\(\{\}, f, \{ name: v, nameAuto: false \}\)/.test(src),
+    'nameAuto not cleared on manual edit'
   );
   // 老回归不能破：按 id 增删、两处 TYPES 下拉关虚拟化
   check('字段增删仍按 id 操作', /removeField = \(id: number\)/.test(src) && /setField = \(id: number/.test(src), 'index based again');
@@ -330,6 +341,100 @@ const assertCode = templates.fillTemplateDefaults(assertTpl.code, assertTpl.vars
   // 主进程 IPC 必须透传，否则「预览有、保存丢」
   const ipc = read('electron/ipc/ipc-jmx.js');
   check('jmxgen:preview 透传 extraElements', (ipc.match(/extraElements: payload\.extraElements/g) || []).length === 2, (ipc.match(/extraElements: payload\.extraElements/g) || []).length);
+}
+
+/* ============================================================
+ * 七、切类型改名：自动名跟着改，手写名不动
+ *
+ * 线上报的两个 bug 都在这：
+ *   ① 新加字段名字是空的；再点「同一个」类型时 antd Select 不触发 onChange → 永远空着
+ *   ② 电话改成邮箱，名字还叫 mobile（老逻辑「名字有内容就不动」把自动名也保护了）
+ * ============================================================ */
+
+{
+  const namer = createFieldNamer([]);
+  const auto = { name: 'mobile', type: 'phone', nameAuto: true };
+
+  const r1 = renameOnTypeChange(auto, 'email', namer, []);
+  check('自动名跟着类型改：mobile → email', r1.name === 'email' && r1.nameAuto === true, r1);
+
+  // 名字被别的行占了才退到 _2
+  const namer2 = createFieldNamer([{ name: 'email', type: 'email' }]);
+  const r2 = renameOnTypeChange({ name: 'mobile', nameAuto: true }, 'email', namer2, ['email']);
+  check('默认名被别人占了 → 退到 email_2', r2.name === 'email_2', r2);
+
+  // 手写名绝不覆盖
+  const manual = { name: 'myPhone', type: 'phone', nameAuto: false };
+  const r3 = renameOnTypeChange(manual, 'email', createFieldNamer([]), []);
+  check('手写名（nameAuto=false）切类型不动', r3.name === 'myPhone' && r3.nameAuto === false, r3);
+
+  // 空名不管标记如何都要补
+  const r4 = renameOnTypeChange({ name: '', type: 'phone', nameAuto: false }, 'email', createFieldNamer([]), []);
+  check('名字空着 + nameAuto=false 也要补名', r4.name === 'email' && r4.nameAuto === true, r4);
+
+  // 老数据没有 nameAuto 字段时按「自动名」处理
+  const r5 = renameOnTypeChange({ name: 'mobile' }, 'email', createFieldNamer([]), []);
+  check('缺 nameAuto 字段按自动名处理', r5.name === 'email' && r5.nameAuto === true, r5);
+
+  // 未知类型不动
+  const r6 = renameOnTypeChange({ name: 'mobile', nameAuto: true }, 'not-a-type', createFieldNamer([]), []);
+  check('未知类型不改名', r6.name === 'mobile', r6);
+
+  // 自己这一行的旧名不算「被别人占了」
+  const namer3 = createFieldNamer([{ name: 'mobile', type: 'phone' }]);
+  const r7 = renameOnTypeChange({ name: 'mobile', nameAuto: true }, 'phone', namer3, ['mobile']);
+  check('自己这行的旧名不算占位（同类型也不该冒出 mobile_2）', r7.name === 'mobile', r7);
+}
+
+{
+  // 「电话 → 邮箱 → 电话」要回到 mobile，不能一路 mobile_2、mobile_3 往上飘
+  const namer = createFieldNamer([{ name: 'userName', type: 'name' }]);
+  const other = ['userName'];
+  const start = { name: 'mobile', type: 'phone', nameAuto: true };
+
+  const toEmail = renameOnTypeChange(start, 'email', namer, other);
+  const backToPhone = renameOnTypeChange({ name: toEmail.name, nameAuto: toEmail.nameAuto }, 'phone', namer, other);
+  check('来回切类型名字能回到原名（mobile → email → mobile）', toEmail.name === 'email' && backToPhone.name === 'mobile', {
+    toEmail: toEmail.name,
+    backToPhone: backToPhone.name
+  });
+}
+
+{
+  // claim：按名字把序号往前推，否则下一次 next() 会和刚用掉的基础名撞车
+  const namer = createFieldNamer([]);
+  namer.claim('phone', 'mobile');
+  check('claim 基础名后 next 不再返回它', namer.next('phone') === 'mobile_2', namer.snapshot());
+
+  const namer2 = createFieldNamer([]);
+  namer2.claim('phone', 'mobile_5');
+  check('claim 带号名字后从那个号往后推', namer2.next('phone') === 'mobile_6', namer2.snapshot());
+
+  const namer3 = createFieldNamer([{ name: 'mobile_3', type: 'phone' }]);
+  namer3.claim('phone', 'mobile');
+  check('claim 只增不减（已有 _3 时 claim 基础名不回退）', namer3.next('phone') === 'mobile_4', namer3.snapshot());
+
+  const namer4 = createFieldNamer([]);
+  namer4.claim('phone', 'notMyBase');
+  check('claim 不认识的形态不参与计数', namer4.next('phone') === 'mobile', namer4.snapshot());
+}
+
+{
+  // 前端接线：这三个地方缺一个，bug 就还在
+  const ui = read('src/pages/DataTool.tsx');
+  check('Field 类型上加了 nameAuto', /nameAuto:\s*boolean/.test(ui), 'no nameAuto in Field');
+  check(
+    '加字段仍是空白待填行（v0.46.0 的决定不推翻）',
+    /const addField = \(\) => \{\s*setFields\(\(prev\) => prev\.concat\(\[makeField\(\)\]\)\);/.test(ui),
+    'addField should stay blank'
+  );
+  check('手改名字会把 nameAuto 置 false', /key === 'name'\)\s*return Object\.assign\(\{\}, f, \{ name: v, nameAuto: false \}\)/.test(ui), 'setField keeps nameAuto');
+  check('切类型走 renameOnTypeChange', /renameOnTypeChange\(target, v, namerRef\.current!/.test(ui), 'setFieldType does not use renameOnTypeChange');
+  check(
+    'Select 补了「同值且名为空」的 onSelect 兜底',
+    /onSelect=\{\(v\) => \{\s*if \(v === f\.type && !f\.name\.trim\(\)\) setFieldType/.test(ui),
+    'no onSelect fallback'
+  );
 }
 
 /* ============================================================
