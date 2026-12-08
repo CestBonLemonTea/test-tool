@@ -760,7 +760,25 @@ check('preload 暴露 pickFile', /pickFile: \(payload\)/.test(preloadSrc2), 'not
 
       // 取消那一刻就把尾巴冲出去了：日志里必须有 first-line（而不是随进程一起丢）
       const logFile = path.join(ipcDir, 'test-tool-runner', 'output-' + started.runId + '.log');
-      check('取消后日志文件已建（含已转发的 first-line）', fs.existsSync(logFile) && /first-line/.test(fs.readFileSync(logFile, 'utf8')), logFile);
+      /*
+       * 别在 cancel 返回后立刻读一次 —— 那是时序赌博：
+       * 全量跑（107 个 require 抢 CPU）时，写流还排在事件循环里没落地，
+       * 读到的就是「文件不存在」，报出来却是「日志没建」。实测单跑 197/197、
+       * 全量跑 196/197 的差别就在这一行。
+       * 所以改成轮询等它落地（最多 3 秒）—— 真没写，3 秒后照样红。
+       */
+      const logDeadline = Date.now() + 3000;
+      let logText = '';
+      while (Date.now() < logDeadline) {
+        try {
+          logText = fs.readFileSync(logFile, 'utf8');
+          if (/first-line/.test(logText)) break;
+        } catch (e) {
+          /* 文件还没建出来，继续等 */
+        }
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      check('取消后日志文件已建（含已转发的 first-line）', fs.existsSync(logFile) && /first-line/.test(logText), logFile + ' 内容=' + JSON.stringify(logText.slice(0, 80)));
 
       /*
        * 句柄也要松开：日志流不关的话 Windows 上这个目录删不掉。
