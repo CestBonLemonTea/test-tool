@@ -2401,10 +2401,14 @@ body {
 .jmx-tg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .jmx-health-cell { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .jmx-health-title { font-size: var(--fs-sm); color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.jmx-drawer-title { display: flex; align-items: center; gap: 10px; font-size: var(--fs-md); }
+.jmx-drawer-title { display: flex; align-items: center; gap: 10px; font-size: var(--fs-md); min-width: 0; }
 /* 抽屉标题是 <h2>（页头 h1 → 抽屉 h2 → 小节 h3）：字号/字重从容器继承，
    不抹平的话 h2 的 UA 默认 1.5em + bold 会让文件名突然大一圈。 */
 .jmx-drawer-title h2 { margin: 0; font-size: inherit; font-weight: inherit; }
+/* 顶部按钮一多，标题被挤成两行（「测试计 / 划jmx」）比截断更难看：
+   标题占满剩余宽度、单行省略，按钮组不收缩。 */
+.jmx-drawer-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drawer-extra { flex: none; }
 .jmx-section { margin-bottom: var(--sp-4); }
 .jmx-section h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-base); color: var(--text-body); }
 .jmx-issues { display: flex; flex-direction: column; gap: 8px; }
@@ -4566,6 +4570,22 @@ body {
   word-break: break-all;
 }
 .scriptgen-handoff-warn {
+  margin-top: 2px;
+}
+/*
+ * 交接待办条（v0.77.1）：常驻在左列顶部，不随 toast 消失。
+ * 只控制行距和缩进 —— 颜色交给 antd Alert 的 type="info"，
+ * 不要在这里另写一套配色（换主题时两套色会对不上）。
+ */
+.scriptgen-handoff-alert {
+  margin-bottom: var(--sp-2);
+}
+.scriptgen-handoff-list {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.7;
+}
+.scriptgen-handoff-list li + li {
   margin-top: 2px;
 }
 .scriptgen-table td {

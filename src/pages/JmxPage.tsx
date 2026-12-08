@@ -351,6 +351,21 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
   const [tplOpen, setTplOpen] = useState(false);
   /** 局部编辑：默认折叠（只读优先），展开后才显示输入框 */
   const [editOpen, setEditOpen] = useState(false);
+  /**
+   * 抽屉顶部「改参数」按钮要能把视线带到下面那一节。
+   * 只 setEditOpen(true) 不够 —— 那一节在折叠区下面，用户展开后仍然看不见，
+   * 还是得自己往下翻（反馈原话：「局部编辑这个功能不太显眼，我差点没找到」）。
+   */
+  const editSectionRef = useRef<HTMLElement | null>(null);
+  const focusEdit = () => {
+    setEditOpen(true);
+    // 等这一帧把输入框渲染出来再滚，否则滚到的是折叠前的高度
+    window.setTimeout(() => {
+      if (editSectionRef.current && editSectionRef.current.scrollIntoView) {
+        editSectionRef.current.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      }
+    }, 0);
+  };
   /** 草稿：key = kind:index:field → 输入框当前值；没碰过的字段不在里面 */
   const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [editFail, setEditFail] = useState<EditFail | null>(null);
@@ -848,13 +863,41 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
   };
 
   const regenerateFrom = (f: any) => {
-    const src = info && info.threadGroups ? info : f || {};
-    setJmxHandoff(buildHandoff((f && f.file) || src.file || '', src, httpSourceOf(f)));
+    /*
+     * 取数优先级：行数据（f）> 详情（info）。
+     *
+     * 为什么行数据优先，而不是「详情更新所以优先」：
+     *   · has 全量字段（scan 的行就是 parseJmx 的完整产物：responseAssertions /
+     *     durationAssertions / csvs / headers / testPlanName / onSampleError 都在）；
+     *   · 而 jmx:detail 返回的是 buildDetail 归一化后的样子 —— threadGroups 只剩
+     *     numThreads/rampUp/loops/duration/scheduler，**断言 / CSV / 头 / testPlanName 全没有**。
+     * 原来写成 `info && info.threadGroups ? info : f`，抽屉一开 info 就到了，
+     * 于是断言和 CSV 静默丢光：既没带过去，也不会有任何提示。这正是「默默降级」。
+     * 行数据在局部编辑保存后也会同步刷新（setDetail 里合并 threadGroups），所以它同时是新鲜的。
+     */
+    const src = (f && f.threadGroups) ? f : (info && info.threadGroups ? info : f || {});
+    const h = buildHandoff((f && f.file) || src.file || '', src, httpSourceOf(f));
+    setJmxHandoff(h);
+    /*
+     * 提示文案按「实际带过去了什么」拼，不写死一串参数名。
+     * 原来写死成「线程数 / Ramp-Up / 循环 / 域名 / 端口」，于是持续时长、断言、
+     * CSV 明明没带（甚至以后带了）用户都看不出来 —— 文案比实现更容易说谎。
+     */
+    const carried: string[] = [];
+    if (h.threads) carried.push('线程数');
+    if (h.rampUp !== undefined) carried.push('Ramp-Up');
+    if (h.loops) carried.push('循环');
+    if (h.duration) carried.push('持续时长');
+    if (h.domain) carried.push('域名');
+    if (h.port) carried.push('端口');
+    if (h.rtLimit) carried.push('RT 上限');
+    if (h.elements && h.elements.length) carried.push(h.elements.length + ' 个断言');
+    if (h.csv) carried.push('CSV 参数');
     if (onNavigate) {
-      toast('已带过线程数 / Ramp-Up / 循环 / 域名 / 端口，到「脚本生成」页接着改');
+      toast('已带过 ' + (carried.length ? carried.join(' / ') : '脚本信息') + '，到「脚本生成」页选好接口就能重新生成');
       onNavigate({ type: 'tool', key: 'scriptgen' });
     } else {
-      toast('已带过线程数 / Ramp-Up / 循环 / 域名 / 端口（当前环境没有路由，无法跳转）', 'warning');
+      toast('已带过 ' + (carried.length ? carried.join(' / ') : '脚本信息') + '（当前环境没有路由，无法跳转）', 'warning');
     }
   };
 
@@ -1179,6 +1222,14 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
         extra={
           detail ? (
             <div className="drawer-extra">
+              {/*
+                就地改参数，和「用 JMeter 编辑」不是同一件事：
+                后者拉起 JMeter（改完还得自己存），前者只改数值、保存前有 from→to 确认。
+                放在最前面是因为它最常被找，而且原来藏在折叠区里根本看不见。
+              */}
+              <Button size="small" icon={<EditOutlined />} onClick={focusEdit}>
+                改参数
+              </Button>
               {/* 互跳：带着线程数/rampUp/循环/域名去「脚本生成」页重新生成 */}
               <Button size="small" icon={<RedoOutlined />} onClick={() => regenerateFrom(detail)}>
                 基于这个重新生成
@@ -1250,15 +1301,23 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
               局部编辑（L2）：默认折叠 —— 详情页的主姿态仍是「只读」，
               展开后才出现输入框；保存前还要过一道 from → to 的确认框。
             */}
-            <section className="jmx-section">
-              <h3>局部编辑（会写回文件）</h3>
+            <section className="jmx-section" ref={editSectionRef}>
+              <h3>
+                改数值（写回文件要确认）
+                {!editOpen && editGroups.length + editAssertions.length > 0 ? (
+                  <Tag color="processing" style={{ marginInlineStart: 8 }}>
+                    可改 {editGroups.length} 组线程参数
+                    {editAssertions.length ? ` / ${editAssertions.length} 条断言` : ''}
+                  </Tag>
+                ) : null}
+              </h3>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                <Button size="small" icon={<EditOutlined />} onClick={() => setEditOpen((v) => !v)}>
+                <Button size="small" type={editOpen ? 'default' : 'primary'} ghost={!editOpen} icon={<EditOutlined />} onClick={() => setEditOpen((v) => !v)}>
                   {editOpen ? '收起编辑' : '展开编辑'}
                 </Button>
                 {!editOpen ? (
                   <span className="muted" style={{ fontSize: 12 }}>
-                    默认折叠：只读优先；展开后可改线程组数值和断言期望值，保存前会先确认
+                    展开后可改线程数 / Ramp-Up / 循环 / 持续时长 / 断言期望值，保存前先给你看 from → to 再写回
                   </span>
                 ) : null}
                 {editOpen && editChanges.length ? (

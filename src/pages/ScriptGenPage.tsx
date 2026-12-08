@@ -347,6 +347,8 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
    * 而不是假装填了一个实际上不生效的字段。
    */
   const [handoff, setHandoff] = useState<JmxHandoff | null>(null);
+  /** 交接提示条被用户手动关掉了吗（关掉后本次仍可再点「查看」恢复——不做，精简） */
+  const [handoffDismissed, setHandoffDismissed] = useState(false);
   /** 最近一次保存成功的完整路径（用于「去『压测脚本』页查看」的入口） */
   const [savedJmx, setSavedJmx] = useState('');
   /** 生成时用的 JMeter 版本（从设置里的 jmeterPath 读） */
@@ -449,9 +451,58 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
     if (h.threads) setThreads(h.threads);
     if (h.rampUp !== undefined) setRampUp(h.rampUp);
     if (h.loops) setLoops(h.loops);
+    /*
+     * 持续时长必须单独带。生成器里它和「循环次数」互斥（duration > 0 时 loops 写死 -1），
+     * 所以两项都带过来时以持续时长为准 —— 但必须让用户知道循环次数不生效（见 notes）。
+     * 原来漏了这一项：源脚本「30 秒」重新生成后变成按循环跑到天荒地老，
+     * 而循环次数反而带过来了，看起来像「参数都对上了」，实际跑的不是同一个压测。
+     */
+    if (h.duration) setDuration(h.duration);
     if (h.domain) setDomain(h.domain);
     if (h.port) setPort(h.port);
-    toast('已带入「' + (h.file || '源脚本') + '」的线程数 / Ramp-Up / 循环 / 域名 / 端口，选好接口就能重新生成');
+    if (h.onError) setOnError(h.onError);
+    if (h.rtLimit) setRtLimit(h.rtLimit);
+    if (h.planName) setPlanName(h.planName);
+
+    // CSV 数据源（只带第一条，多条的差异已经写进 notes）
+    if (h.csv) {
+      setCsvEnabled(true);
+      setCsvFile(h.csv.file);
+      if (h.csv.vars) setCsvVars(h.csv.vars);
+      setCsvIgnoreFirst(h.csv.ignoreFirst);
+      setCsvRecycle(h.csv.recycle);
+      setCsvStopThread(h.csv.stopThread);
+      // 带过来的 CSV 要让人看见：默认折着，用户不知道参数已经被改过
+      setOpenSec((s) => ({ ...s, csv: true }));
+    }
+
+    // 断言元件：源脚本的 ResponseAssertion / DurationAssertion 能映射的那部分
+    if (h.elements && h.elements.length) {
+      const added = h.elements.map((d) => {
+        nativeSeq += 1;
+        return { id: nativeSeq, kind: d.kind, values: d.values, appliesTo: '' };
+      });
+      setNativeElements((prev) => prev.concat(added));
+      setOpenSec((s) => ({ ...s, native: true }));
+    }
+
+    setHandoffDismissed(false);
+    /*
+     * toast 只说「带过去了什么」，别指望它承载「还差什么」。
+     * 用户反馈的正是这一点：长提示 1.8 秒就没了，等看清时已经消失 ——
+     * 所以「待办」类信息改走下面常驻的 Alert，toast 只做成功回执。
+     */
+    const carried: string[] = [];
+    if (h.threads) carried.push('线程数');
+    if (h.rampUp !== undefined) carried.push('Ramp-Up');
+    if (h.duration) carried.push('持续时长');
+    else if (h.loops) carried.push('循环');
+    if (h.domain) carried.push('域名');
+    if (h.port) carried.push('端口');
+    if (h.rtLimit) carried.push('RT 上限');
+    if (h.elements && h.elements.length) carried.push(h.elements.length + ' 个断言');
+    if (h.csv) carried.push('CSV');
+    toast('已带入「' + (h.file || '源脚本') + '」的 ' + (carried.length ? carried.join(' / ') : '基础参数'));
   }, []);
 
   /**
@@ -883,6 +934,34 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
       {tab === 'jmx' ? (
         <div className="scriptgen-body">
           <div className="scriptgen-form">
+            {/*
+              交接提示改成**常驻**（v0.77.1）。
+              原来只发一条 toast：1.8 秒就消失，用户看的时候已经没了 ——
+              而这里装的恰恰是「还差什么 / 有什么带不过来」的待办，不是成功回执。
+              成功回执仍走 toast（它只需要被看见一眼），待办必须留在页面上直到被处理。
+            */}
+            {handoff && !handoffDismissed && (apiIds.length === 0 || (handoff.notes && handoff.notes.length)) ? (
+              <Alert
+                type="info"
+                showIcon
+                closable
+                onClose={() => setHandoffDismissed(true)}
+                className="scriptgen-handoff-alert"
+                message={'从「' + (handoff.file || '源脚本') + '」带过来的参数已填好'}
+                description={
+                  <ul className="scriptgen-handoff-list">
+                    {apiIds.length === 0 ? (
+                      <li>
+                        <b>还差一步</b>：在上面的「接口」里选好要压的接口，点左下「生成预览」才会出脚本。
+                      </li>
+                    ) : null}
+                    {(handoff.notes || []).map((n, i) => (
+                      <li key={i}>{n}</li>
+                    ))}
+                  </ul>
+                }
+              />
+            ) : null}
             {/*
              * 左列按「一组一个可折叠卡片」重排（原来是十五个字段平铺、要滚三四屏）。
              * 规律：必填的两组（接口 / 并发）默认展开，可选项默认收起但标题右边带当前值摘要，

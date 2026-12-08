@@ -199,7 +199,14 @@ function parseCsv(el) {
     fileEncoding: p['fileEncoding'] || '',
     shareMode: p['shareMode'] || '',
     recycle: p['recycle'] === 'true',
-    stopThread: p['stopThread'] === 'true'
+    stopThread: p['stopThread'] === 'true',
+    /*
+     * 2026-12-08 补：ignoreFirstLine 原来没解析。
+     * 「基于这个重新生成」要把 CSV 的参数带过去，而 ignoreFirstLine 决定了
+     * 第一条数据是不是表头 —— 带漏了，重新生成的脚本会先把表头当一条数据压出去
+     * （跟「测试数据」导出 CSV 那条路径踩过的是同一个坑）。
+     */
+    ignoreFirstLine: p['ignoreFirstLine'] === 'true'
   };
 }
 

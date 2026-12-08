@@ -656,7 +656,7 @@ const isTrashed = (id: string) => {
     stamp: 'mock-stamp-' + jmxStampSeq,
     groups: [
       { index: 0, name: 'setUp 登录准备', type: 'setup', numThreads: '1', rampUp: '0', loops: '' },
-      { index: 1, name: '用户模块', type: 'thread', numThreads: '10', rampUp: '2', loops: '1' },
+      { index: 1, name: '用户模块', type: 'thread', numThreads: '10', rampUp: '2', loops: '1', duration: '30', scheduler: true },
       { index: 2, name: '门店模块', type: 'thread', numThreads: '5', rampUp: '1', loops: '3' }
     ],
     assertions: [
@@ -677,7 +677,7 @@ const isTrashed = (id: string) => {
   const jmxScanGroup = (name: string, type: string, enabled: boolean, fallback: any) => {
     const hit = jmxEdit.groups.find((g: any) => g.name === name && String(g.type || 'thread') === type);
     const src = hit || fallback;
-    return { type, name, enabled, numThreads: src.numThreads, rampUp: src.rampUp, duration: '', loops: src.loops, scheduler: false };
+    return { type, name, enabled, numThreads: src.numThreads, rampUp: src.rampUp, duration: src.duration || '', loops: src.loops, scheduler: !!src.scheduler };
   };
 
   /* ============================================================
@@ -2035,7 +2035,7 @@ const isTrashed = (id: string) => {
           // 顺序和 jmxEdit.groups 对齐（index 0 是 setup）；数值每次现取，写回后重扫也不会回退
           threadGroups: [
             jmxScanGroup('setUp 登录准备', 'setup', true, { numThreads: '1', rampUp: '0', loops: '' }),
-            jmxScanGroup('用户模块', 'thread', true, { numThreads: '10', rampUp: '2', loops: '1' }),
+            jmxScanGroup('用户模块', 'thread', true, { numThreads: '10', rampUp: '2', loops: '1', duration: '30', scheduler: true }),
             jmxScanGroup('门店模块', 'thread', false, { numThreads: '5', rampUp: '1', loops: '3' }),
             jmxScanGroup('支付模块', 'thread', false, { numThreads: '1', rampUp: '1', loops: '' }),
             jmxScanGroup('模块B业务', 'thread', false, { numThreads: '1', rampUp: '1', loops: '' })

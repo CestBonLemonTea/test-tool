@@ -74,6 +74,8 @@ const unit = [
   'test-json-table.cjs',
   'test-jsx-text.cjs',
   'test-jmx-detail.cjs',
+  // v0.77.1：压力脚本 → 脚本生成的参数交接（持续时长/断言元件/CSV）
+  'test-jmx-handoff.cjs',
   'test-jmx-writeback.cjs',
   'test-linebuffer.cjs',
   'test-links.cjs',
