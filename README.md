@@ -1588,9 +1588,9 @@ npm install
 node scripts/build.mjs        # 生产构建
 node scripts/build.mjs -- --preview   # 预览构建（含 mock，浏览器可开）
 
-npm test                      # unit 档 75 套件（自检先跑）
+npm test                      # unit 档 76 套件（自检先跑）
 npm run test:env              # env 档 5 套件（需设 4 个目录变量，含 GUI 冒烟）
-npm run test:all              # 全量 80 套件
+npm run test:all              # 全量 81 套件
 npm run test:one -- test-gui-smoke.cjs   # 只跑一个套件（19 路由 + 5 类交互）
 npm run check                 # 只跑提交前自检
 npm run dist:installer        # 打 NSIS 安装包（先跑 npm test，打完自动 verify:asar）
