@@ -37,6 +37,24 @@ function esc(s) {
     .replace(/'/g, '&apos;');
 }
 
+/**
+ * 把整段脚本包进 CDATA。
+ *
+ * 为什么不用 esc 直接塞正文：esc 出来的源码里全是 `&quot;` / `&amp;&amp;`，
+ * 肉眼读不了，从文件里复制出来的也是实体。CDATA 里放原文，JMeter 与本产品的
+ * @xmldom 解析器读回来是同一份文本（实测两种写法解析结果逐字节一致，见
+ * scripts/test-jmxgen.cjs 的「CDATA 往返」）。
+ *
+ * `]]>` 必须切开：CDATA 遇到它会提前闭合，剩下的 `>` 掉到正文里就是坏 XML。
+ * 标准拆法是 `]]]]><![CDATA[>`，两段拼起来解析回来仍是 `]]>`。
+ *
+ * 只给 script 正文用；属性值（testname 等）仍走 esc —— 属性里不能放 CDATA。
+ */
+function cdata(s) {
+  const text = String(s === undefined || s === null ? '' : s);
+  return '<![CDATA[' + text.split(']]>').join(']]]]><![CDATA[>') + ']]>';
+}
+
 /** 缩进 */
 function pad(n) {
   return ' '.repeat(n * 2);
@@ -223,7 +241,7 @@ function extraXml(extra, depth) {
     `${p}  <stringProp name="scriptLanguage">groovy</stringProp>`,
     `${p}  <stringProp name="parameters"></stringProp>`,
     `${p}  <stringProp name="filename"></stringProp>`,
-    `${p}  <stringProp name="script">${esc(extra.code)}</stringProp>`,
+    `${p}  <stringProp name="script">${cdata(extra.code)}</stringProp>`,
     // cacheKey=true：没有 filename 时每次迭代都会重新编译，脚本里引用变量才拿得到新值
     `${p}  <boolProp name="cacheKey">true</boolProp>`,
     `${p}</${extra.tag}>`,

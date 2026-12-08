@@ -267,7 +267,7 @@ const { TEMPLATES, TEMPLATE_CATEGORIES, GROOVY_CATEGORIES, CODE_CATEGORIES, JMET
  * 五、模板库本身没被动过（回归）
  * ============================================================ */
 
-check('模板库仍是 18 个 / 7 个分类', TEMPLATES.length === 18 && TEMPLATE_CATEGORIES.length === 7, {
+check('模板库 12 个 / 6 个分类（v0.78.0 删 6 条、撤 ui-assert）', TEMPLATES.length === 12 && TEMPLATE_CATEGORIES.length === 6, {
   tpl: TEMPLATES.length,
   cat: TEMPLATE_CATEGORIES.length
 });
@@ -289,15 +289,11 @@ check(
  * ============================================================ */
 
 check('CODE_CATEGORIES 已导出', Array.isArray(CODE_CATEGORIES), typeof CODE_CATEGORIES);
-check(
-  'CODE_CATEGORIES 正好是 api-assert + ui-assert',
-  CODE_CATEGORIES.length === 2 && CODE_CATEGORIES.indexOf('api-assert') >= 0 && CODE_CATEGORIES.indexOf('ui-assert') >= 0,
-  CODE_CATEGORIES
-);
+check('CODE_CATEGORIES 正好是 api-assert', CODE_CATEGORIES.length === 1 && CODE_CATEGORIES[0] === 'api-assert', CODE_CATEGORIES);
 check(
   '两个 scope 合起来正好是全部模板，且互不重叠（无遗漏、无重复）',
   GROOVY_CATEGORIES.concat(CODE_CATEGORIES).sort().join(',') ===
-    TEMPLATE_CATEGORIES.map((c) => c.key).sort().join(',') && TEMPLATES.length === 18,
+    TEMPLATE_CATEGORIES.map((c) => c.key).sort().join(',') && TEMPLATES.length === 12,
   { groovy: GROOVY_CATEGORIES, code: CODE_CATEGORIES, cats: TEMPLATE_CATEGORIES.map((c) => c.key) }
 );
 check(
@@ -306,10 +302,10 @@ check(
   'overlap'
 );
 check(
-  '8 条代码模板（5 接口 + 3 UI）确实存在，不是空分类',
-  TEMPLATES.filter((t) => t.category === 'api-assert').length === 5 &&
-    TEMPLATES.filter((t) => t.category === 'ui-assert').length === 3,
-  { api: TEMPLATES.filter((t) => t.category === 'api-assert').length, ui: TEMPLATES.filter((t) => t.category === 'ui-assert').length }
+  '代码片段只剩 2 条 Schema 校验（其余交给积木）',
+  TEMPLATES.filter((t) => CODE_CATEGORIES.indexOf(t.category) >= 0).length === 2 &&
+    TEMPLATES.filter((t) => CODE_CATEGORIES.indexOf(t.category) >= 0).every((t) => /Schema/.test(t.name)),
+  TEMPLATES.filter((t) => CODE_CATEGORIES.indexOf(t.category) >= 0).map((t) => t.name)
 );
 
 {
@@ -351,6 +347,20 @@ check(
       /return \{ label: 'Java 代码', lang: 'java' \}/.test(drawer),
     'lang map'
   );
+  /* v0.78.0：抽屉里所有「模板」字样都按 scope 分开，代码场景一律叫「片段」 */
+  check(
+    '代码场景的标题 / 搜索框 / 空态都改叫「片段」',
+    /\{isCode \? '代码片段' : '脚本模板'\}/.test(drawer) &&
+      /placeholder=\{isCode \? '搜片段' : '搜模板'\}/.test(drawer) &&
+      /\{isCode \? '没有匹配的片段' : '没有匹配的模板'\}/.test(drawer) &&
+      /description=\{isCode \? '选一个片段' : '选一个模板'\}/.test(drawer),
+    'scope wording'
+  );
+  check(
+    '代码场景的底部说明指向积木（别让人以为这里是全部写法）',
+    /这里只留积木覆盖不到的 Schema 校验/.test(drawer) && /「动作拼装」里加积木/.test(drawer),
+    'footer hint'
+  );
 }
 
 {
@@ -364,7 +374,17 @@ check(
     [scriptgen, jmx, runner].every((s) => /<ScriptTemplatesDrawer[\s\S]{0,200}?\/>/.test(s) && !/<ScriptTemplatesDrawer[\s\S]{0,200}?scope=/.test(s)),
     'jmeter entries'
   );
-  check('代码生成页有条「模板」入口', /setTplOpen\(true\)/.test(codegen) && /<ScriptTemplatesDrawer open=\{tplOpen\} onClose=\{\(\) => setTplOpen\(false\)\} scope="code" \/>/.test(codegen), 'codegen entry');
+  check('代码生成页有条「代码片段」入口', /setTplOpen\(true\)/.test(codegen) && /<ScriptTemplatesDrawer open=\{tplOpen\} onClose=\{\(\) => setTplOpen\(false\)\} scope="code" \/>/.test(codegen), 'codegen entry');
+  check(
+    '代码生成页的按钮叫「代码片段」而不是「模板」',
+    /代码片段\s*<\/Button>/.test(codegen) && !/>\s*模板\s*<\/Button>/.test(codegen),
+    'button label'
+  );
+  check(
+    '按钮的 tooltip 说清「只放积木覆盖不到的」',
+    /只放积木覆盖不到的片段/.test(codegen) && /在「动作拼装」里加积木/.test(codegen),
+    'button tooltip'
+  );
   check(
     '代码生成页的抽屉不给插入回调（这里是生成器，没有光标可插）',
     !/<ScriptTemplatesDrawer[\s\S]{0,260}?(onPick=|onPickTemplate=)/.test(codegen),

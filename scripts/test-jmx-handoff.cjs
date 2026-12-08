@@ -329,12 +329,38 @@ function makeJmx(opts) {
   check('带过来的元件会自动展开「附加元件」分组', /setOpenSec\(\(s\) => \(\{ \.\.\.s, native: true \}\)\)/.test(gen), 'section not opened');
   check('带过来的 CSV 会自动展开「CSV 参数化」分组', /setOpenSec\(\(s\) => \(\{ \.\.\.s, csv: true \}\)\)/.test(gen), 'csv section not opened');
 
-  // 长提示改为常驻 Alert（用户反馈：toast 太短，没看完就没了）
-  check('交接待办用常驻 Alert（不是只发 toast）', /scriptgen-handoff-alert/.test(gen) && /<Alert/.test(gen), 'no alert');
+  /*
+   * 长提示改为常驻条（用户反馈：toast 太短，没看完就没了）。
+   * v0.78.0：Alert 换成一行紧凑条 —— 原来的 <ul> 在左列吃 1/4 屏，
+   * 信息量只有一条待办。现在一行摘要 + 「N 条提醒」弹层看全。
+   */
+  check('交接待办用常驻条（不是只发 toast）', /scriptgen-handoff-tip/.test(gen) && !/scriptgen-handoff-alert/.test(gen), 'no persistent bar');
   check('待办条列出 notes', /\{\(handoff\.notes \|\| \[\]\)\.map/.test(gen), 'notes not listed');
   check('没选接口时提示「还差一步」', /还差一步/.test(gen), 'no hint');
-  check('待办条可关闭', /onClose=\{\(\) => setHandoffDismissed\(true\)\}/.test(gen), 'not closable');
-  check('toast 文案按实际带到的项动态拼（不写死参数名）', /carried\.push\('持续时长'\)/.test(gen) && /carried\.join\(' \/ '\)/.test(gen), 'hardcoded toast');
+  check('待办条可关闭', /onClick=\{\(\) => setHandoffDismissed\(true\)\}/.test(gen), 'not closable');
+  check(
+    '待办条只有一行：摘要 + 「N 条提醒」弹层，不再铺开 <ul>',
+    /className="scriptgen-handoff-main"/.test(gen) &&
+      /<Popover[\s\S]{0,1400}?\{handoffTipCount\} 条提醒/.test(gen) &&
+      /className="scriptgen-handoff-close"/.test(gen),
+    'not compact'
+  );
+  check(
+    '「N 条提醒」的数字和弹层条目数一致（没选接口时多一条「还差一步」）',
+    /const handoffTipCount = \(handoff\?\.notes\?\.length \|\| 0\) \+ \(apiIds\.length === 0 \? 1 : 0\)/.test(gen),
+    'count mismatch'
+  );
+  check(
+    '摘要超长省略（不把左列撑高）',
+    /\.scriptgen-handoff-main \{[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/.test(read('src/styles.css')),
+    'no ellipsis'
+  );
+  check(
+    'ScriptGenPage 不再重复发「已带入 …」toast（回执只由 JmxPage 发）',
+    // 注意别误伤「测试数据 → 用作压测参数」那条 CSV toast，它带的是 CSV「…」
+    !/toast\('已带入「/.test(gen) && !/carried\.join/.test(gen),
+    'duplicate toast'
+  );
 
   // 关键回归：抽屉里 info（归一化）优先会让断言/CSV 静默丢光
   check('JmxPage 取数优先用行数据（含断言/CSV），不是归一化的 info', /const src = \(f && f\.threadGroups\) \? f :/.test(jmxPage), 'info priority regression');
@@ -360,7 +386,29 @@ function makeJmx(opts) {
   check('编辑区挂了 ref', /<section className="jmx-section" ref=\{editSectionRef\}>/.test(jmxPage), 'no ref');
   check('折叠时标题上标出「可改几组」，让人知道里面有东西可动', /可改 \{editGroups\.length\} 组线程参数/.test(jmxPage), 'no count tag');
   check('折叠时的说明列出能改哪些项', /线程数 \/ Ramp-Up \/ 循环 \/ 持续时长 \/ 断言期望值/.test(jmxPage), 'vague hint');
-  check('抽屉标题不换行（按钮变多后曾被挤成两行）', /\.jmx-drawer-title h2 \{ overflow: hidden; text-overflow: ellipsis; white-space: nowrap; \}/.test(read('src/styles.css')), 'title wraps');
+  check(
+    '抽屉标题不换行（按钮变多后曾被挤成两行）',
+    // v0.78.0：规则拆成多行写，所以要按「声明都在」判断，别钉死单行格式
+    /\.jmx-drawer-title h2 \{[^}]*overflow: hidden;[^}]*text-overflow: ellipsis;[^}]*white-space: nowrap;/.test(read('src/styles.css')),
+    'title wraps'
+  );
+  check(
+    '标题允许收缩（min-width: auto 会让省略号永不触发）',
+    /\.jmx-drawer-title h2 \{[^}]*min-width: 0;[^}]*flex: 1 1 auto;/.test(read('src/styles.css')),
+    'title cannot shrink'
+  );
+  check(
+    '次级操作挪到正文顶部工具条（标题栏只留主操作）',
+    /<div className="jmx-actions">/.test(jmxPage) &&
+      /className="jmx-actions">[\s\S]{0,700}?改参数[\s\S]{0,300}?基于这个重新生成[\s\S]{0,300}?复制摘要[\s\S]{0,300}?打开文件/.test(jmxPage),
+    'actions not moved'
+  );
+  check(
+    '标题栏的 extra 里不再有「改参数 / 复制摘要 / 打开文件」',
+    !/extra=\{[\s\S]{0,600}?改参数[\s\S]{0,600}?<\/Drawer>/.test(jmxPage.slice(jmxPage.indexOf('extra={'), jmxPage.indexOf('extra={') + 900)),
+    'still crowded'
+  );
+  check('工具条有独立样式（带分隔线，和概览分开）', /\.jmx-actions \{[^}]*border-bottom: 1px solid/.test(read('src/styles.css')), 'no css');
 }
 
 /* ============================================================

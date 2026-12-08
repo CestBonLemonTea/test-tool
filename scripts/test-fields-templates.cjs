@@ -244,7 +244,7 @@ check('未知类型退回 field', defaultNameOf('not-a-type') === 'field', defau
   check('没有 vars 时原样返回', fillTemplateDefaults('{{a}}', undefined) === '{{a}}', 'changed');
 }
 
-check('模板库仍是 18 个 / 7 个分类（回归）', templates.TEMPLATES.length === 18 && templates.TEMPLATE_CATEGORIES.length === 7, {
+check('模板库 12 个 / 6 个分类（回归，v0.78.0 删 6 条）', templates.TEMPLATES.length === 12 && templates.TEMPLATE_CATEGORIES.length === 6, {
   tpl: templates.TEMPLATES.length,
   cat: templates.TEMPLATE_CATEGORIES.length
 });
@@ -314,18 +314,46 @@ const assertCode = templates.fillTemplateDefaults(assertTpl.code, assertTpl.vars
 }
 
 {
-  // 代码里的 < & " 必须转义，否则生成的 xml 直接坏掉
-  const escGen = generateJmx({
+  /*
+   * 附加代码以前走 XML 实体转义：XML 合法，但源码里全是 `&quot;` / `&amp;&amp;`，
+   * 复制出来也是实体。v0.78.0 起改用 CDATA，正文保持 Groovy 原文。
+   *
+   * 这里守三件：
+   *   ① 原文可读（实体的那套痕迹必须消失）；
+   *   ② 用真解析器读回来逐字节等于原文（不是拿自己的正则反推）；
+   *   ③ 代码里出现 `]]>` 时被切开，而不是提前闭合 CDATA 把 XML 弄坏。
+   */
+  const { DOMParser } = require(path.join(ROOT, 'node_modules', '@xmldom', 'xmldom'));
+  const scriptTextOf = (xml) => {
+    const doc = new DOMParser().parseFromString(xml, 'text/xml');
+    const nodes = doc.getElementsByTagName('stringProp');
+    for (let i = 0; i < nodes.length; i += 1) {
+      if (nodes[i].getAttribute('name') === 'script') return nodes[i].textContent;
+    }
+    return '';
+  };
+
+  const RAW = 'if (a < b && c > d) { log.info("x") }';
+  const cdataGen = generateJmx({
     apis: apis.slice(0, 1),
-    name: '转义计划',
-    extraElements: [{ type: 'assertion', code: 'if (a < b && c > d) { log.info("x") }' }]
+    name: 'CDATA 计划',
+    extraElements: [{ type: 'assertion', code: RAW }]
   });
-  check(
-    'Groovy 代码里的 < & " 被正确转义',
-    /a &lt; b &amp;&amp; c &gt; d/.test(escGen.xml) && /&quot;x&quot;/.test(escGen.xml),
-    (escGen.xml.match(/<stringProp name="script">[^<]*/) || [''])[0].slice(0, 120)
-  );
-  check('转义后仍是合法 jmx', parseJmx(escGen.xml, 'esc.jmx').parseError === '', parseJmx(escGen.xml, 'esc.jmx').parseError);
+  check('script 正文用 CDATA 包裹', /<stringProp name="script"><!\[CDATA\[/.test(cdataGen.xml), 'no CDATA');
+  check('代码原文可读（不再有 &quot; / &amp;&amp;）', cdataGen.xml.indexOf(RAW) > 0, 'still escaped');
+  check('CDATA 后仍是合法 jmx', parseJmx(cdataGen.xml, 'cdata.jmx').parseError === '', parseJmx(cdataGen.xml, 'cdata.jmx').parseError);
+  check('CDATA 解析回来逐字节等于原文', scriptTextOf(cdataGen.xml) === RAW, scriptTextOf(cdataGen.xml));
+
+  // `]]>` 会把 CDATA 提前闭合，必须切成两段
+  const EDGE = 'def s = "a]]>b"\nif (s) { log.info(s) }';
+  const edgeGen = generateJmx({
+    apis: apis.slice(0, 1),
+    name: 'CDATA 边界',
+    extraElements: [{ type: 'assertion', code: EDGE }]
+  });
+  check('代码里的 ]]> 被切开（不提前闭合）', edgeGen.xml.indexOf(']]]]><![CDATA[>') > 0, 'no split');
+  check('含 ]]> 的代码解析回来原样还原', scriptTextOf(edgeGen.xml) === EDGE, scriptTextOf(edgeGen.xml));
+  check('含 ]]> 的 jmx 仍是合法 xml', parseJmx(edgeGen.xml, 'edge.jmx').parseError === '', parseJmx(edgeGen.xml, 'edge.jmx').parseError);
 }
 
 {

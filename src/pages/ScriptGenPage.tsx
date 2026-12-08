@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Button, Input, InputNumber, Select, Alert, Space, Segmented, Checkbox, Tag, Modal } from 'antd';
+import { Button, Input, InputNumber, Select, Alert, Space, Segmented, Checkbox, Tag, Modal, Popover } from 'antd';
 import {
   PlayCircleOutlined,
   SaveOutlined,
@@ -10,7 +10,9 @@ import {
   DeleteOutlined,
   WarningOutlined,
   ReadOutlined,
-  ArrowRightOutlined
+  ArrowRightOutlined,
+  InfoCircleOutlined,
+  CloseOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import type { JmxSaveResult } from '../api';
@@ -488,21 +490,12 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
 
     setHandoffDismissed(false);
     /*
-     * toast 只说「带过去了什么」，别指望它承载「还差什么」。
-     * 用户反馈的正是这一点：长提示 1.8 秒就没了，等看清时已经消失 ——
-     * 所以「待办」类信息改走下面常驻的 Alert，toast 只做成功回执。
+     * v0.78.0：这里原来还发一条 toast「已带入 … 的 线程数 / Ramp-Up / …」，
+     * 和 JmxPage 跳转前那条「已带过 …」几乎一字不差 —— 用户看到的是两条一样的提示叠在顶上。
+     * 分工改成：**回执归 JmxPage 的 toast**（点完就跳，一句话够），
+     * **待办归页面里那条常驻信息条**（还差什么、哪项带不过来）。
+     * 所以这里不再 toast。
      */
-    const carried: string[] = [];
-    if (h.threads) carried.push('线程数');
-    if (h.rampUp !== undefined) carried.push('Ramp-Up');
-    if (h.duration) carried.push('持续时长');
-    else if (h.loops) carried.push('循环');
-    if (h.domain) carried.push('域名');
-    if (h.port) carried.push('端口');
-    if (h.rtLimit) carried.push('RT 上限');
-    if (h.elements && h.elements.length) carried.push(h.elements.length + ' 个断言');
-    if (h.csv) carried.push('CSV');
-    toast('已带入「' + (h.file || '源脚本') + '」的 ' + (carried.length ? carried.join(' / ') : '基础参数'));
   }, []);
 
   /**
@@ -875,6 +868,21 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
     [tableOps]
   );
 
+  /*
+   * 交接条那一行到底说什么（只占一行，超出省略号，完整内容在 title / 弹层里）。
+   * 优先级：没选接口 > 第一条差异 > 「参数已带过来」。
+   */
+  const handoffMainText = useMemo(() => {
+    if (!handoff) return '';
+    if (apiIds.length === 0) return '还差一步：选好要压的接口再点「生成预览」';
+    const notes = handoff.notes || [];
+    if (notes.length) return notes[0];
+    return '「' + (handoff.file || '源脚本') + '」的参数已带过来，可以直接生成';
+  }, [handoff, apiIds.length]);
+
+  // 弹层里的条数要和「N 条提醒」对得上：没选接口时弹层会多一条「还差一步」
+  const handoffTipCount = (handoff?.notes?.length || 0) + (apiIds.length === 0 ? 1 : 0);
+
   return (
     <div className="scriptgen-page">
       {/* 页头（U1）：改造前这 5 个页面的根节点直接是工具条，没有任何标题 */}
@@ -941,26 +949,48 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
               成功回执仍走 toast（它只需要被看见一眼），待办必须留在页面上直到被处理。
             */}
             {handoff && !handoffDismissed && (apiIds.length === 0 || (handoff.notes && handoff.notes.length)) ? (
-              <Alert
-                type="info"
-                showIcon
-                closable
-                onClose={() => setHandoffDismissed(true)}
-                className="scriptgen-handoff-alert"
-                message={'从「' + (handoff.file || '源脚本') + '」带过来的参数已填好'}
-                description={
-                  <ul className="scriptgen-handoff-list">
-                    {apiIds.length === 0 ? (
-                      <li>
-                        <b>还差一步</b>：在上面的「接口」里选好要压的接口，点左下「生成预览」才会出脚本。
-                      </li>
-                    ) : null}
-                    {(handoff.notes || []).map((n, i) => (
-                      <li key={i}>{n}</li>
-                    ))}
-                  </ul>
-                }
-              />
+              /*
+               * v0.78.0：三行蓝块压成一行。
+               * 原来是 Alert（标题 + <ul> 若干条），在左列占了 1/4 屏，而真正的信息量
+               * 只有「还差选接口」+ 一两条差异。改成：一行摘要 + 「N 条提醒」弹层看全。
+               * 参数清单不在这里重复 —— 那是 JmxPage 跳转前那条 toast 的活（回执归 toast，
+               * 待办归页面，两边各说各的，不再都讲「已带过…」）。
+               */
+              <div className="scriptgen-handoff-tip">
+                <InfoCircleOutlined className="scriptgen-handoff-ico" />
+                <span className="scriptgen-handoff-main" title={handoffMainText}>
+                  {handoffMainText}
+                </span>
+                {(handoff.notes || []).length ? (
+                  <Popover
+                    placement="bottomLeft"
+                    title="带过来了什么 / 还差什么"
+                    content={
+                      <ul className="scriptgen-handoff-list">
+                        {apiIds.length === 0 ? (
+                          <li>
+                            <b>还差一步</b>：在上面的「接口」里选好要压的接口，点左下「生成预览」才会出脚本。
+                          </li>
+                        ) : null}
+                        {(handoff.notes || []).map((n, i) => (
+                          <li key={i}>{n}</li>
+                        ))}
+                      </ul>
+                    }
+                  >
+                    <Button type="link" size="small" className="scriptgen-handoff-more">
+                      {handoffTipCount} 条提醒
+                    </Button>
+                  </Popover>
+                ) : null}
+                <Button
+                  type="text"
+                  size="small"
+                  className="scriptgen-handoff-close"
+                  icon={<CloseOutlined />}
+                  onClick={() => setHandoffDismissed(true)}
+                />
+              </div>
             ) : null}
             {/*
              * 左列按「一组一个可折叠卡片」重排（原来是十五个字段平铺、要滚三四屏）。

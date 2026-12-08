@@ -1068,10 +1068,15 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
         以前它们混在 JMeter 的模板抽屉里（脚本生成 / 压测脚本 / 代码调试三个入口全列），
         一个做压测的人打开模板库，看到的是 `.statusCode(200)` 和 `expect(page...)`。
         抽屉按 scope 分红：这里传 'code'，那三处走默认的 'groovy'。
+
+        v0.78.0：8 条删到 2 条（只留积木覆盖不到的 Schema 校验），
+        所以按钮从「模板」改名「代码片段」—— 名字不再暗示这里能拿到全部写法。
       */}
-      <Button size="small" icon={<ImportOutlined />} onClick={() => setTplOpen(true)}>
-        模板
-      </Button>
+      <Tooltip title="只放积木覆盖不到的片段（Schema 校验）。状态码 / 字段值 / 元素断言在「动作拼装」里加积木">
+        <Button size="small" icon={<ImportOutlined />} onClick={() => setTplOpen(true)}>
+          代码片段
+        </Button>
+      </Tooltip>
     </>
   );
 

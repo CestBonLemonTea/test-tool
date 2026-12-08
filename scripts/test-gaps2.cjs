@@ -27,25 +27,36 @@ const skip = (name) => skipped.push(name);
 }
 
 /* ============================================================
- * 2. 断言库：新分类 + 8 个模板
+ * 2. 断言库：新分类 + 模板
+ *
+ * v0.78.0：8 条删到 2 条。理由记在 shared/scriptTemplates.js 的长注释里 ——
+ * 状态码 / 字段值 / 可见性 / 文本 / 属性这 6 种，「代码生成」页的积木库能直接
+ * 拼出成品代码，再摆一份手写片段就是两套东西、迟早不一致。
+ * 所以这里不再要求「8 个」，反过来钉住「别把删掉的又加回来」。
  * ============================================================ */
 {
   const t = require('../shared/scriptTemplates.js');
   const cats = t.TEMPLATE_CATEGORIES.map((c) => c.key);
   check('有 api-assert 分类', cats.includes('api-assert'), cats);
-  check('有 ui-assert 分类', cats.includes('ui-assert'), cats);
-  check('模板总数 ≥ 18', t.TEMPLATES.length >= 18, t.TEMPLATES.length);
+  check('ui-assert 分类已撤（UI 断言改由积木生成）', !cats.includes('ui-assert'), cats);
+  check('模板总数 = 12（Groovy 10 + 代码片段 2）', t.TEMPLATES.length === 12, t.TEMPLATES.length);
 
   const api = t.TEMPLATES.filter((x) => x.category === 'api-assert');
-  const ui = t.TEMPLATES.filter((x) => x.category === 'ui-assert');
-  check('接口断言 ≥ 5 个', api.length >= 5, api.length);
-  check('UI 断言 ≥ 3 个', ui.length >= 3, ui.length);
+  check('代码片段只剩 2 条 Schema 校验', api.length === 2, api.map((x) => x.name));
 
   check('有 JSON Schema（RestAssured）', api.some((x) => /Schema/.test(x.name)), api.map((x) => x.name));
   check('有 JSON Schema（pytest）', api.some((x) => /Schema/.test(x.name) && /pytest/.test(x.name)), 'no');
-  check('有可见性断言', ui.some((x) => /可见/.test(x.name)), ui.map((x) => x.name));
-  check('有文本断言', ui.some((x) => /文本/.test(x.name)), ui.map((x) => x.name));
-  check('有属性断言', ui.some((x) => /属性/.test(x.name)), ui.map((x) => x.name));
+  /*
+   * 钉具体 id 而不是正则扫 code：剩下的 Schema 片段里本来就有 `.statusCode(200)`
+   * （REST Assured 的链式调用绕不开），拿正则扫会误判成「又加回来了」。
+   */
+  check(
+    '积木能覆盖的 6 条片段没有被加回来',
+    ['api-assert-status', 'api-assert-json-field', 'api-assert-pytest-json', 'ui-assert-visible', 'ui-assert-text', 'ui-assert-attr'].every(
+      (id) => !t.TEMPLATES.some((x) => x.id === id)
+    ),
+    t.TEMPLATES.map((x) => x.id)
+  );
 
   // 每个模板字段完整
   const bad = t.TEMPLATES.filter((x) => !x.id || !x.category || !x.name || !x.code || !x.gotcha);

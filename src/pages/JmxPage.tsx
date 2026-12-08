@@ -1223,23 +1223,12 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
           detail ? (
             <div className="drawer-extra">
               {/*
-                就地改参数，和「用 JMeter 编辑」不是同一件事：
-                后者拉起 JMeter（改完还得自己存），前者只改数值、保存前有 from→to 确认。
-                放在最前面是因为它最常被找，而且原来藏在折叠区里根本看不见。
+                v0.78.0：这里只剩主操作。
+                原来「改参数 / 基于这个重新生成 / 复制摘要 / 打开文件 / 用 JMeter 编辑」五个按钮
+                全挤在标题栏，文件名一长就被压成一行省略号 —— 标题（你要看的东西）
+                给按钮让位，是反过来的。现在四个次级操作挪到正文顶部那条工具条（见下面
+                `.jmx-actions`），标题栏只留「用 JMeter 编辑」这一个高频主操作。
               */}
-              <Button size="small" icon={<EditOutlined />} onClick={focusEdit}>
-                改参数
-              </Button>
-              {/* 互跳：带着线程数/rampUp/循环/域名去「脚本生成」页重新生成 */}
-              <Button size="small" icon={<RedoOutlined />} onClick={() => regenerateFrom(detail)}>
-                基于这个重新生成
-              </Button>
-              <Button size="small" icon={<CopyOutlined />} onClick={() => copySummary(detail)}>
-                复制摘要
-              </Button>
-              <Button size="small" icon={<FileTextOutlined />} onClick={() => api.jmxOpenFile(detail.fullPath)}>
-                打开文件
-              </Button>
               <Button size="small" type="primary" icon={<PlayCircleOutlined />} onClick={() => openGui(detail)}>
                 用 JMeter 编辑
               </Button>
@@ -1253,6 +1242,27 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
             <div className="muted" style={{ fontSize: 12, marginBottom: 12 }}>
               {fmtSize((info && info.size) || detail.size)} · 修改于{' '}
               {fmtTime((info && info.modifiedAt) || detail.mtime)}
+            </div>
+
+            {/*
+              文件级操作条（v0.78.0 从标题栏挪下来）。
+              放在「大小 · 修改时间」下面、概览上方：这些是对这份文件做的事，
+              挨着文件信息比挤在标题栏更说得通，而且标题永远不会被它们挤没。
+              「改参数」和「基于这个重新生成」放最前 —— 用户最常找的就是这两个。
+            */}
+            <div className="jmx-actions">
+              <Button size="small" icon={<EditOutlined />} onClick={focusEdit}>
+                改参数
+              </Button>
+              <Button size="small" icon={<RedoOutlined />} onClick={() => regenerateFrom(detail)}>
+                基于这个重新生成
+              </Button>
+              <Button size="small" icon={<CopyOutlined />} onClick={() => copySummary(detail)}>
+                复制摘要
+              </Button>
+              <Button size="small" icon={<FileTextOutlined />} onClick={() => api.jmxOpenFile(detail.fullPath)}>
+                打开文件
+              </Button>
             </div>
 
             {detail.parseError ? (

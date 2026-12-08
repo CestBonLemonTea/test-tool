@@ -171,8 +171,7 @@ const TEMPLATE_CATEGORIES = [
   { key: 'generate', name: '生成', color: 'blue', order: 3 },
   { key: 'crypto', name: '加密', color: 'purple', order: 4 },
   { key: 'flow', name: '流程', color: 'cyan', order: 5 },
-  { key: 'api-assert', name: '接口断言', color: 'geekblue', order: 6 },
-  { key: 'ui-assert', name: 'UI 断言', color: 'magenta', order: 7 }
+  { key: 'api-assert', name: '接口断言', color: 'geekblue', order: 6 }
 ];
 
 const CATEGORY_MAP = TEMPLATE_CATEGORIES.reduce((acc, c) => {
@@ -488,48 +487,22 @@ log.info("canContinue = " + ok)
     gotcha: 'If Controller 默认会把条件当字符串比较，写 ${canContinue} 时要注意引号'
   },
 
-  /* ========== 接口断言（RestAssured / pytest）========== */
-  {
-    id: 'api-assert-status',
-    category: 'api-assert',
-    name: 'RestAssured：状态码断言',
-    when: '最简单的接口断言：确认返回 200',
-    where: 'IDEA 里，.then() 后面',
-    vars: [{ name: 'expectedCode', value: '200', desc: '期望的 HTTP 状态码' }],
-    code: [
-      '// 期望的状态码（改成你的）',
-      '.then()',
-      '    .statusCode({{expectedCode}});',
-      '',
-      '// 允许多个状态码：',
-      '// .statusCode(anyOf(is(200), is(201)));'
-    ].join('\n'),
-    gotcha: '只校验状态码不算合格的接口测试——业务失败也可能返回 200'
-  },
-
-  {
-    id: 'api-assert-json-field',
-    category: 'api-assert',
-    name: 'RestAssured：JSON 字段值断言',
-    when: '要校验业务字段（code / msg / data.xxx）',
-    where: 'IDEA 里，.then() 后面',
-    vars: [
-      { name: 'fieldPath', value: 'code', desc: 'JSON 路径（支持 data.id 嵌套）' },
-      { name: 'expected', value: '0', desc: '期望值' }
-    ],
-    code: [
-      'import static org.hamcrest.Matchers.*;',
-      '',
-      '.then()',
-      '    .statusCode(200)',
-      '    .body("{{fieldPath}}", equalTo({{expected}}));',
-      '',
-      '// 只要求字段存在：',
-      '// .body("{{fieldPath}}", notNullValue());'
-    ].join('\n'),
-    gotcha: '数字用 equalTo(0)，字符串用 equalTo("0")——类型不匹配会失败'
-  },
-
+  /*
+   * ========== 代码片段：只留「积木覆盖不到」的（v0.78.0）==========
+   *
+   * 原来这里 8 条（接口断言 5 / UI 断言 3）。积木库上线后逐条对过：
+   *   ui-assert-visible  → assert-visible / assert-hidden
+   *   ui-assert-text     → assert-text / assert-contains-text
+   *   ui-assert-attr     → assert-attr / assert-value
+   *   api-assert-status  → assert-status
+   *   api-assert-json-field / api-assert-pytest-json → assert-json（同一条出 Java/Python）
+   * 六条都是积木的子集，留着只会让人以为「模板」和「积木」是两套东西 —— 删掉。
+   *
+   * 留下的是 Schema 校验：积木的 assert-json 是「JSONPath + 期望值」，
+   * Schema 是「整份结构比对」，参数形态不是一回事，硬做成积木还得连带解决
+   * 「依赖库」和「schema 文件放哪」两件运行期问题，所以先留着当手写参考。
+   * 哪天积木真做了 Schema，这两条再删。
+   */
   {
     id: 'api-assert-json-schema',
     category: 'api-assert',
@@ -548,27 +521,6 @@ log.info("canContinue = " + ok)
       '    .body(matchesJsonSchemaInClasspath("schemas/{{schemaFile}}"));'
     ].join('\n'),
     gotcha: '要加依赖 io.rest-assured:json-schema-validator，否则类找不到'
-  },
-
-  {
-    id: 'api-assert-pytest-json',
-    category: 'api-assert',
-    name: 'pytest：JSON 字段断言',
-    when: 'Python 接口测试里校验业务字段',
-    where: 'PyCharm 里，requests 之后',
-    vars: [
-      { name: 'field', value: 'code', desc: '字段名' },
-      { name: 'expected', value: '0', desc: '期望值' }
-    ],
-    code: [
-      '# 先断状态码（失败时把响应前 200 字打出来）',
-      'assert resp.status_code == 200, f"HTTP {resp.status_code}: {resp.text[:200]}"',
-      '',
-      '# 再断业务字段（field 改成你的字段名）',
-      'body = resp.json()',
-      'assert body["{{field}}"] == {{expected}}, f"字段值不对：{body}"'
-    ].join('\n'),
-    gotcha: '断言里带上实际值（f-string），失败时不用再手动打印'
   },
 
   {
@@ -597,69 +549,6 @@ log.info("canContinue = " + ok)
     gotcha: '校验失败抛 ValidationError，pytest 会当成失败'
   },
 
-  /* ========== UI 断言（Playwright）========== */
-  {
-    id: 'ui-assert-visible',
-    category: 'ui-assert',
-    name: 'Playwright：元素可见 / 隐藏',
-    when: '确认元素出现或消失',
-    where: 'Playwright 测试方法里',
-    vars: [
-      { name: 'selector', value: '[data-testid=submit]', desc: '定位器（优先 data-testid）' }
-    ],
-    code: [
-      '// 可见（自动等待，最多 30s）',
-      'await expect(page.locator("{{selector}}")).toBeVisible();',
-      '',
-      '// 隐藏 / 不存在',
-      'await expect(page.locator("{{selector}}")).toBeHidden();'
-    ].join('\n'),
-    gotcha: '不要用 isVisible() 再 assert——它不等待，元素没渲染就返回 false'
-  },
-
-  {
-    id: 'ui-assert-text',
-    category: 'ui-assert',
-    name: 'Playwright：文本包含 / 相等',
-    when: '校验元素文字',
-    where: 'Playwright 测试方法里',
-    vars: [
-      { name: 'selector', value: '.toast', desc: '定位器' },
-      { name: 'text', value: '保存成功', desc: '期望文字' }
-    ],
-    code: [
-      '// 包含（最常用）',
-      'await expect(page.locator("{{selector}}")).toContainText("{{text}}");',
-      '',
-      '// 完全相等（支持正则）',
-      'await expect(page.locator("{{selector}}")).toHaveText(/^保存成功$/);'
-    ].join('\n'),
-    gotcha: 'toContainText 会自动 trim + 等待；toHaveText 要求完全一致'
-  },
-
-  {
-    id: 'ui-assert-attr',
-    category: 'ui-assert',
-    name: 'Playwright：属性值 / 输入框值',
-    when: '校验 href / disabled / class，或输入框内容',
-    where: 'Playwright 测试方法里',
-    vars: [
-      { name: 'selector', value: '#username', desc: '定位器' },
-      { name: 'attr', value: 'value', desc: '属性名' },
-      { name: 'expected', value: 'admin', desc: '期望值' }
-    ],
-    code: [
-      '// 属性值',
-      'await expect(page.locator("{{selector}}")).toHaveAttribute("{{attr}}", "{{expected}}");',
-      '',
-      '// 输入框的值（专用断言，比 toHaveAttribute 更准）',
-      'await expect(page.locator("{{selector}}")).toHaveValue("{{expected}}");',
-      '',
-      '// 禁用状态',
-      'await expect(page.locator("{{selector}}")).toBeDisabled();'
-    ].join('\n'),
-    gotcha: '用户输入的值不在 attribute 里，要用 toHaveValue()'
-  },
 ];
 
 /* ============================================================
@@ -707,7 +596,7 @@ function fillTemplateDefaults(code, vars) {
 const GROOVY_CATEGORIES = ['assert', 'extract', 'generate', 'crypto', 'flow'];
 
 /**
- * 不在 JSR223 里跑的模板：接口测试代码（RestAssured / pytest）与 UI 测试代码（Playwright）。
+ * 不在 JSR223 里跑的模板：接口测试代码（RestAssured / pytest）。
  *
  * 🔴 为什么要有这个常量：v0.77.0 之前模板抽屉**不过滤**，18 条模板在
  * 「脚本生成 / 压测脚本 / 代码调试」三个 JMeter 场景里全都列出来 ——
@@ -716,9 +605,13 @@ const GROOVY_CATEGORIES = ['assert', 'extract', 'generate', 'crypto', 'flow'];
  * 却只有代码调试页的下拉菜单用了它，抽屉直接读 TEMPLATES。
  *
  * 现在抽屉按 scope 过滤：JMeter 三处只给 GROOVY_CATEGORIES，
- * 「代码生成」页给 CODE_CATEGORIES。两边合起来正好是全部 18 条（测试钉住这条等式）。
+ * 「代码生成」页给 CODE_CATEGORIES。
+ *
+ * v0.78.0：UI 断言三条（Playwright）删掉了 —— 积木库的 12 条 UI 断言
+ * （可见 / 隐藏 / 文本 / 包含 / 数量 / 属性 / 标题 / 可用 / 地址 / 值…）完整覆盖它们，
+ * 留着只会让人以为「模板」和「积木」是两套东西。CODE_CATEGORIES 因此只剩一组。
  */
-const CODE_CATEGORIES = ['api-assert', 'ui-assert'];
+const CODE_CATEGORIES = ['api-assert'];
 
 /**
  * 分类 → 「这段代码在 JMeter 里挂到哪儿」的注释。

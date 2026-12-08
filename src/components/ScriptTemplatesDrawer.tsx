@@ -42,10 +42,15 @@ const DEFAULT_FOOTER_HINT =
   '复制后粘到 JMeter GUI 的对应元件里（断言 / 前置处理器 / 后置处理器）。' +
   'JMeter 模板还可以点「填入附加代码」，直接写进「脚本生成」出来的新 jmx。';
 
-/** 代码生成页的底部说明：那边不挂 JMeter 元件，复制走人 */
+/**
+ * 代码生成页的底部说明：那边不挂 JMeter 元件，复制走人。
+ *
+ * v0.78.0：只剩两条 Schema 校验 —— 其余（状态码 / 字段值 / 元素可见 / 文本 / 属性）
+ * 积木库都能直接拼出来，再摆一份手写片段就是两套东西。所以这里明说「去积木那边拼」。
+ */
 const CODE_FOOTER_HINT =
-  '复制后粘进你自己的测试类。这些是 RestAssured / pytest / Playwright 的片段，' +
-  '不是 JMeter 脚本 —— 在「代码生成」页生成的类里，它们就是成品的一部分。';
+  '复制后粘进你自己的测试类。这里只留积木覆盖不到的 Schema 校验；' +
+  '状态码 / 字段值 / 元素可见 / 文本 / 属性这些，直接在左边的「动作拼装」里加积木，不用复制。';
 
 /**
  * 一个抽屉，两种用途。之前没有这个参数，18 条模板在 JMeter 场景里全被列出来
@@ -272,10 +277,10 @@ export default function ScriptTemplatesDrawer({
       width={980}
       title={
         <div className="tpl-title">
-          <span>脚本模板</span>
+          <span>{isCode ? '代码片段' : '脚本模板'}</span>
           <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
             {isCode
-              ? 'RestAssured / pytest / Playwright · 带注释的片段'
+              ? 'REST Assured / pytest · Schema 校验片段'
               : 'Groovy · 带注释的起点，改两处就能用'}
           </span>
         </div>
@@ -316,7 +321,7 @@ export default function ScriptTemplatesDrawer({
               allowClear
               size="small"
               prefix={<SearchOutlined style={{ color: 'var(--text-3)' }} />}
-              placeholder="搜模板"
+              placeholder={isCode ? '搜片段' : '搜模板'}
               value={keyword}
               onChange={(e) => setKeyword(e.target.value)}
               style={{ marginBottom: 8 }}
@@ -369,7 +374,7 @@ export default function ScriptTemplatesDrawer({
               })}
             </div>
           ))}
-          {!filtered.length ? <div className="tpl-empty">没有匹配的模板</div> : null}
+          {!filtered.length ? <div className="tpl-empty">{isCode ? '没有匹配的片段' : '没有匹配的模板'}</div> : null}
         </aside>
 
         <main className="tpl-main">
@@ -484,7 +489,7 @@ export default function ScriptTemplatesDrawer({
               ) : null}
             </div>
           ) : (
-            <Empty description="选一个模板" />
+            <Empty description={isCode ? '选一个片段' : '选一个模板'} />
           )}
         </main>
       </div>

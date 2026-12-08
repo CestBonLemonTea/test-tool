@@ -2406,9 +2406,29 @@ body {
    不抹平的话 h2 的 UA 默认 1.5em + bold 会让文件名突然大一圈。 */
 .jmx-drawer-title h2 { margin: 0; font-size: inherit; font-weight: inherit; }
 /* 顶部按钮一多，标题被挤成两行（「测试计 / 划jmx」）比截断更难看：
-   标题占满剩余宽度、单行省略，按钮组不收缩。 */
-.jmx-drawer-title h2 { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+   标题占满剩余宽度、单行省略，按钮组不收缩。
+
+   v0.78.0：光写 overflow/ellipsis 是不够的 —— flex 子项的 min-width 默认是 auto，
+   内容撑到多宽它就有多宽，省略号永远不触发，于是标题直接压到按钮上。
+   必须 min-width: 0（允许收缩）+ flex: 1 1 auto（吃掉剩余宽度）才真的会省略。
+   同时把四个次级操作挪进正文的 .jmx-actions，标题栏只剩「用 JMeter 编辑」。 */
+.jmx-drawer-title h2 {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 1 1 auto;
+}
 .drawer-extra { flex: none; }
+/* 抽屉正文顶部的文件级操作条（改参数 / 重新生成 / 复制摘要 / 打开文件） */
+.jmx-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: var(--sp-3);
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--line-soft);
+}
 .jmx-section { margin-bottom: var(--sp-4); }
 .jmx-section h3 { margin: 0 0 var(--sp-2); font-size: var(--fs-base); color: var(--text-body); }
 .jmx-issues { display: flex; flex-direction: column; gap: 8px; }
@@ -4573,17 +4593,52 @@ body {
   margin-top: 2px;
 }
 /*
- * 交接待办条（v0.77.1）：常驻在左列顶部，不随 toast 消失。
- * 只控制行距和缩进 —— 颜色交给 antd Alert 的 type="info"，
- * 不要在这里另写一套配色（换主题时两套色会对不上）。
+ * 交接待办条（v0.77.1 → v0.78.0 压成一行）。
+ *
+ * 原来用 antd Alert：标题 + 若干条 <ul>，在左列要吃 1/4 屏，信息量却只有一条待办。
+ * 现在是一行：图标 + 摘要（超长省略） + 「N 条提醒」（点开看全） + 关闭。
+ * 配色不在这里另写一套：走 --bg-hover / --primary-text / --line，换主题自动跟着变。
  */
-.scriptgen-handoff-alert {
+.scriptgen-handoff-tip {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
   margin-bottom: var(--sp-2);
+  border-radius: 6px;
+  background: var(--bg-hover);
+  border: 1px solid var(--line);
+  font-size: var(--fs-sm);
+  line-height: 1.5;
+  min-width: 0;
+}
+.scriptgen-handoff-ico {
+  color: var(--primary-text);
+  flex: none;
+}
+.scriptgen-handoff-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-1);
+}
+.scriptgen-handoff-more {
+  flex: none;
+  padding: 0 4px;
+  height: 22px;
+  font-size: var(--fs-sm);
+}
+.scriptgen-handoff-close {
+  flex: none;
+  color: var(--text-muted);
 }
 .scriptgen-handoff-list {
   margin: 0;
   padding-left: 18px;
   line-height: 1.7;
+  max-width: 320px;
 }
 .scriptgen-handoff-list li + li {
   margin-top: 2px;
