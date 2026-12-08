@@ -1663,7 +1663,7 @@ electron/            主进程
   ipc/*.js           16 个 IPC 域（自动加载）
   ipc-guard.js       统一守卫：默认要求解锁 + 路径入参总表
   store.js           sql.js 数据层（加解密 / 迁移 / 备份 / 同步）
-  migrations.js      SCHEMA_VERSION = 7
+  migrations.js      SCHEMA_VERSION = 10
   jmx-writeback.js   唯一写用户 jmx 的模块（局部编辑四道闸）
   sniffer/           页面元素实时校验：cdp.js / browser-session.js / highlight.js
   jmx.js / jtl.js    压测脚本解析 / 结果解析
