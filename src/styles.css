@@ -309,6 +309,23 @@ body {
   overflow: hidden;
 }
 
+/**
+ * 背景天气特效（v0.79.0）。见 src/components/WeatherLayer.tsx。
+ *
+ * 三条都不能省：
+ *   position:fixed + inset:0 —— 跟着窗口走，不参与 .app 的 flex 布局
+ *     （写成 .app 的子元素又留在文档流里，会挤掉侧栏或撑出滚动条）
+ *   pointer-events:none —— 点哪都是点下面的界面，粒子不能吃鼠标事件
+ *   z-index:1 —— 压在白底面板之上才看得见，但要低于 antd 的弹窗/下拉（1000+）
+ */
+.weather-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
+}
+
 .sidebar {
   width: var(--sidebar-w);
   flex: 0 0 var(--sidebar-w);

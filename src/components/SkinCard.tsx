@@ -1,7 +1,8 @@
 import React from 'react';
-import { Tooltip } from 'antd';
-import { BgColorsOutlined, CheckOutlined } from '@ant-design/icons';
+import { Select, Tooltip } from 'antd';
+import { BgColorsOutlined, CheckOutlined, CloudOutlined } from '@ant-design/icons';
 import { THEMES, getTheme } from '../../shared/themes';
+import { KIND_OPTIONS, resolveKind } from '../../shared/weatherFx';
 
 type Props = {
   saveSettings: (patch: any) => void;
@@ -9,15 +10,19 @@ type Props = {
 };
 
 /**
- * 外观设置卡片。
- *
- * 只剩一项：主题色 5 选 1。
+ * 外观设置卡片：主题色 5 选 1 + 背景特效（v0.79.0 新增）。
  *
  * 背景图 / 面板透明度 / 背景蒙版 / 文字深浅三档都已下线：
  * 那四件东西合起来只是为了「让一张背景图能用」——半透明面板、毛玻璃、
  * 白色文字阴影、按透明度自动加深文字，全站 CSS 要为这套东西让路，
  * 结果是对比度预算全花在补救上，正文反而看不清。
  * 现在背景固定为纯色底，文字对比度回到 4.5:1 以上，皮肤只负责主色。
+ *
+ * 背景特效为什么不违反上面那条：
+ *   它不是背景图。粒子是画在 canvas 上的、半透明、稀疏，压在界面上但
+ *   **不吃鼠标事件**，也不要求任何面板改成半透明 ——
+ *   底色和卡片一律不动，对比度预算一点没花。
+ *   所以它能回来，而「背景图 + 半透明面板」那套不能。
  */
 export default function SkinCard({ saveSettings, settings }: Props) {
   /**
@@ -26,6 +31,8 @@ export default function SkinCard({ saveSettings, settings }: Props) {
    * 直接比原值会出现「配色是蓝的，但一个勾都没亮」。
    */
   const activeKey = getTheme(settings.themeColor).key;
+  // 脏值（手改过的、老版本删掉的档位）按关闭显示，和 WeatherLayer 的判断同一份逻辑
+  const fx = resolveKind(settings.weatherFx);
 
   return (
     <div className="tool-card" style={{ marginBottom: 14 }}>
@@ -50,8 +57,23 @@ export default function SkinCard({ saveSettings, settings }: Props) {
         </div>
       </div>
 
+      <div className="skin-row">
+        <div className="skin-row-label">
+          <CloudOutlined style={{ marginRight: 6 }} />
+          背景特效
+        </div>
+        <Select
+          style={{ width: 140 }}
+          value={fx}
+          onChange={(v) => saveSettings({ weatherFx: v })}
+          options={KIND_OPTIONS}
+          aria-label="背景特效"
+        />
+      </div>
+
       <div className="skin-hint muted">
         主题色只改主色（按钮、选中态、链接），不改文字和背景色，换色不会影响可读性。
+        背景特效默认关闭，三种都是半透明粒子，不挡点击；系统开了「减少动态效果」时只显示静态一帧。
       </div>
     </div>
   );

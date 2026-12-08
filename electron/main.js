@@ -112,6 +112,9 @@ const DEFAULT_SETTINGS = {
   // 启动 JMeter GUI 时不弹控制台窗口：Windows 上改用 jmeterw.cmd（javaw 无控制台）。
   // 默认开；关掉就回到 jmeter.bat（屏幕背后会多一个 java 控制台黑框）
   jmeterHideConsole: true,
+  // 背景天气特效：none（关）/ snow / rain / sakura。
+  // 默认关 —— 装完软件不该突然满屏飘雪；脏值由 shared/weatherFx.js 的 resolveKind 兜成 none
+  weatherFx: 'none',
   pin: null
 };
 

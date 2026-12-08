@@ -223,6 +223,12 @@ const MB = 1024 * 1024;
  *   预算比实测高 8.5%（约 161 KB）：一个页面压缩后大概 20~40 KB，够正常加几个页面。
  *   再宽就没意义了 —— 预算要能提前拦住「不知不觉翻倍」，而不是等它翻完了再说。
  *
+ *   **2026-12-08（v0.79.0）抬到 2.1 MB 的账**：加「背景天气特效」时 metafile 实测新增
+ *     6,835 字节（shared/weatherFx.js 4,264 + src/components/WeatherLayer.tsx 2,571），
+ *     而 v0.78.1 的产物离 2.0 MB 只剩 5,079 字节，于是超了 0.1%（1,756 字节）。
+ *     这是「一次性新增一个完整功能切片」，按上面第一条抬；抬到 2.1 MB 后余量 ~100 KB，
+ *     仍然拦得住「不知不觉翻倍」。下次再超，请先看 metafile，别习惯性抬。
+ *
  * 什么时候该抬这个数（抬的时候必须把理由补进这段注释，别只改常量）：
  *   · 新增了正经重量级依赖（图表库、markdown 渲染器之类）：先看 metafile 确认它值这个体积；
  *   · 一次性新增一批页面（一个完整功能切片）。
@@ -233,7 +239,7 @@ const MB = 1024 * 1024;
  *
  * 判据用「字节数 ≤ 预算」，不用「降幅 ≥ X%」：降幅会被基线漂移带偏，字节数是绝对值，不会骗人。
  */
-const APP_BUDGET_BYTES = 2 * MB;
+const APP_BUDGET_BYTES = Math.round(2.1 * MB);
 
 const appBytes = fs.statSync(appPath).size;
 const appMb = appBytes / MB;
@@ -350,7 +356,17 @@ if (appBytes > APP_BUDGET_BYTES) printTopModules(10);
 {
   const sampleBytes = APP_BUDGET_BYTES + 104857; // 超 0.1 MB
   const samplePct = ((sampleBytes / APP_BUDGET_BYTES - 1) * 100).toFixed(1);
-  check('超预算时能算出「超了 Z%」（文案不会变 NaN）', samplePct === '5.0', samplePct);
+  /**
+   * 这里原来钉的是 '5.0'（2.0 MB 预算下超 0.1 MB = 5.0%）。预算一抬到 2.1 MB 它就变 4.8，
+   * 于是护栏自己先红了 —— 典型的「断言写成了常量的影子」。
+   * 要验的是「算出来是个看得懂的数」，不是那个数具体等于几，所以改成量级与有限性。
+   */
+  const pct = Number(samplePct);
+  check(
+    '超预算时能算出「超了 Z%」（文案不会变 NaN）',
+    Number.isFinite(pct) && pct > 0 && pct < 20,
+    samplePct
+  );
   check('预算判定方向正确（等于预算算通过，多 1 字节算超）', APP_BUDGET_BYTES <= APP_BUDGET_BYTES && APP_BUDGET_BYTES + 1 > APP_BUDGET_BYTES, '');
 }
 

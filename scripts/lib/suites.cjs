@@ -116,7 +116,9 @@ const unit = [
   'test-ui-bricks.cjs',
   'test-updater.cjs',
   'test-v41.cjs',
-  'test-vars.cjs'
+  'test-vars.cjs',
+  // v0.79.0：背景天气特效（雪 / 雨 / 樱花）的粒子纯逻辑 + 四处接线
+  'test-weather-fx.cjs'
 ];
 
 /**

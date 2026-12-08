@@ -13,6 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { assertCommandPath, buildCmdExeInvocation } = require('../shared/shell-safety');
+const { resolveKind: resolveWeatherKind } = require('../shared/weatherFx');
 const { isInsideRoot } = require('./scan-rules');
 
 function publicSettings(settings) {
@@ -43,6 +44,10 @@ function publicSettings(settings) {
     jmeterPath: settings.jmeterPath || '',
     // 启动 JMeter GUI 时不弹控制台窗口（Windows 换 jmeterw.cmd）。默认开，老配置里没这个键也算开
     jmeterHideConsole: settings.jmeterHideConsole !== false,
+    // 背景天气特效：none / snow / rain / sakura。
+    // 用 shared/weatherFx.js 的 resolveKind 收口 —— 存进去的脏值（手改过的 state 文件、
+    // 以后删掉的档位）到这里就变成 none，界面不用自己再判一遍
+    weatherFx: resolveWeatherKind(settings.weatherFx),
     hasPin: !!settings.pin
   };
 }

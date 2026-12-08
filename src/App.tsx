@@ -6,6 +6,7 @@ import { bindMessage } from './msg';
 import Sidebar from './components/Sidebar';
 import LockScreen, { type UnlockResult } from './components/LockScreen';
 import ErrorBoundary from './components/feedback/ErrorBoundary';
+import WeatherLayer from './components/WeatherLayer';
 import CollectionPage from './components/CollectionPage';
 import StateEmpty from './components/states/StateEmpty';
 import JsonTool from './pages/JsonTool';
@@ -230,14 +231,23 @@ export default function App() {
       <AntApp>
         {/* message 接线必须挂在 AntApp 内部 */}
         <MessageBridge />
-        <AppBody boot={boot} setBoot={setBoot} />
+        <AppBody boot={boot} setBoot={setBoot} skin={skin} />
       </AntApp>
     </ConfigProvider>
   );
 }
 
 /** 页面主体：加载中 / 启动失败 / 锁屏 / 正常四态 + 路由、计数、闲置锁定 */
-function AppBody({ boot, setBoot }: { boot: any; setBoot: (v: any) => void }) {
+function AppBody({
+  boot,
+  setBoot,
+  skin
+}: {
+  boot: any;
+  setBoot: (v: any) => void;
+  /** 当前皮肤（useSkin 的返回值）。天气特效的樱花瓣要掺主题色，所以得往下传一层 */
+  skin: { primary: string };
+}) {
   const [locked, setLocked] = useState(true);
   const [route, setRoute] = useState<Route>({ type: 'collection', key: HOME_KEY });
   const [counts, setCounts] = useState<Record<string, number>>({});
@@ -569,6 +579,12 @@ function AppBody({ boot, setBoot }: { boot: any; setBoot: (v: any) => void }) {
 
   return (
     <div className="app">
+      {/*
+        背景天气特效（v0.79.0）：挂载在最外层，压在所有页面之上、antd 弹窗之下。
+        跟着 settings.weatherFx 走（设置 → 外观 → 背景特效），默认关闭 ——
+        装完软件不该突然满屏飘雪，得用户自己点开。
+      */}
+      <WeatherLayer kind={boot && boot.settings ? boot.settings.weatherFx : 'none'} primary={skin.primary} />
       <Sidebar route={route} onNavigate={setRoute} counts={counts} onLock={doLock} trashCount={trashCount} />
       {/*
         shell 接线：只有集合页走 PageShell（.main 不再滚动，.pg-body 是唯一滚动区）。
