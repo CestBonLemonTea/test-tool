@@ -10,7 +10,7 @@ const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: con
 const ROOT = path.join(__dirname, '..');
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
-const { TEMPLATES, TEMPLATE_CATEGORIES, GROOVY_CATEGORIES, JMETER_USAGE, templateSnippet, insertCodeAtCursor } = tpl;
+const { TEMPLATES, TEMPLATE_CATEGORIES, GROOVY_CATEGORIES, CODE_CATEGORIES, JMETER_USAGE, templateSnippet, insertCodeAtCursor } = tpl;
 
 /* ============================================================
  * 一、insertCodeAtCursor：纯函数插入逻辑（不碰 DOM，直接单测）
@@ -238,9 +238,29 @@ const { TEMPLATES, TEMPLATE_CATEGORIES, GROOVY_CATEGORIES, JMETER_USAGE, templat
   check('抽屉仍支持 onPick（脚本生成页在用）', /onPick\?: \(item: \{ type: TemplateInsertKind; code: string; name: string \}\) => void/.test(drawer), 'onPick removed');
   check('抽屉新增 onPickTemplate（交整个模板对象）', /onPickTemplate\?: \(tpl: TemplatePickPayload\) => void/.test(drawer), 'no onPickTemplate');
   check('插入按钮文案可覆盖，默认仍是「填入附加代码」', /pickLabel = '填入附加代码'/.test(drawer), 'default label lost');
-  check('两个回调都可点（canInsert 兼容两种）', /const canInsert = !!insertKind && \(!!onPick \|\| !!onPickTemplate\)/.test(drawer), 'canInsert');
+  /*
+   * v0.77.0：canInsert 多了一道 !isCode —— 代码模型板（RestAssured/pytest/Playwright）
+   * 没有「填入附加代码」这回事，它们进不了 jmx。断言的是「两种回调仍都算数」，
+   * 所以同时要求 !isCode 存在且 onPick/onPickTemplate 两个分支都在。
+   */
+  check(
+    '两个回调都可点（canInsert 兼容两种，且代码场景不给插入按钮）',
+    /const canInsert = !isCode && !!insertKind && \(!!onPick \|\| !!onPickTemplate\)/.test(drawer),
+    'canInsert'
+  );
   check('onPickTemplate 优先，且不改动 onPick 的 payload', /if \(onPickTemplate\) \{/.test(drawer) && /code: fillTemplateDefaults\(active\.code, active\.vars\)/.test(drawer), 'branch');
-  check('底部说明可覆盖（默认文案保留）', /footerHint = DEFAULT_FOOTER_HINT/.test(drawer) && /复制后粘到 JMeter GUI 的对应元件里/.test(drawer), 'footer');
+  /*
+   * v0.77.0：默认文案不再写在参数默认值里（两个 scope 各一套，靠 isCode 选），
+   * 所以断言改成「两段文案都在 + 由 isCode 决定用哪段」。
+   */
+  check(
+    '底部说明按 scope 切换（默认文案保留）',
+    /DEFAULT_FOOTER_HINT/.test(drawer) &&
+      /CODE_FOOTER_HINT/.test(drawer) &&
+      /footerHint \|\| \(isCode \? CODE_FOOTER_HINT : DEFAULT_FOOTER_HINT\)/.test(drawer) &&
+      /复制后粘到 JMeter GUI 的对应元件里/.test(drawer),
+    'footer'
+  );
 }
 
 /* ============================================================
@@ -256,6 +276,101 @@ check(
   GROOVY_CATEGORIES.every((k) => TEMPLATES.some((t) => t.category === k)),
   GROOVY_CATEGORIES.filter((k) => !TEMPLATES.some((t) => t.category === k))
 );
+
+/* ============================================================
+ * 六、模板抽屉按来源分红（v0.77.0）
+ *
+ * 起因：用户在「脚本生成」页打开模板库，列表里却是 `.statusCode(200)` 和
+ * `expect(page...).toBeVisible()` —— 这是 Java/TS 的接口测试和 UI 测试代码，
+ * 跟 JMeter 没关系。根因不是「放错位置」，是**接线只接了一半**：
+ * GROOVY_CATEGORIES 早就定义了，但只有代码调试页的下拉菜单用了它，
+ * 抽屉直接读 TEMPLATES，18 条全列。所以这一节钉的是「抽屉真的按它过滤」，
+ * 而不是「常量存在」——后者正是让这个 bug 溜过去的那种断言。
+ * ============================================================ */
+
+check('CODE_CATEGORIES 已导出', Array.isArray(CODE_CATEGORIES), typeof CODE_CATEGORIES);
+check(
+  'CODE_CATEGORIES 正好是 api-assert + ui-assert',
+  CODE_CATEGORIES.length === 2 && CODE_CATEGORIES.indexOf('api-assert') >= 0 && CODE_CATEGORIES.indexOf('ui-assert') >= 0,
+  CODE_CATEGORIES
+);
+check(
+  '两个 scope 合起来正好是全部模板，且互不重叠（无遗漏、无重复）',
+  GROOVY_CATEGORIES.concat(CODE_CATEGORIES).sort().join(',') ===
+    TEMPLATE_CATEGORIES.map((c) => c.key).sort().join(',') && TEMPLATES.length === 18,
+  { groovy: GROOVY_CATEGORIES, code: CODE_CATEGORIES, cats: TEMPLATE_CATEGORIES.map((c) => c.key) }
+);
+check(
+  '代码类模板一条都不在 GROOVY_CATEGORIES 里',
+  TEMPLATES.filter((t) => CODE_CATEGORIES.indexOf(t.category) >= 0).every((t) => GROOVY_CATEGORIES.indexOf(t.category) < 0),
+  'overlap'
+);
+check(
+  '8 条代码模板（5 接口 + 3 UI）确实存在，不是空分类',
+  TEMPLATES.filter((t) => t.category === 'api-assert').length === 5 &&
+    TEMPLATES.filter((t) => t.category === 'ui-assert').length === 3,
+  { api: TEMPLATES.filter((t) => t.category === 'api-assert').length, ui: TEMPLATES.filter((t) => t.category === 'ui-assert').length }
+);
+
+{
+  const drawer = read('src/components/ScriptTemplatesDrawer.tsx');
+  check('抽屉新增 scope 参数', /scope\?: TemplateScope/.test(drawer), 'no scope prop');
+  check('scope 默认 groovy（少传也不会把 Java 代码塞进 JMeter 模板库）', /scope = 'groovy'/.test(drawer), 'bad default');
+  check(
+    '抽屉按 scope 过滤模板（不再直接读 TEMPLATES）',
+    /const scoped = useMemo\(\(\) => \{[\s\S]{0,220}?isCode \? CODE_CATEGORIES : GROOVY_CATEGORIES/.test(drawer) &&
+      /return TEMPLATES\.filter\(\(t\) => allow\.indexOf\(t\.category\) >= 0\)/.test(drawer),
+    'scoped filter'
+  );
+  check(
+    '搜索在 scoped 之上生效（不是回到全库）',
+    /if \(!kw\) return scoped;/.test(drawer) && /return scoped\.filter\(\(t\) =>/.test(drawer),
+    'keyword bypasses scope'
+  );
+  check(
+    '兜底的 active 也不许退回全库 TEMPLATES[0]',
+    /const active = scoped\.find\(\(t\) => t\.id === activeId\) \|\| filtered\[0\] \|\| scoped\[0\]/.test(drawer) &&
+      !/const active = TEMPLATES\.find/.test(drawer),
+    'active fallback'
+  );
+  check(
+    '代码场景不显示「先看：这些不用写代码」（那是 JMeter 内置元件）',
+    /\{isCode \? null : \(/.test(drawer),
+    'no-code entry'
+  );
+  check(
+    '代码场景不显示「打开 jmx 目录 / 启动 JMeter」',
+    /isCode \? null : \([\s\S]{0,400}?打开 jmx 目录[\s\S]{0,200}?启动 JMeter/.test(drawer),
+    'jmeter buttons'
+  );
+  check('代码场景的「用在哪」不写成 JMeter', /\{isCode \? '用在哪' : 'JMeter 里怎么加'\}/.test(drawer), 'where label');
+  check(
+    '代码场景按模板判语言（pytest → python / Playwright → auto / 其余 java）',
+    /id\.indexOf\('pytest'\) >= 0\) return \{ label: 'Python 代码', lang: 'python' \}/.test(drawer) &&
+      /return \{ label: 'TypeScript 代码', lang: 'auto' \}/.test(drawer) &&
+      /return \{ label: 'Java 代码', lang: 'java' \}/.test(drawer),
+    'lang map'
+  );
+}
+
+{
+  /* 四个入口：三个 JMeter 场景走默认，代码生成页显式 scope="code" */
+  const scriptgen = read('src/pages/ScriptGenPage.tsx');
+  const jmx = read('src/pages/JmxPage.tsx');
+  const runner = read('src/pages/CodeRunnerPage.tsx');
+  const codegen = read('src/pages/CodegenPage.tsx');
+  check(
+    'JMeter 三个入口不传 scope（吃 groovy 默认值）',
+    [scriptgen, jmx, runner].every((s) => /<ScriptTemplatesDrawer[\s\S]{0,200}?\/>/.test(s) && !/<ScriptTemplatesDrawer[\s\S]{0,200}?scope=/.test(s)),
+    'jmeter entries'
+  );
+  check('代码生成页有条「模板」入口', /setTplOpen\(true\)/.test(codegen) && /<ScriptTemplatesDrawer open=\{tplOpen\} onClose=\{\(\) => setTplOpen\(false\)\} scope="code" \/>/.test(codegen), 'codegen entry');
+  check(
+    '代码生成页的抽屉不给插入回调（这里是生成器，没有光标可插）',
+    !/<ScriptTemplatesDrawer[\s\S]{0,260}?(onPick=|onPickTemplate=)/.test(codegen),
+    'codegen pick'
+  );
+}
 
 /* ---------- 输出 ---------- */
 const failed = results.filter((r) => !r.ok);

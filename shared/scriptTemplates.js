@@ -707,6 +707,20 @@ function fillTemplateDefaults(code, vars) {
 const GROOVY_CATEGORIES = ['assert', 'extract', 'generate', 'crypto', 'flow'];
 
 /**
+ * 不在 JSR223 里跑的模板：接口测试代码（RestAssured / pytest）与 UI 测试代码（Playwright）。
+ *
+ * 🔴 为什么要有这个常量：v0.77.0 之前模板抽屉**不过滤**，18 条模板在
+ * 「脚本生成 / 压测脚本 / 代码调试」三个 JMeter 场景里全都列出来 ——
+ * 用户打开 JMeter 模板库，列表里却是 `.statusCode(200)` 和 `expect(page...).toBeVisible()`。
+ * 这不是放错位置，是**接线接了一半**：GROOVY_CATEGORIES 早就定义了，
+ * 却只有代码调试页的下拉菜单用了它，抽屉直接读 TEMPLATES。
+ *
+ * 现在抽屉按 scope 过滤：JMeter 三处只给 GROOVY_CATEGORIES，
+ * 「代码生成」页给 CODE_CATEGORIES。两边合起来正好是全部 18 条（测试钉住这条等式）。
+ */
+const CODE_CATEGORIES = ['api-assert', 'ui-assert'];
+
+/**
  * 分类 → 「这段代码在 JMeter 里挂到哪儿」的注释。
  *
  * 为什么插入时要补这两行：代码调试页只是把脚本丢给 groovy 跑一遍，
@@ -849,6 +863,7 @@ module.exports = {
   CATEGORY_MAP,
   fillTemplateDefaults,
   GROOVY_CATEGORIES,
+  CODE_CATEGORIES,
   JMETER_USAGE,
   nativeOf,
   templateSnippet,

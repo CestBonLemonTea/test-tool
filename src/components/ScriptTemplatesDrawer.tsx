@@ -17,7 +17,9 @@ import {
   TEMPLATES,
   TEMPLATE_CATEGORIES,
   CATEGORY_MAP,
-  fillTemplateDefaults
+  fillTemplateDefaults,
+  GROOVY_CATEGORIES,
+  CODE_CATEGORIES
 } from '../../shared/scriptTemplates';
 import { extractVars } from '../utils';
 import VarFillModal from './VarFillModal';
@@ -39,6 +41,35 @@ const INSERT_KIND: Record<string, TemplateInsertKind> = {
 const DEFAULT_FOOTER_HINT =
   '复制后粘到 JMeter GUI 的对应元件里（断言 / 前置处理器 / 后置处理器）。' +
   'JMeter 模板还可以点「填入附加代码」，直接写进「脚本生成」出来的新 jmx。';
+
+/** 代码生成页的底部说明：那边不挂 JMeter 元件，复制走人 */
+const CODE_FOOTER_HINT =
+  '复制后粘进你自己的测试类。这些是 RestAssured / pytest / Playwright 的片段，' +
+  '不是 JMeter 脚本 —— 在「代码生成」页生成的类里，它们就是成品的一部分。';
+
+/**
+ * 一个抽屉，两种用途。之前没有这个参数，18 条模板在 JMeter 场景里全被列出来
+ * （用户打开 JMeter 模板库看到 `.statusCode(200)` 和 `expect(page...)`）。
+ */
+export type TemplateScope = 'groovy' | 'code';
+
+/**
+ * 代码类模板的「语言」判定。
+ *
+ * 不按 category 一刀切：api-assert 里既有 Java（RestAssured）又有 Python（pytest），
+ * 按 category 判会把 pytest 标成 Java。也不在模板数据里加 lang 字段 ——
+ * id 已经把语言写在里面了（api-assert-pytest-*），加字段等于同一件事记两遍。
+ *
+ * ui-assert 给 'auto' 而不是 'javascript'：codeHighlight 的 CFG 里没有 JS 配置
+ * （只有 java/groovy/python/json/xml/sql/bash/powershell），传 js 会被
+ * normalizeLang 当成不认识的语言交给自动识别 —— 那就直接说 auto，别假装支持。
+ */
+function codeLangOf(t: any): { label: string; lang: string } {
+  const id = String((t && t.id) || '');
+  if (id.indexOf('pytest') >= 0) return { label: 'Python 代码', lang: 'python' };
+  if (id.indexOf('ui-assert') >= 0) return { label: 'TypeScript 代码', lang: 'auto' };
+  return { label: 'Java 代码', lang: 'java' };
+}
 
 /** onPickTemplate 交出去的模板对象（只给用得上的字段，避免调用方依赖内部结构） */
 export type TemplatePickPayload = {
@@ -79,6 +110,16 @@ type Props = {
   onPickNative?: (id: string) => boolean;
   /** 底部说明第一句；两个场景的说法不一样，所以可覆盖 */
   footerHint?: string;
+  /**
+   * 模板来源，默认 `groovy`（JMeter 的 JSR223 脚本）。
+   *
+   * `groovy` → 只列 GROOVY_CATEGORIES（断言/提取/生成/加密/流程）；
+   * `code`   → 只列 CODE_CATEGORIES（RestAssured / pytest / Playwright）。
+   *
+   * 默认值取 groovy，是因为三个既有入口（脚本生成 / 压测脚本 / 代码调试）
+   * 都是 Groovy 场景 —— 忘了传也不会把 Java 代码塞进 JMeter 模板库。
+   */
+  scope?: TemplateScope;
 };
 
 /**
@@ -107,21 +148,35 @@ export default function ScriptTemplatesDrawer({
   onPickTemplate,
   pickLabel = '填入附加代码',
   onPickNative,
-  footerHint = DEFAULT_FOOTER_HINT
+  footerHint,
+  scope = 'groovy'
 }: Props) {
+  const isCode = scope === 'code';
+
+  /**
+   * 本条 scope 能看的模板。过滤放在最前面（而不是在渲染时逐条判断），
+   * 是为了让 activeId 的兜底、分组、搜索都共用一个事实源 ——
+   * 否则「列表里没有它、右侧还显示它」这种不一致很容易出现。
+   */
+  const scoped = useMemo(() => {
+    const allow = isCode ? CODE_CATEGORIES : GROOVY_CATEGORIES;
+    return TEMPLATES.filter((t) => allow.indexOf(t.category) >= 0);
+  }, [isCode]);
+
   const [keyword, setKeyword] = useState('');
-  const [activeId, setActiveId] = useState(TEMPLATES[0].id);
-  const [showNoCode, setShowNoCode] = useState(true);
+  const [activeId, setActiveId] = useState(scoped[0] ? scoped[0].id : '');
+  // 「先看：这些不用写代码」只对 JMeter 有意义（列的是内置元件），代码场景没有这个概念
+  const [showNoCode, setShowNoCode] = useState(!isCode);
   // 速填弹窗（有 {{变量}} 占位符时用）
   const [fillOpen, setFillOpen] = useState(false);
 
   const filtered = useMemo(() => {
     const kw = keyword.trim().toLowerCase();
-    if (!kw) return TEMPLATES;
-    return TEMPLATES.filter((t) =>
+    if (!kw) return scoped;
+    return scoped.filter((t) =>
       [t.name, t.when, t.code, t.gotcha].join(' ').toLowerCase().includes(kw)
     );
-  }, [keyword]);
+  }, [keyword, scoped]);
 
   /** 按分类分组，组内保持原顺序；分类按 order 排 */
   const grouped = useMemo(() => {
@@ -137,16 +192,21 @@ export default function ScriptTemplatesDrawer({
     }));
   }, [filtered]);
 
-  const active = TEMPLATES.find((t) => t.id === activeId) || filtered[0] || TEMPLATES[0];
+  /*
+   * 兜底链：选中的 → 过滤后的第一条 → 本 scope 第一条。
+   * 不能退回 TEMPLATES[0]：那是「断言：HTTP 状态码」（Groovy），
+   * 在代码场景里会右边显示一段不属于这里的代码。
+   */
+  const active = scoped.find((t) => t.id === activeId) || filtered[0] || scoped[0];
 
   const copy = async (text: string) => {
     await api.copy(text);
-    toast('已复制，粘到 JMeter 的脚本框里');
+    toast(isCode ? '已复制，粘到你的测试类里' : '已复制，粘到 JMeter 的脚本框里');
   };
 
   /** 当前模板能不能「直接带进生成的 jmx」 */
   const insertKind = active && active.category ? INSERT_KIND[active.category] : undefined;
-  const canInsert = !!insertKind && (!!onPick || !!onPickTemplate);
+  const canInsert = !isCode && !!insertKind && (!!onPick || !!onPickTemplate);
 
   /**
    * 当前模板有没有原生元件替代。
@@ -214,7 +274,9 @@ export default function ScriptTemplatesDrawer({
         <div className="tpl-title">
           <span>脚本模板</span>
           <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
-            Groovy · 带注释的起点，改两处就能用
+            {isCode
+              ? 'RestAssured / pytest / Playwright · 带注释的片段'
+              : 'Groovy · 带注释的起点，改两处就能用'}
           </span>
         </div>
       }
@@ -224,19 +286,22 @@ export default function ScriptTemplatesDrawer({
          * 用户真实卡点是「知道怎么写断言，但不知道粘到 JMeter 哪里」，
          * 所以这里直接把「复制后粘到 JMeter GUI 的对应元件里」写出来，
          * 再给两个能立刻过去的按钮（打开 jmx 目录 / 启动 JMeter）。
+         * 代码场景没有 JMeter 这回事，两个按钮和那段说明都不出现。
          */
         <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
           <div className="muted" style={{ fontSize: 12, lineHeight: 1.6 }}>
-            {footerHint}
+            {footerHint || (isCode ? CODE_FOOTER_HINT : DEFAULT_FOOTER_HINT)}
           </div>
-          <Space size={8} style={{ flex: 'none' }}>
-            <Button size="small" icon={<FolderOpenOutlined />} onClick={openJmxDir}>
-              打开 jmx 目录
-            </Button>
-            <Button size="small" icon={<PlayCircleOutlined />} onClick={launchJmeter}>
-              启动 JMeter
-            </Button>
-          </Space>
+          {isCode ? null : (
+            <Space size={8} style={{ flex: 'none' }}>
+              <Button size="small" icon={<FolderOpenOutlined />} onClick={openJmxDir}>
+                打开 jmx 目录
+              </Button>
+              <Button size="small" icon={<PlayCircleOutlined />} onClick={launchJmeter}>
+                启动 JMeter
+              </Button>
+            </Space>
+          )}
         </div>
       }
     >
@@ -257,19 +322,23 @@ export default function ScriptTemplatesDrawer({
               style={{ marginBottom: 8 }}
             />
           </div>
-          <div
-            className={'tpl-item' + (showNoCode ? ' active' : '')}
-            role="button"
-            tabIndex={0}
-            aria-pressed={showNoCode}
-            aria-label="先看：这些不用写代码"
-            onClick={() => setShowNoCode(true)}
-            onKeyDown={(e) => activateOnEnterSpace(e, () => setShowNoCode(true))}
-          >
-            <BulbOutlined style={{ color: '#f5a623' }} />
-            <span>先看：这些不用写代码</span>
-          </div>
-          <div className="tpl-divider" />
+          {isCode ? null : (
+            <>
+              <div
+                className={'tpl-item' + (showNoCode ? ' active' : '')}
+                role="button"
+                tabIndex={0}
+                aria-pressed={showNoCode}
+                aria-label="先看：这些不用写代码"
+                onClick={() => setShowNoCode(true)}
+                onKeyDown={(e) => activateOnEnterSpace(e, () => setShowNoCode(true))}
+              >
+                <BulbOutlined style={{ color: '#f5a623' }} />
+                <span>先看：这些不用写代码</span>
+              </div>
+              <div className="tpl-divider" />
+            </>
+          )}
           {grouped.map((group) => (
             <div key={group.key} className="tpl-group">
               <div className="tpl-group-head">
@@ -381,12 +450,12 @@ export default function ScriptTemplatesDrawer({
               </div>
 
               <div className="tpl-where">
-                <span className="muted">JMeter 里怎么加</span>
+                <span className="muted">{isCode ? '用在哪' : 'JMeter 里怎么加'}</span>
                 <div className="mono">{active.where}</div>
               </div>
 
               <div className="tpl-code-head">
-                <span>Groovy 代码</span>
+                <span>{isCode ? codeLangOf(active).label : 'Groovy 代码'}</span>
                 <span className="muted" style={{ fontSize: 12 }}>
                   注释里标了「↓ 改成你的…」的地方就是要改的
                 </span>
@@ -396,7 +465,12 @@ export default function ScriptTemplatesDrawer({
                 复制/填变量仍然走右上角那颗「复制代码 / 填写并复制」，所以这里 copyable={false}；
                 原来的 .tpl-code 是写死深色底的，切主题时和周围不搭，这次一并收掉。
               */}
-              <CodeBlock code={active.code} lang="groovy" copyable={false} maxHeight={460} />
+              <CodeBlock
+                code={active.code}
+                lang={isCode ? codeLangOf(active).lang : 'groovy'}
+                copyable={false}
+                maxHeight={460}
+              />
 
               {active.gotcha ? (
                 <Alert

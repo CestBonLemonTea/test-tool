@@ -387,6 +387,12 @@ function loadTsxModule(file, extraStubs) {
       '../components/ui-bricks/ElementCountTip': () => ({ __esModule: true, default: () => null }),
       '../components/api-bricks/ApiBricksPanel': () => ({ __esModule: true, default: () => null }),
       '../components/CodeBlock': () => ({ __esModule: true, default: () => null }),
+      /**
+       * v0.77.0：CodegenPage 新增「模板」按钮 → 引入脚本模板抽屉。
+       * 同样是展示型组件（抽屉自己管列表、搜索、速填弹窗），本套件不验它长什么样。
+       * 抽屉真正的接线（按 scope 过滤）归 test-groovy-templates。
+       */
+      '../components/ScriptTemplatesDrawer': () => ({ __esModule: true, default: () => null }),
       '../components/PageHeader': () => ({ __esModule: true, default: () => null }),
       /**
        * 「接口记录 → 代码生成」的一次性交接钩子：**用真模块**。

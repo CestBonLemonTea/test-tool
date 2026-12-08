@@ -530,7 +530,16 @@ const typeOk = (toks) => toks.every((t) => TYPES.indexOf(t.type) >= 0);
   check('SQL 预览用 CodeBlock + sql', /<CodeBlock code=\{sqlCode\} lang="sql"/.test(scriptgen), 'sql not wired');
 
   const drawer = read('src/components/ScriptTemplatesDrawer.tsx');
-  check('脚本模板抽屉用 CodeBlock + groovy', /<CodeBlock code=\{active\.code\} lang="groovy"/.test(drawer), 'drawer not wired');
+  /*
+   * v0.77.0：抽屉分红（Groovy / 代码），语言不再写死 —— 但 JMeter 那半边必须还是 groovy，
+   * 代码那半边按模板判（pytest → python、Playwright → auto、其余 java）。
+   * 断言两件事：用的仍是 CodeBlock（全站唯一代码展示组件）+ groovy 分支没丢。
+   */
+  check(
+    '脚本模板抽屉用 CodeBlock（JMeter 场景钉 groovy，代码场景按模板判）',
+    /<CodeBlock[\s\S]{0,200}?lang=\{isCode \? codeLangOf\(active\)\.lang : 'groovy'\}/.test(drawer),
+    'drawer not wired'
+  );
 
   const toggle = read('src/components/JsonTableToggle.tsx');
   check('JSON 表格切换的原文视图用 CodeBlock', (toggle.match(/<CodeBlock /g) || []).length >= 3, (toggle.match(/<CodeBlock /g) || []).length);

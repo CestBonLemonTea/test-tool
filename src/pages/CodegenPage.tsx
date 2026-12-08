@@ -9,9 +9,11 @@ import {
   FileTextOutlined,
   FolderOpenOutlined,
   UpOutlined,
-  DownOutlined
+  DownOutlined,
+  ImportOutlined
 } from '@ant-design/icons';
 import api from '../api';
+import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
 import { toast } from '../msg';
 import StateEmpty from '../components/states/StateEmpty';
 import StateError from '../components/states/StateError';
@@ -250,6 +252,8 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
 
   const [targets, setTargets] = useState<Target[]>([]);
   const [targetKey, setTargetKey] = useState('java-restassured');
+  /** 代码模板抽屉（REST Assured / pytest / Playwright 片段，只复制不插入） */
+  const [tplOpen, setTplOpen] = useState(false);
 
   // 数据源
   const [apis, setApis] = useState<any[]>([]);
@@ -1058,6 +1062,15 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
       </Button>
       <Button size="small" icon={<CopyOutlined />} onClick={doCopy} disabled={!code}>
         复制
+      </Button>
+      {/*
+        v0.77.0：这里才是 RestAssured / pytest / Playwright 模板该待的地方。
+        以前它们混在 JMeter 的模板抽屉里（脚本生成 / 压测脚本 / 代码调试三个入口全列），
+        一个做压测的人打开模板库，看到的是 `.statusCode(200)` 和 `expect(page...)`。
+        抽屉按 scope 分红：这里传 'code'，那三处走默认的 'groovy'。
+      */}
+      <Button size="small" icon={<ImportOutlined />} onClick={() => setTplOpen(true)}>
+        模板
       </Button>
     </>
   );
@@ -1876,6 +1889,9 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
         </div>
       </div>
       )}
+
+      {/* 代码模板抽屉：只给「复制」，因为没有光标可插 —— 这里是生成器不是编辑器 */}
+      <ScriptTemplatesDrawer open={tplOpen} onClose={() => setTplOpen(false)} scope="code" />
     </div>
   );
 }

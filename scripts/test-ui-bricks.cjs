@@ -957,7 +957,13 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
   const pageMod = rt.load(CODEGEN, {
     '../api': () => ({ __esModule: true, default: apiStub }),
     '../msg': () => ({ __esModule: true, toast: (m) => rt.toasts.push(m) }),
-    '../components/PageElementsEditor': () => pageEditorStub
+    '../components/PageElementsEditor': () => pageEditorStub,
+    /*
+     * v0.77.0：CodegenPage 多了「模板」按钮 → 静态 import 了脚本模板抽屉。
+     * 空桩：抽屉真实载入会拉进 CodeBlock → dayjs，而本套件验的是积木面板，
+     * 抽屉的过滤逻辑归 test-groovy-templates（那边按源码断言）。
+     */
+    '../components/ScriptTemplatesDrawer': () => ({ __esModule: true, default: () => null })
   });
   const bricksMod = rt.load(BRICKS);
   const BricksPanel = bricksMod.default;

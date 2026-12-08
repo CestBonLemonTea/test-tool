@@ -932,7 +932,13 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
   const pageMod = rt.load(CODEGEN, {
     '../api': () => ({ __esModule: true, default: apiStub }),
     '../msg': () => ({ __esModule: true, toast: (m) => rt.toasts.push(m) }),
-    '../components/PageElementsEditor': () => pageEditorStub
+    '../components/PageElementsEditor': () => pageEditorStub,
+    /*
+     * v0.77.0：CodegenPage 多了「模板」按钮 → 静态 import 了脚本模板抽屉。
+     * 空桩：本套件验的是「接口积木」这条线，抽屉里的模板列表不归它管。
+     * 抽屉的 scope 过滤在 test-groovy-templates 里按源码断言。
+     */
+    '../components/ScriptTemplatesDrawer': () => ({ __esModule: true, default: () => null })
   });
   const ApiBricksPanel = rt.load(PANEL).default;
 
