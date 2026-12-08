@@ -447,11 +447,20 @@ async function main() {
 
     await clickNav(page, '网站管理');
     await sleep(800);
+    /**
+     * 「首行内容」取**整行**的 innerText，不要取第一个 td。
+     *
+     * 踩坑：v0.74.9 给集合页加了 rowSelection（批量删除），第一列变成勾选框，
+     * 于是 `tr.ant-table-row td` 的 innerText 恒为空串 —— 第 1 页和第 2 页都取到 ''，
+     * 「首行与第 1 页不同」永远不成立。这条断言从那时起就没绿过，
+     * 只是因为 env 档不常跑而一直没被发现（2026-12-08 发 v0.78.1 前跑 test:env 才暴露）。
+     * 整行文本照样能证明「换了一页」，而且不依赖列结构。
+     */
     const pg1 = await page.evaluate(() => ({
       rows: document.querySelectorAll('.ant-table-tbody tr.ant-table-row').length,
       pag: document.querySelectorAll('.ant-pagination').length,
       pages: [...document.querySelectorAll('.ant-pagination-item')].map((e) => (e.textContent || '').trim()),
-      first: (document.querySelector('.ant-table-tbody tr.ant-table-row td') || {}).innerText || ''
+      first: ((document.querySelector('.ant-table-tbody tr.ant-table-row') || {}).innerText || '').replace(/\s+/g, ' ').trim()
     }));
     record('表格出现分页器且分成 2 页（第 1 页 50 条）', pg1.pag > 0 && pg1.pages.indexOf('2') >= 0 && pg1.rows === 50, JSON.stringify(pg1));
 
@@ -461,7 +470,7 @@ async function main() {
       await sleep(700);
       const pg2 = await page.evaluate(() => ({
         rows: document.querySelectorAll('.ant-table-tbody tr.ant-table-row').length,
-        first: (document.querySelector('.ant-table-tbody tr.ant-table-row td') || {}).innerText || ''
+        first: ((document.querySelector('.ant-table-tbody tr.ant-table-row') || {}).innerText || '').replace(/\s+/g, ' ').trim()
       }));
       record(
         '点第 2 页真的换了一页（' + pg2.rows + ' 条，首行与第 1 页不同）',

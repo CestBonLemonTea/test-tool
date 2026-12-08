@@ -578,6 +578,8 @@ export function installMockIfNeeded() {
     allureDir: '',
     jmxDir: 'D:\\demo\\jmx',
     jmeterPath: 'D:\\apache-jmeter-5.4.3\\bin\\jmeter.bat',
+    // 启动 JMeter 界面时不弹控制台（真机默认也是开）
+    jmeterHideConsole: true,
     reportDir: 'D:\\demo\\jmx\\report',
     kbDir: 'D:\\demo\\kb',
     notesDir: 'D:\\demo\\notes',
@@ -825,6 +827,9 @@ const isTrashed = (id: string) => {
         casesDir: settings.casesDir,
         jmxDir: settings.jmxDir,
         jmeterPath: settings.jmeterPath,
+        // 踩坑 #100 的老地方：这份 init 回执是手抄的白名单，加新键总会漏。
+        // 漏了的表现特别好认 —— 开关点下去、后端存了、界面纹丝不动（读到的还是旧回执）。
+        jmeterHideConsole: settings.jmeterHideConsole,
         reportDir: settings.reportDir,
         allureDir: settings.allureDir,
         kbDir: settings.kbDir,

@@ -31,7 +31,7 @@ function register(deps) {
 
   handle('settings:set', async (e, patch) => {
     const settings = getSettings();
-    const allowed = ['autoLockMinutes', 'clipboardClearSeconds', 'openCopyPassword', 'closeAction', 'workspaceDir', 'casesDir', 'jmxDir', 'jmeterPath', 'reportDir', 'allureDir', 'kbDir', 'notesDir', 'projectDir', 'javaHome', 'pythonPath', 'mvnPath', 'themeColor', 'bgImage', 'bgOpacity', 'bgTextMode', 'bgOverlay', 'bgOverlayColor', 'backupKeep'];
+    const allowed = ['autoLockMinutes', 'clipboardClearSeconds', 'openCopyPassword', 'jmeterHideConsole', 'closeAction', 'workspaceDir', 'casesDir', 'jmxDir', 'jmeterPath', 'reportDir', 'allureDir', 'kbDir', 'notesDir', 'projectDir', 'javaHome', 'pythonPath', 'mvnPath', 'themeColor', 'bgImage', 'bgOpacity', 'bgTextMode', 'bgOverlay', 'bgOverlayColor', 'backupKeep'];
 
     /**
      * 四个「会被真的执行」的路径单独过一遍（v0.74.7 的 High）。
@@ -59,6 +59,17 @@ function register(deps) {
 
     for (const key of allowed) {
       if (patch && patch[key] !== undefined && execKeys.indexOf(key) < 0) settings[key] = patch[key];
+    }
+
+    /**
+     * 「启动 JMeter 不弹控制台」收成真布尔。
+     *
+     * 为什么单独收：这个键决定的是一条要执行的命令行（用 jmeterw.cmd 还是 jmeter.bat），
+     * 而 settings 会从备份/导入的 .db 里重读 —— 那里存的可能是 "false" 这种字符串，
+     * 字符串恒真，等于「用户明确关了却还在用 jmeterw」。
+     */
+    if (patch && patch.jmeterHideConsole !== undefined) {
+      settings.jmeterHideConsole = patch.jmeterHideConsole !== false && patch.jmeterHideConsole !== 'false';
     }
 
     /**

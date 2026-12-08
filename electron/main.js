@@ -109,6 +109,9 @@ const DEFAULT_SETTINGS = {
   bgOverlay: 35,
   bgOverlayColor: 'dark',
   jmeterPath: '',
+  // 启动 JMeter GUI 时不弹控制台窗口：Windows 上改用 jmeterw.cmd（javaw 无控制台）。
+  // 默认开；关掉就回到 jmeter.bat（屏幕背后会多一个 java 控制台黑框）
+  jmeterHideConsole: true,
   pin: null
 };
 

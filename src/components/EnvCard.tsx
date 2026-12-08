@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Button, Select, Input, Tag, Alert, Tooltip, Space } from 'antd';
+import { Button, Select, Input, Tag, Alert, Tooltip, Space, Switch } from 'antd';
 import {
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -270,7 +270,7 @@ export default function EnvCard({ saveSettings, settings }: Props) {
               )
             }
             extra={
-              <Space size={4}>
+              <Space size={8}>
                 <Button
                   size="small"
                   icon={<FolderOpenOutlined />}
@@ -291,6 +291,22 @@ export default function EnvCard({ saveSettings, settings }: Props) {
                 >
                   选择…
                 </Button>
+                {/*
+                  启动方式开关（跟 JMeter 同一行，改完立刻生效，不用重启）。
+                  开了走 jmeterw.cmd：JMeter 界面照常打开，但背后那个 java 控制台黑框不再出现。
+                  关掉回 jmeter.bat —— 黑框会回来，但启动路径跟 JMeter 官方 bat 一模一样。
+                */}
+                <Tooltip title="用 JMeter 自带的 jmeterw.cmd 启动（javaw 没有控制台），所以屏幕背后不再挂一个黑框。只影响这里「启动 JMeter 界面」，命令行压测不受影响。">
+                  <span className="muted" style={{ fontSize: 12, cursor: 'help' }}>
+                    不弹控制台
+                  </span>
+                </Tooltip>
+                <Switch
+                  size="small"
+                  aria-label="启动 JMeter 界面时隐藏控制台窗口"
+                  checked={settings.jmeterHideConsole !== false}
+                  onChange={(v) => saveSettings({ jmeterHideConsole: v })}
+                />
               </Space>
             }
           />

@@ -41,6 +41,8 @@ function publicSettings(settings) {
     kbDir: settings.kbDir || '',
     notesDir: settings.notesDir || '',
     jmeterPath: settings.jmeterPath || '',
+    // 启动 JMeter GUI 时不弹控制台窗口（Windows 换 jmeterw.cmd）。默认开，老配置里没这个键也算开
+    jmeterHideConsole: settings.jmeterHideConsole !== false,
     hasPin: !!settings.pin
   };
 }
@@ -138,7 +140,7 @@ function jmeterVersionOf(batPath) {
  * `cmd.exe /d /s /c ""jmeter.bat" "-t" "x.jmx""`，每个参数单独加引号，
  * 并且先校验脚本路径里没有会被 cmd 解释的字符（见 shared/shell-safety.js）。
  *
- * @returns {{ok:false,code:string,message:string} | {ok:true,bat:string,args:string[],cwd:string,command:string}}
+ * @returns {{ok:false,code:string,message:string} | {ok:true,bat:string,jmeter:string,quiet:boolean,args:string[],cwd:string,command:string}}
  */
 function prepareLaunch(settings, saveSettings, jmxFile) {
   /**
@@ -169,11 +171,62 @@ function prepareLaunch(settings, saveSettings, jmxFile) {
   const batCheck = assertCommandPath(bat, 'JMeter 启动脚本');
   if (!batCheck.ok) return { ok: false, code: batCheck.code, message: batCheck.message };
 
+  // 真正要 spawn 的脚本：Windows 上优先 jmeterw.cmd（见 resolveJmeterLauncher）
+  const launcher = resolveJmeterLauncher(bat, settings);
+  if (launcher.exec !== bat) {
+    // 换了脚本 = 换了一条要拼进命令行的路径，同样得验（dirname 不做字符清洗）
+    const execCheck = assertCommandPath(launcher.exec, 'JMeter 启动脚本');
+    if (!execCheck.ok) return { ok: false, code: execCheck.code, message: execCheck.message };
+  }
+
   const args = jmx ? ['-t', jmx] : [];
   // 只用于界面展示与排查（"命令到底是什么"），实际执行走 argv
-  const command = [quoteForDisplay(bat)].concat(args.map(quoteForDisplay)).join(' ');
+  const command = [quoteForDisplay(launcher.exec)].concat(args.map(quoteForDisplay)).join(' ');
 
-  return { ok: true, bat, args, cwd: path.dirname(bat), command };
+  /**
+   * bat    = 真正要 spawn 的那个脚本（可能是 jmeterw.cmd）
+   * jmeter = 用户配置的 jmeter.bat —— 设置页、版本号、启动失败提示都按它说，
+   *          免得用户看到「启动失败：找不到 jmeterw.cmd」再去设置里找一个他没配过的东西
+   * quiet  = 这次用的是不是「不带控制台」的启动器
+   */
+  return {
+    ok: true,
+    bat: launcher.exec,
+    jmeter: bat,
+    quiet: launcher.quiet,
+    args,
+    cwd: path.dirname(launcher.exec),
+    command
+  };
+}
+
+/**
+ * 挑「真正去 spawn 的那个启动脚本」。
+ *
+ * 背景（2026-12-08 真机实测，见 _scratch/2026-12-08/probe-jmeter-hide*.cjs）：
+ * Windows 上 jmeter.bat 会先起一个 cmd 窗口、再在里面起 java —— 那个黑框是
+ * **java.exe 自己的控制台**，不是 cmd 的残影，拉完一直杵在 JMeter 窗口后面。
+ * 两条路：
+ *   1. spawn 时加 windowsHide: true —— 实测 detached 形态下 3 轮只起来 1 轮，
+ *      另外两轮连 java 进程都没有。这条不能用。
+ *   2. 换 jmeterw.cmd —— JMeter 官方给 Windows GUI 用的无控制台启动器，它只做两件事：
+ *      `set JM_START=start "Apache_JMeter"` + `set JM_LAUNCH=javaw.exe`。
+ *      javaw 是 GUI 子系统，压根没有控制台。实测 3/3 起来、零黑框，
+ *      `-t 脚本.jmx` 参数照常转发（GUI 标题直接是脚本名）。
+ *
+ * ⚠️ 只适用于 **GUI**。CLI 压测（-n -t）绝不能用 jmeterw：javaw 没有控制台，
+ * 输出和聚合结果全丢。本函数只被 GUI 启动链路（prepareLaunch）调用，别拿去做别的。
+ *
+ * 找不到 jmeterw.cmd（JMeter 老版本 / 用户指向的是 jmeter.sh）就老实回退 jmeter.bat，
+ * 不报错、不提示 —— 少一个黑框不是值得让启动失败的事。
+ */
+function resolveJmeterLauncher(bat, settings) {
+  if (process.platform !== 'win32') return { exec: bat, quiet: false };
+  // 设置里明确关掉才不用它；默认开（老配置里没有这个键，undefined 也按开算）
+  if (settings && settings.jmeterHideConsole === false) return { exec: bat, quiet: false };
+  const w = path.join(path.dirname(bat), 'jmeterw.cmd');
+  if (!fs.existsSync(w)) return { exec: bat, quiet: false };
+  return { exec: w, quiet: true };
 }
 
 /**
@@ -249,18 +302,37 @@ function launchJmeter(settings, saveSettings, jmxFile, onFail) {
   } catch (e) {
     /* ignore */
   }
-  return { ok: true, jmeter: plan.bat, version: jmeterVersionOf(plan.bat), command: plan.command };
+  return launchOk(plan);
+}
+
+/** 启动成功的回执（同步/异步两条路共用，口径必须一致） */
+function launchOk(plan) {
+  return {
+    ok: true,
+    // jmeter 保持「用户配置的那个」：界面和日志认的是它
+    jmeter: plan.jmeter || plan.bat,
+    // 真正执行的脚本（Windows 默认是 jmeterw.cmd）+ 是否无控制台
+    launcher: plan.bat,
+    quiet: !!plan.quiet,
+    version: jmeterVersionOf(plan.jmeter || plan.bat),
+    command: plan.command
+  };
 }
 
 /**
  * 启动 JMeter（异步，**生产链路用这个**）。
  *
- * 判成功的口径：Node 的 'spawn' 事件 —— 它代表子进程真的被创建了（execve 成功）。
- * 失败口径：'error' 事件（ENOENT / EACCES / EINVAL …）。
- * 这样「启动失败」再也不会被报成「启动成功」。
+ * 判成功分两道，缺一不可：
+ *   1. Node 的 'spawn' 事件 —— 子进程真的被创建了（execve 成功）；
+ *   2. `bin\jmeter.log` 的 mtime 变了 —— JMeter **自己**真的跑起来了。
  *
- * 兜底：极少数环境下 spawn 事件迟迟不来（杀软拦截 / 网络盘上的 exe），
- * 5 秒后就按「已发出启动」返回 —— 卡死不返回比如实汇报更糟。
+ * 为什么必须有第 2 道：第 1 道只证明「cmd.exe 被拉起来了」。
+ * jmeter.bat 崩在 java 那一行（JDK 版本不符、ApacheJMeter.jar 缺失、被拦），
+ * cmd 照样会正常 exit；换成 jmeterw.cmd 之后更隐蔽 —— 它用 `start` 把 javaw 甩出去，
+ * cmd 立刻退出，而 javaw 是 GUI 子系统，**报错连个窗口都不给看**。
+ * 只有 jmeter.log 是被重写过的，才说明 JVM 真起来了。
+ *
+ * 失败口径：'error' 事件（ENOENT / EACCES / EINVAL …），或日志在 8 秒内没动静。
  *
  * @returns {Promise<{ok: boolean, code?: string, message?: string, jmeter?: string, version?: string, command?: string}>}
  */
@@ -268,16 +340,35 @@ function launchJmeterAsync(settings, saveSettings, jmxFile) {
   const plan = prepareLaunch(settings, saveSettings, jmxFile);
   if (!plan.ok) return Promise.resolve(plan);
 
+  /**
+   * 基线必须在 spawn **之前**取：spawn 之后再取，拿到的可能已经是新起那个写过的。
+   * 拿不到（文件不存在）就是 0，之后只要出现非 0 也算「动过了」。
+   */
+  const baseLog = jmeterLogMtimeOf(plan.bat);
+
   return new Promise((resolve) => {
     let settled = false;
     let timer = null;
+    let judging = false;
     const done = (result) => {
       if (settled) return;
       settled = true;
       if (timer) clearTimeout(timer);
       resolve(result);
     };
-    const ok = () => done({ ok: true, jmeter: plan.bat, version: jmeterVersionOf(plan.bat), command: plan.command });
+
+    /** 等到日志真的被重写才算起来；等不到就说没起来（不再默认成功） */
+    const judge = () => {
+      if (judging || settled) return;
+      judging = true;
+      waitJmeterLog(plan.bat, baseLog, JMETER_READY_TIMEOUT_MS).then((alive) => {
+        if (alive) {
+          done(launchOk(plan));
+          return;
+        }
+        done(jmeterNotReadyResult(plan, JMETER_READY_TIMEOUT_MS));
+      });
+    };
 
     let child;
     try {
@@ -294,24 +385,112 @@ function launchJmeterAsync(settings, saveSettings, jmxFile) {
       } catch (e) {
         /* ignore */
       }
-      ok();
+      judge();
     });
     child.once('error', (err) => {
       console.error('[jmeter] spawn error', err);
       done(spawnFailResult(err, plan.bat));
     });
 
+    // 'spawn' 事件迟迟不来（杀软拦截 / 网络盘上的 exe）：别再像老版本那样直接报成功，
+    // 改用日志判活 —— 至少给出一句有依据的话。
     timer = setTimeout(() => {
-      console.warn('[jmeter] 等不到 spawn 事件，按已启动处理');
+      // spawn 事件已经来过、判活已经在跑的话，这个兜底定时器只是到点，不该喊话
+      if (settled || judging) return;
+      console.warn('[jmeter] 等不到 spawn 事件，改用 jmeter.log 判活');
       try {
         child.unref();
       } catch (e) {
         /* ignore */
       }
-      ok();
+      judge();
     }, 5000);
-    if (timer && typeof timer.unref === 'function') timer.unref();
+    // 同样不 unref：结算时 done() 会清掉，不会拖住主进程
   });
+}
+
+/** 「命令发出去了但没起来」的时长上限（毫秒） */
+const JMETER_READY_TIMEOUT_MS = 8000;
+
+/**
+ * `bin\jmeter.log` 的 mtime（毫秒）；没有这个文件返回 0。
+ *
+ * 这是判断「JMeter 到底跑没跑起来」唯一可靠的本地信号：
+ * 每次启动 JMeter 都会重写这个日志（实测 5.4.3，GUI 与 CLI 都是）。
+ */
+function jmeterLogMtimeOf(bat) {
+  try {
+    return fs.statSync(path.join(path.dirname(bat), 'jmeter.log')).mtimeMs;
+  } catch (e) {
+    return 0;
+  }
+}
+
+/**
+ * 轮询等 jmeter.log 被重写，返回 true/false。
+ *
+ * 为什么轮询而不是「睡 3 秒看一次」：正常机器 1~2 秒就写完了，
+ * 睡满反而让每次点击都慢 3 秒；而慢机器上固定 3 秒又太紧。
+ * 轮询两头都占：快的时候立刻返回，慢的时候还有余量。
+ */
+function waitJmeterLog(bat, baseMtime, timeoutMs) {
+  const deadline = Date.now() + (timeoutMs > 0 ? timeoutMs : JMETER_READY_TIMEOUT_MS);
+  return new Promise((resolveP) => {
+    let timer = null;
+    const finish = (v) => {
+      if (timer) clearTimeout(timer);
+      resolveP(v);
+    };
+    const tick = () => {
+      const now = jmeterLogMtimeOf(bat);
+      if (now !== baseMtime && now !== 0) {
+        finish(true);
+        return;
+      }
+      if (Date.now() >= deadline) {
+        finish(false);
+        return;
+      }
+      /**
+       * 这里的定时器**不能 unref**。
+       * unref 之后，凡是「await 这个函数」的调用方（测试、CLI 脚本）在等待期间
+       * 事件循环会空掉 —— Node 直接静默退出，退出码 0，一行输出都没有。
+       * 在 Electron 主进程里看不出来（它一直活着），在裸 Node 里就是「套件零断言」。
+       * 结算时会 clearTimeout，所以不会给主进程留下长尾定时器。
+       */
+      timer = setTimeout(tick, 250);
+    };
+    tick();
+  });
+}
+
+/**
+ * 「命令发出去了但 JMeter 没起来」的回执。
+ *
+ * 特意把可操作的话说全：这个状态最容易被当成「软件坏了」，
+ * 其实九成是 JDK 版本 / 杀软拦截 / 安装目录不全，日志里写着原因。
+ */
+function jmeterNotReadyResult(plan, timeoutMs) {
+  const sec = Math.round((timeoutMs > 0 ? timeoutMs : JMETER_READY_TIMEOUT_MS) / 1000);
+  const dir = path.dirname(plan.bat);
+  const log = path.join(dir, 'jmeter.log');
+  let message =
+    '命令发出去了，但 ' +
+    sec +
+    ' 秒内 JMeter 没有启动（' +
+    log +
+    ' 没有更新）。常见原因：JDK 版本不符、ApacheJMeter.jar 缺失、被杀软拦住。';
+  if (plan.quiet) {
+    // jmeterw 用 javaw，报错连窗口都不给看 —— 提示用户临时关掉开关去看黑框
+    message += '可以先把「设置 → 开发环境 → 不弹控制台」关掉再启动一次，黑框里会直接印出 java 的报错。';
+  }
+  return {
+    ok: false,
+    code: 'JMETER_NOT_READY',
+    message,
+    launcher: plan.bat,
+    command: plan.command
+  };
 }
 
 /** 展示用的引号（不做安全承诺，执行走 argv） */
@@ -788,6 +967,10 @@ module.exports = {
   detectJmeter,
   jmeterVersionOf,
   prepareLaunch,
+  resolveJmeterLauncher,
+  jmeterLogMtimeOf,
+  waitJmeterLog,
+  jmeterNotReadyResult,
   launchJmeter,
   launchJmeterAsync,
   spawnFailResult,

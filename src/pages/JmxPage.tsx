@@ -482,6 +482,17 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
       toast(msg || '脚本文件不存在', 'error');
       return;
     }
+    /**
+     * 命令发出去了但 JMeter 没起来（jmeter.log 没更新）。
+     *
+     * 这条必须单独说：它看起来像「启动了却没反应」，用户会一直等一个永远不开的窗口。
+     * 文案用后端给的（里面带日志路径和「把不弹控制台关掉试一次」的建议），
+     * 并且**待久一点** —— 这是要照着做的信息，不是回执。
+     */
+    if (code === 'JMETER_NOT_READY') {
+      toast(msg || 'JMeter 没有启动，请看 bin\\jmeter.log', 'error');
+      return;
+    }
     if (code === 'EINVAL') {
       toast('启动失败：JMeter 路径可能含特殊字符，请到设置里重新选择 jmeter.bat', 'error');
       return;

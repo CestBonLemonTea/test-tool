@@ -438,7 +438,15 @@ check('preload 暴露 pickFile', /pickFile: \(payload\)/.test(preloadSrc2), 'not
     const os3 = require('os');
     const tmp3 = fs.mkdtempSync(path.join(os3.tmpdir(), 'jmeter-launch-'));
     const fakeBat = path.join(tmp3, 'jmeter.bat');
-    fs.writeFileSync(fakeBat, '@echo off\r\nexit /b 0\r\n', 'utf8');
+    /**
+     * 假 JMeter：起来就把同目录的 jmeter.log 写一行。
+     *
+     * 为什么必须写：v0.78.1 起「启动成功」不只认 'spawn' 事件，还要看 bin\jmeter.log
+     * 有没有被重写（spawn 只证明 cmd 起来了，证明不了 JMeter 起来了）。
+     * 不写日志的假 bat 会被正当地判成 JMETER_NOT_READY —— 那是产品的正确行为，
+     * 所以这里让假 bat 表现得像真的 JMeter，正例才测得到它想测的东西。
+     */
+    fs.writeFileSync(fakeBat, '@echo off\r\necho started > "%~dp0jmeter.log"\r\nexit /b 0\r\n', 'utf8');
 
     const sharedHelpers = require('../electron/shared-helpers.js');
     check('shared-helpers 导出 launchJmeterAsync（生产链路用异步版判失败）', typeof sharedHelpers.launchJmeterAsync === 'function', typeof sharedHelpers.launchJmeterAsync);

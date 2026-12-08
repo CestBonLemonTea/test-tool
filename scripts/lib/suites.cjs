@@ -77,6 +77,8 @@ const unit = [
   // v0.77.1：压力脚本 → 脚本生成的参数交接（持续时长/断言元件/CSV）
   'test-jmx-handoff.cjs',
   'test-jmx-writeback.cjs',
+  // v0.78.1：启动 JMeter 界面时改用 jmeterw.cmd（不弹控制台黑框）
+  'test-jmeter-launcher.cjs',
   'test-linebuffer.cjs',
   'test-links.cjs',
   'test-list-tooltip.cjs',
