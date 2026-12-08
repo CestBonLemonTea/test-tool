@@ -2469,6 +2469,10 @@ body {
 .tpl-item.active { background: var(--primary-soft); color: var(--primary-text); font-weight: 600; }
 .tpl-item-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tpl-divider { height: 1px; background: var(--line-soft); margin: var(--sp-2) 0; }
+/* 搜索框钉在列表顶部：模板一多，滚到下面也能直接换关键词 */
+.tpl-list-search { position: sticky; top: 0; z-index: 2; background: var(--surface); padding-bottom: 2px; }
+/* 分类头也钉住，长列表里始终知道当前在看哪一类 */
+.tpl-group-head { position: sticky; top: 34px; z-index: 1; background: var(--surface); }
 .tpl-empty { font-size: var(--fs-sm); color: var(--muted); padding: var(--sp-2); }
 .tpl-main { flex: 1; min-width: 0; overflow: auto; }
 .tpl-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: var(--sp-3); }
@@ -4500,6 +4504,18 @@ body {
 }
 
 /* ===== 脚本生成 ===== */
+/**
+ * 整页不滚，左右两栏各自滚。
+ *
+ * 为什么要这层 :has 壳：.main > div（ErrorBoundary 包的那层）只有
+ * min-height:100%、没有 height，于是 .scriptgen-page 的 height:100% 会退化成 auto ——
+ * 页面跟着内容一起长高、由 .main 整体滚，左列表单和右列预览都没有内部滚动，
+ * 「到底生成成功没有」得滚到页面底部才看得见。这里用列表页
+ * :has(.page-with-aside) 的同一手法：只在装这一页时把那层撑成定高。
+ */
+.main > div:has(.scriptgen-page) {
+  height: 100%;
+}
 .scriptgen-page {
   display: flex;
   flex-direction: column;
@@ -4579,6 +4595,228 @@ body {
   color: var(--text-body);
 }
 /* SQL 预览原来是 <pre class="scriptgen-code">，现在走统一的 CodeBlock（见第 11 节） */
+
+/* 一眼状态条：不滚到底也知道「生成了没有、成功没有、有几条提醒」 */
+.scriptgen-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  padding: 5px var(--sp-3);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  font-size: var(--fs-sm);
+  color: var(--text-body);
+  overflow: hidden;
+}
+.scriptgen-pill {
+  flex: 0 0 auto;
+  padding: 0 8px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--line);
+  background: var(--bg-subtle);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+}
+/* 已生成（还没写盘）与已保存分开配色：一个是「预览过了」，一个是「磁盘上有文件了」 */
+.scriptgen-pill.is-ready {
+  border-color: var(--primary-line);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+.scriptgen-pill.is-saved {
+  border-color: var(--success-line);
+  background: var(--success-soft);
+  color: var(--success-text);
+}
+.scriptgen-status-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scriptgen-status-chips {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+.scriptgen-status-chips .ant-tag {
+  margin: 0;
+  font-size: var(--fs-xs);
+  line-height: 18px;
+}
+
+/*
+ * 分组（接口与计划 / 并发与场景 / 集合点 / CSV / 附加元件 / 附加代码）。
+ * 标题一行放三样：分组名、当前值摘要、展开还是收起 —— 收起时也能看出自己在配什么。
+ */
+.scriptgen-sec {
+  flex: 0 0 auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+}
+.scriptgen-sec-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px var(--sp-2);
+  cursor: pointer;
+  user-select: none;
+}
+.scriptgen-sec-head:hover .scriptgen-sec-title {
+  color: var(--primary-text);
+}
+/* 键盘走到标题上要有可见焦点：整行可点，但不能只有鼠标能用 */
+.scriptgen-sec-head:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+  border-radius: var(--radius-md);
+}
+.scriptgen-sec-title {
+  flex: 0 0 auto;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-body);
+}
+.scriptgen-sec-sum {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.scriptgen-sec-caret {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.scriptgen-sec-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 0 var(--sp-2) var(--sp-2);
+}
+
+/* 附加元件 / 附加代码：一行一条（标签 + 摘要 + 删除），点行才摊开参数表单 */
+.scriptgen-el {
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+}
+.scriptgen-el-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px var(--sp-1);
+  cursor: pointer;
+  user-select: none;
+}
+.scriptgen-el-head:focus-visible {
+  outline: 1px solid var(--primary);
+  outline-offset: -1px;
+  border-radius: var(--radius-sm);
+}
+.scriptgen-el-sum {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.scriptgen-el-body {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 2px var(--sp-1) var(--sp-2);
+}
+
+/*
+ * 动作栏：钉在左列底部。
+ * 表单滚到哪儿都能点「生成预览 / 保存为 .jmx」，不用再滚回最底部找按钮；
+ * 负边距是为了抵掉 .scriptgen-form 的内边距，让它贴着卡片左右边缘。
+ */
+/*
+ * 已选接口的标签：序号 · 方法 · 接口名。
+ * antd 默认的多选标签会整条撑开并把文字截断成「…」，
+ * 这里收成小胶囊，超长用省略号，完整 URL 走 title 悬停。
+ */
+.scriptgen-api-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  max-width: 100%;
+  margin: 1px 4px 1px 0;
+  padding: 0 5px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  vertical-align: middle;
+}
+.scriptgen-api-tag-x {
+  flex: 0 0 auto;
+  padding: 0 2px;
+  cursor: pointer;
+  color: var(--muted);
+}
+.scriptgen-api-tag-x:hover {
+  color: var(--danger-text);
+}
+
+.scriptgen-actions {
+  position: sticky;
+  /*
+   * bottom 用负的 8px（= .scriptgen-form 的 padding-bottom）而不是 0：
+   * sticky 的约束是对滚动容器 padding box 的，写成 0 时动作栏底边会比可视底边高 8px，
+   * 那 8px 里正好露出下面一行的字，看着像「按钮被文字穿过」。
+   */
+  bottom: calc(-1 * var(--sp-2));
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  flex: 0 0 auto;
+  margin: var(--sp-2) calc(-1 * var(--sp-3)) calc(-1 * var(--sp-2));
+  padding: var(--sp-2) var(--sp-3);
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg-subtle);
+  border-radius: 0 0 var(--radius-md) var(--radius-md);
+  /*
+   * 必须抬层：sticky 元素默认 z-index:auto，下面滚过去的分组标题如果是
+   * position:relative（可聚焦的 role=button 就是），会画在动作栏上面，
+   * 看起来像「按钮被文字穿过去」。抬到 2 就够，遮挡只发生在这一个卡片里。
+   */
+  z-index: 2;
+}
+
+/* 输出栏唯一滚动区：栏头（文件名 / 行数）固定，代码区自己滚 */
+.scriptgen-output-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: var(--sp-2) var(--sp-3) var(--sp-3);
+}
+
+/* 窄窗口：左列让点位置给预览（缩到 340px，仍够放两个并排小输入框） */
+@media (max-width: 1100px) {
+  .scriptgen-body {
+    grid-template-columns: 340px minmax(0, 1fr);
+  }
+}
 /* ===== 测试数据：多字段表格 ===== */
 .data-multi-table {
   width: 100%;

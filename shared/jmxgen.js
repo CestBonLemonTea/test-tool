@@ -23,6 +23,7 @@
 
 // CSV 绝对路径改写（纯字符串，渲染进程也能跑）
 const jmxCsv = require('./jmxCsv');
+const jmxElements = require('./jmxElements');
 // 场景预设里的「集合点校验」——和 UI 用同一份判断，避免界面说不卡、生成出来卡死
 const presets = require('./jmxPresets');
 
@@ -146,6 +147,39 @@ const EXTRA_ELEMENT_SPECS = {
 };
 
 /**
+ * 从 nativeElements 里挑出要挂在第 index 个采样器下的元件。
+ *
+ * appliesTo 语义：
+ *   ''    → 每个采样器都挂
+ *   '0'   → 只挂第 1 个采样器
+ *   已经越界的数字（接口少了之后留下的）→ 当 '' 处理，并在 warnings 里说明。
+ *   为什么不当成丢弃：用户选了「只给第 3 个接口提取 token」，然后删到 2 个接口，
+ *   静默丢掉会让生成的脚本少一个提取器、后面 ${token} 全是字面量，比多挂更危险。
+ *
+ * @param {Array} natives normalizeNative 的产物
+ * @param {number} index 当前采样器序号（0 起）
+ * @param {number} total 采样器总数
+ * @returns {{list: Array, notes: string[]}}
+ */
+function pickNatives(natives, index, total) {
+  const list = [];
+  const notes = [];
+  for (const it of natives || []) {
+    const a = String(it.appliesTo == null ? '' : it.appliesTo);
+    if (!a) { list.push(it); continue; }
+    const n = Number(a);
+    if (!Number.isFinite(n) || n < 0) { list.push(it); continue; }
+    if (n >= total) {
+      notes.push('「' + it.summary + '」原本只挂第 ' + (n + 1) + ' 个接口，但当前只有 ' + total + ' 个接口，已改为对每个接口生效。');
+      list.push(it);
+      continue;
+    }
+    if (n === index) list.push(it);
+  }
+  return { list, notes };
+}
+
+/**
  * 清洗 extraElements 入参：类型不认识 / 代码为空的一律丢掉。
  *
  * 为什么要清洗而不是直接拼：这段代码是用户手填/从模板塞进来的，
@@ -204,15 +238,18 @@ function extraXml(extra, depth) {
  * @param {number} depth 缩进层级
  * @param {number} rtLimit RT 上限（毫秒，0 = 不生成持续时间断言）
  * @param {Array} [extras] 附加 JSR223 元件（normalizeExtras 的产物，已清洗）
+ * @param {Array} [natives] 附加原生元件（本采样器要挂的那部分，已按 appliesTo 过滤）
  * @returns {string}
  */
-function sampleXml(api, depth, rtLimit, extras) {
+function sampleXml(api, depth, rtLimit, extras, natives) {
   const p = pad(depth);
   const parts = splitUrl(api.url);
   const method = String(api.method || 'GET').toUpperCase();
   const name = String(api.name || `${method} ${parts.path}`);
   const headers = headerPairs(api.headers);
   const bps = bodyParams(api);
+  const nat = Array.isArray(natives) ? natives : [];
+  const natAt = (pos) => nat.filter((it) => jmxElements.positionOf(it.kind) === pos);
 
   const L = [];
   L.push(`${p}<HTTPSamplerProxy guiclass="HttpTestSampleGui" testclass="HTTPSamplerProxy" testname="${esc(name)}" enabled="true">`);
@@ -254,6 +291,7 @@ function sampleXml(api, depth, rtLimit, extras) {
   for (const extra of extras || []) {
     if (extra.kind === 'pre') L.push(extraXml(extra, depth + 1));
   }
+  for (const it of natAt('pre')) L.push(jmxElements.elementXml(it, depth + 1));
 
   if (headers.length) {
     L.push(`${p}  <HeaderManager guiclass="HeaderPanel" testclass="HeaderManager" testname="HTTP 信息头管理器" enabled="true">`);
@@ -293,6 +331,9 @@ function sampleXml(api, depth, rtLimit, extras) {
   for (const extra of extras || []) {
     if (extra.kind === 'assertion' || extra.kind === 'post') L.push(extraXml(extra, depth + 1));
   }
+  // 原生元件：断言类挂断言区，提取/读取类挂后置区
+  for (const it of natAt('assertion')) L.push(jmxElements.elementXml(it, depth + 1));
+  for (const it of natAt('post')) L.push(jmxElements.elementXml(it, depth + 1));
 
   L.push(`${p}</hashTree>`);
 
@@ -317,6 +358,11 @@ function sampleXml(api, depth, rtLimit, extras) {
  *   - extraElements  附加 JSR223 代码（可选）：
  *          [{ type: 'assertion' | 'pre' | 'post', code: 'Groovy 代码', name: '来源模板名（可选）' }]
  *          每个采样器下都会插入对应元件（脚本生成页的「附加代码」/ 脚本模板）。
+ *   - nativeElements 附加原生元件（可选，推荐用它替代 extraElements 的断言/提取场景）：
+ *          [{ kind: 'jsonExtractor' | 'jsonAssert' | 'statusAssert' | 'bodyAssert' | 'rtAssert',
+ *             values: { ... }, appliesTo: '' | '0' | '1' ... }]
+ *          appliesTo 留空 = 每个采样器都挂；填数字 = 只挂第 N+1 个接口。
+ *          参数不合格的元件不会静默丢弃，会进 warnings。
  *   - csv  参数化配置（可选）：
  *          { fileName: 'data.csv', variableNames: 'userName,mobile',
  *            delimiter: ',', recycle: true, stopThread: false, encoding: 'UTF-8' }
@@ -353,6 +399,10 @@ function generateJmx(opts = {}) {
 
   // 附加 JSR223 代码：先清洗（类型不认识 / 代码为空都丢掉），再统一挂到每个采样器下
   const extras = normalizeExtras(opts.extraElements);
+
+  // 附加原生元件（JSON 提取器 / 断言 / RT 断言…）：参数不合格的丢掉并记原因
+  const nativeRes = jmxElements.normalizeNative(opts.nativeElements);
+  const natives = nativeRes.items;
 
   // 默认域名/端口：从第一个接口取
   const first = splitUrl(apis[0].data ? apis[0].data.url : apis[0].url);
@@ -422,6 +472,8 @@ function generateJmx(opts = {}) {
   const rawCsv = opts.csv && String(opts.csv.fileName || '').trim() ? opts.csv : null;
   let csv = rawCsv;
   const warnings = [];
+  // 附加元件里参数不合格的，不能静默丢掉 —— 用户以为配上了，实际脚本里没有
+  for (const d of nativeRes.dropped) warnings.push('附加元件没生成：' + d);
   if (rawCsv) {
     /**
      * 绝对路径要在这里改写：
@@ -488,9 +540,13 @@ function generateJmx(opts = {}) {
 
 
   // ---- 采样器 ----
-  for (const api of apis) {
+  const totalSamples = apis.length;
+  for (let i = 0; i < apis.length; i++) {
+    const api = apis[i];
     const d = api.data ? api.data : api;
-    L.push(sampleXml(d, 4, rtLimit, extras));
+    const picked = pickNatives(natives, i, totalSamples);
+    for (const n of picked.notes) if (warnings.indexOf(n) < 0) warnings.push(n);
+    L.push(sampleXml(d, 4, rtLimit, extras, picked.list));
   }
   L.push(`${pad(3)}</hashTree>`);
 
@@ -503,4 +559,4 @@ function generateJmx(opts = {}) {
   return { ok: true, xml: L.join('\n'), filename: `${safeName}.jmx`, warnings };
 }
 
-module.exports = { generateJmx, splitUrl, headerPairs, bodyParams, normalizeExtras };
+module.exports = { generateJmx, splitUrl, headerPairs, bodyParams, normalizeExtras, pickNatives };

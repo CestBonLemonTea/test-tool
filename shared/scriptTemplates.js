@@ -11,6 +11,20 @@
  * 每个模板都标了「这件事要不要写代码」——很多需求用内置组件就够了。
  */
 
+const jmxElements = require('./jmxElements');
+
+/**
+ * 取元件定义。单独包一层是为了让 nativeOf 不直接依赖 jmxElements 的导出形状，
+ * 也方便以后换实现（比如元件从外部 JSON 加载）。
+ */
+function elFor(key) {
+  try {
+    return jmxElements.getElement(key);
+  } catch (err) {
+    return null;
+  }
+}
+
 /** 先给一张「不用写代码」的对照表：这是模板库最重要的一条 */
 const NO_CODE_NEEDED = [
   {
@@ -181,6 +195,14 @@ const TEMPLATES = [
     when: '想确认接口返回 200。其实用响应断言就行，不用写代码——这个模板是给你看「脚本版长什么样」的',
     where: '右键采样器 → 添加 → 断言 → JSR223 断言；语言选 Groovy',
   vars: [{"name":"expectedCode","value":"200","desc":"期望的 HTTP 状态码"}],
+    /**
+     * 这条模板用原生元件就能做到 —— 声明出来，脚本生成页可以直接「用元件代替脚本」。
+     * map 把模板的 vars 映射成元件的参数（变量名 → 元件字段）。
+     */
+    native: {
+      element: 'statusAssert',
+      map: { expected: 'expectedCode' }
+    },
     code: `// 断言 HTTP 状态码是 200
 // prev 是 JMeter 内置对象，代表「上一个采样器的结果」
 String code = prev.getResponseCode();
@@ -204,6 +226,10 @@ if (!expected.equals(code)) {
     when: '想确认返回内容里有 "code":0 或某个业务标识。响应断言能覆盖大部分场景',
     where: '右键采样器 → 添加 → 断言 → JSR223 断言；语言选 Groovy',
   vars: [{"name":"keyword","value":"\\\"code\\\":0","desc":"响应体里要查找的文字（注意 JSON 里的引号要转义）"}],
+    native: {
+      element: 'bodyAssert',
+      map: { keyword: 'keyword' }
+    },
     code: `// 断言响应体包含指定文字
 String body = prev.getResponseDataAsString();
 
@@ -230,6 +256,12 @@ if (body == null || !body.contains(keyword)) {
     when: '想确认 data.status == "SUCCESS" 这种。简单取值用 JSON 提取器 + 响应断言组合，不用脚本',
     where: '右键采样器 → 添加 → 断言 → JSR223 断言；语言选 Groovy',
   vars: [{"name":"fieldPath","value":"data.status","desc":"JSON 字段路径，如 data.status / data.list[0].id"},{"name":"expectedValue","value":"SUCCESS","desc":"期望的字段值"}],
+    native: {
+      element: 'jsonAssert',
+      // 模板里的路径不带 $ 前缀（data.status），元件要的是 $.data.status
+      map: { jsonPath: 'fieldPath', expected: 'expectedValue' },
+      prefix: { jsonPath: '$.' }
+    },
     code: `// 断言 JSON 响应里的某个字段值
 // 用 JMeter 内置的 JSON 解析（不需要额外 jar）
 import groovy.json.JsonSlurper
@@ -262,6 +294,10 @@ try {
     when: '想确认单次请求不超过 800ms。持续时间断言能覆盖，不用代码',
     where: '右键采样器 → 添加 → 断言 → JSR223 断言；语言选 Groovy',
   vars: [{"name":"limitMs","value":"800","desc":"响应时间上限（毫秒）"}],
+    native: {
+      element: 'rtAssert',
+      map: { limit: 'limitMs' }
+    },
     code: `// 断言响应时间不超过指定毫秒
 long elapsed = prev.getTime();   // 单位：毫秒
 long limit = {{limitMs}};         // 响应时间上限（毫秒，复制时填）
@@ -281,6 +317,11 @@ if (elapsed > limit) {
     when: '登录后拿到 token，后续接口要用。优先用 JSON 提取器，这个模板是脚本版',
     where: '右键采样器 → 添加 → 后置处理器 → JSR223 后置处理程序；语言选 Groovy',
   vars: [{"name":"jsonPath","value":"data.token","desc":"token 在响应 JSON 里的路径"}],
+    native: {
+      element: 'jsonExtractor',
+      map: { jsonPath: 'jsonPath' },
+      prefix: { jsonPath: '$.' }
+    },
     code: `// 从登录响应里提取 token，存进线程变量
 import groovy.json.JsonSlurper
 
@@ -754,6 +795,53 @@ function insertCodeAtCursor(text, snippet, selStart, selEnd) {
   return { text: head + sepAfter + after, cursor: head.length, inserted: ins.length };
 }
 
+/**
+ * 模板 → 原生元件的参数（用模板的默认值预填元件表单）。
+ *
+ * 为什么放在这里而不是界面里：
+ *   「这条模板用哪个元件、参数怎么对」是模板自身的知识，界面上再抄一份必然漂移。
+ *   界面只负责调这个函数拿 {element, values}，然后渲染元件自己的表单。
+ *
+ * @param {string} id 模板 id
+ * @returns {{ok: boolean, element?: string, values?: object, message?: string}}
+ *   ok=false 且 message 为空 = 这条模板没有原生替代（只能写脚本），不算错误。
+ */
+function nativeOf(id) {
+  const tpl = TEMPLATES.filter((t) => t.id === String(id))[0];
+  if (!tpl) return { ok: false, message: '没有这个模板：' + id };
+  if (!tpl.native) return { ok: false, message: '' };
+  const element = String(tpl.native.element || '');
+  if (!element) return { ok: false, message: '' };
+  const map = tpl.native.map || {};
+  const prefix = tpl.native.prefix || {};
+  // 模板默认值：vars 里每条 {name, value}
+  const dflt = {};
+  for (const v of tpl.vars || []) {
+    if (v && v.name) dflt[String(v.name)] = v.value === undefined ? '' : String(v.value);
+  }
+  /**
+   * 先用元件自己的默认值铺底，再覆盖模板映射来的字段。
+   * 为什么：模板的 vars 不一定覆盖元件的全部字段（extract-token 只声明了 jsonPath，
+   * 没有「变量名」）。不铺底的话界面拿到的是 undefined，表单会空着，
+   * 用户以为没配默认值 —— 实际生成时元件会用自己的默认值，两边不一致。
+   */
+  const values = {};
+  const def = elFor(element);
+  for (const field of (def && def.fields) || []) {
+    values[field.key] = field.default === undefined ? '' : field.default;
+  }
+  for (const field of Object.keys(map)) {
+    const varName = String(map[field]);
+    let val = dflt[varName];
+    if (val === undefined) continue;
+    // 去掉模板值里的 Groovy 转义（\"code\":0 → "code":0），元件存的是真实文字
+    val = val.replace(/\\"/g, '"').replace(/\\'/g, "'").replace(/\\\\/g, '\\');
+    if (prefix[field]) val = String(prefix[field]) + val;
+    values[field] = val;
+  }
+  return { ok: true, element, values };
+}
+
 module.exports = {
   NO_CODE_NEEDED,
   TEMPLATES,
@@ -762,6 +850,7 @@ module.exports = {
   fillTemplateDefaults,
   GROOVY_CATEGORIES,
   JMETER_USAGE,
+  nativeOf,
   templateSnippet,
   insertCodeAtCursor
 };

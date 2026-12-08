@@ -26,6 +26,8 @@ import { takeCsvHandoff, csvVariableNames, headerHint } from '../features/jmx/cs
 import type { CsvHandoff } from '../features/jmx/csvHandoff';
 // 并发场景预设 + 集合点校验（和生成器用的是同一份判断）
 import { SCENARIOS, applyScenario, checkSync } from '../../shared/jmxPresets';
+import * as JMX_ELEMENTS from '../../shared/jmxElements';
+import { nativeOf } from '../../shared/scriptTemplates';
 import { TOOLS } from '../../shared/collections';
 import type { OnNavigate } from '../route';
 
@@ -161,11 +163,136 @@ type ExtraElement = {
 /** 附加代码行自增 id（只在前端当 React key） */
 let extraSeq = 0;
 
+/**
+ * 附加原生元件。
+ *
+ * 为什么要有这一层（v0.77.0）：
+ *   用户反馈「附加代码生成出来效果十分糟糕」—— 把 Groovy 脚本塞进 jmx 之后，
+ *   token 提取挂到了每个接口上，第二个接口响应里没有该字段，
+ *   就把上一个接口拿到的 token 覆盖掉了，后面全带着坏 token 跑。
+ *   而这些事 JMeter 本来就有原生元件能做（JSON 提取器 / JSON 断言 / 状态码断言
+ *   / 响应体断言 / 响应时间断言），生成元件比生成代码可靠得多：
+ *   元件不会覆盖变量、在 JMeter 树里能直接改、报告里也认得。
+ *
+ * appliesTo：'' = 每个接口都挂；'0' / '1' = 只挂第 N+1 个接口。
+ * 生成器侧（shared/jmxgen.js pickNatives）负责按它过滤。
+ */
+type NativeElement = {
+  id: number;
+  /** 元件 key，对应 shared/jmxElements.js 的 ELEMENTS */
+  kind: string;
+  values: Record<string, any>;
+  appliesTo: string;
+};
+
+/** 附加元件行自增 id */
+let nativeSeq = 0;
+
 const EXTRA_OPTIONS = [
   { value: 'pre', label: '前置处理' },
   { value: 'assertion', label: '断言' },
   { value: 'post', label: '后置处理' }
 ];
+
+/**
+ * 一个可折叠的配置分组（脚本生成页专用）。
+ *
+ * 为什么要分组：这一页原来把接口、并发、集合点、CSV、附加元件、附加代码
+ * 十五个字段平铺成一列，找「保存」要滚三四屏。分组后每组一行标题，
+ * 标题右边直接写当前值摘要 —— **收起不等于看不见**，而且一屏就能扫完「现在配的是什么」。
+ *
+ * 为什么不用 antd 的 Collapse：它自带内边距和固定的箭头位置，
+ * 和这里「分组名 + 摘要 + 展开/收起」的一行式排版对不上，还得再覆盖一堆样式；
+ * 而且这一页只需要「开/关」一个状态，没必要引入一套受控面板。
+ */
+function ConfigSection({
+  title,
+  summary,
+  open,
+  onToggle,
+  children
+}: {
+  title: React.ReactNode;
+  summary?: React.ReactNode;
+  open: boolean;
+  onToggle: () => void;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className={'scriptgen-sec' + (open ? ' is-open' : '')}>
+      {/* 整行都能点：标题本身就是开关，比只在右边放个小箭头好按中 */}
+      <div
+        className="scriptgen-sec-head"
+        role="button"
+        tabIndex={0}
+        aria-expanded={open}
+        onClick={onToggle}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            onToggle();
+          }
+        }}
+      >
+        <span className="scriptgen-sec-title">{title}</span>
+        {summary ? <span className="scriptgen-sec-sum">{summary}</span> : null}
+        <span className="scriptgen-sec-caret">{open ? '收起' : '展开'}</span>
+      </div>
+      {open ? <div className="scriptgen-sec-body">{children}</div> : null}
+    </section>
+  );
+}
+
+/**
+ * 附加元件的一行摘要：把「这个元件现在是什么配置」压成一句话。
+ *
+ * 卡片全摊开时一屏只放得下两个元件，多到五六个就没法扫。
+ * 列表里只留「类型 + 关键参数」，点开某一行才出参数表单。
+ */
+function nativeSummary(n: NativeElement): string {
+  const def = JMX_ELEMENTS.getElement(n.kind);
+  /*
+   * 摘要只认元件自己声明的 summary()，不在界面上再拼一份「字段=值」。
+   * 两份摘要就是两个事实源：元件那边改了措辞，界面这里不会跟着变，
+   * 而且「变量名=token · JSON 路径=$.data.token」比「从响应里取 $.data.token 存到 ${token}」难读得多。
+   * 只有元件没声明 summary（理论上不会有）时才退回键值对，保证不会出现空行。
+   */
+  let text = '';
+  if (def && typeof (def as any).summary === 'function') {
+    try {
+      text = String((def as any).summary(n.values) || '');
+    } catch {
+      text = '';
+    }
+  }
+  if (!text) {
+    const parts: string[] = [];
+    for (const f of (def && def.fields) || []) {
+      if (f.type === 'bool') {
+        if (n.values[f.key]) parts.push(f.label);
+        continue;
+      }
+      const v = n.values[f.key];
+      if (v === '' || v === undefined || v === null) continue;
+      parts.push(f.label + '=' + String(v));
+    }
+    text = parts.join(' · ');
+  }
+  // 作用范围不是元件参数，是「挂在哪个接口上」，单独接在后面
+  if (n.appliesTo !== '') text += ' · 只挂第 ' + (Number(n.appliesTo) + 1) + ' 个接口';
+  return text || '点开填参数';
+}
+
+/** 附加代码的一行摘要：类型之外，把代码首行（去掉注释符号）当标题用 */
+function extraSummary(e: ExtraElement): string {
+  const line =
+    e.code
+      .split('\n')
+      .map((s) => s.trim())
+      .filter((s) => s && !/^(\/\/|#)/.test(s))[0] || '';
+  if (!line) return e.name || '还没填代码';
+  return line.length > 60 ? line.slice(0, 60) + '…' : line;
+}
 
 /** MySQL 表操作 */
 type TableOp = {
@@ -253,6 +380,32 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
   const [tplOpen, setTplOpen] = useState(false);
   /** 附加 JSR223 代码（从模板带过来，或自己粘） */
   const [extraElements, setExtraElements] = useState<ExtraElement[]>([]);
+  /** 附加原生元件（JSON 提取器 / 各类断言），比附加代码更可靠 */
+  const [nativeElements, setNativeElements] = useState<NativeElement[]>([]);
+
+  /**
+   * 配置分组的展开状态（键见各 ConfigSection）。
+   *
+   * 默认只开「接口与计划」「并发与场景」这两组必填项；
+   * 集合点 / CSV / 附加元件 / 附加代码 是可选项，默认收起 ——
+   * 收起时标题右边照样显示当前值摘要，所以不怕「藏起来就看不见」。
+   */
+  const [openSec, setOpenSec] = useState<Record<string, boolean>>({
+    basic: true,
+    load: true,
+    sync: false,
+    csv: false,
+    native: false,
+    extra: false
+  });
+  /** 附加元件 / 附加代码列表里，哪几行摊开了参数表单（键是元素 id） */
+  const [openNative, setOpenNative] = useState<Record<number, boolean>>({});
+  const [openExtra, setOpenExtra] = useState<Record<number, boolean>>({});
+  const toggleSec = (key: string) => setOpenSec((prev) => Object.assign({}, prev, { [key]: !prev[key] }));
+  /** 只是「保证打开」：点「添加」时用，已经开着就别关掉用户刚展开的那组 */
+  const expandSec = (key: string) => setOpenSec((prev) => (prev[key] ? prev : Object.assign({}, prev, { [key]: true })));
+  const toggleRow = (set: React.Dispatch<React.SetStateAction<Record<number, boolean>>>, id: number) =>
+    set((prev) => Object.assign({}, prev, { [id]: !prev[id] }));
 
   /* ============ 数据库 SQL（MySQL / SQLite）============ */
   const [sqlMode, setSqlMode] = useState<'snapshot' | 'cleanup' | 'restore'>('snapshot');
@@ -413,16 +566,73 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
       .map((e) => ({ type: e.type, code: e.code, name: e.name || '' }));
 
   /* ---------- 附加代码增删改 ---------- */
-  const addExtra = () => setExtraElements((prev) => prev.concat([{ id: ++extraSeq, type: 'assertion', code: '' }]));
+  const addExtra = () => {
+    const id = ++extraSeq;
+    setExtraElements((prev) => prev.concat([{ id, type: 'assertion', code: '' }]));
+    // 新加的这一条直接摊开（空文本域不摊开就不知道要填什么），其余行保持原状
+    setOpenExtra((prev) => Object.assign({}, prev, { [id]: true }));
+    expandSec('extra');
+  };
   const removeExtra = (id: number) => setExtraElements((prev) => prev.filter((e) => e.id !== id));
   const setExtra = (id: number, patch: Partial<Omit<ExtraElement, 'id'>>) =>
     setExtraElements((prev) => prev.map((e) => (e.id === id ? Object.assign({}, e, patch) : e)));
 
   /** 模板抽屉「填入附加代码」：占位符已按模板默认值填好，生成即可跑 */
   const pickTemplate = (item: { type: ExtraType; code: string; name: string }) => {
-    setExtraElements((prev) => prev.concat([{ id: ++extraSeq, type: item.type, code: item.code, name: item.name }]));
+    const id = ++extraSeq;
+    setExtraElements((prev) => prev.concat([{ id, type: item.type, code: item.code, name: item.name }]));
+    setOpenExtra((prev) => Object.assign({}, prev, { [id]: true }));
+    expandSec('extra');
     toast('已填入附加代码（' + (item.type === 'assertion' ? '断言' : item.type === 'pre' ? '前置处理' : '后置处理') + '），点「生成预览」写进 jmx');
   };
+
+  /* ---------- 附加元件增删改 ---------- */
+
+  /** 参数默认值：用元件自己的 fields 铺底，避免出现「表单空着但生成时有默认值」 */
+  const nativeDefaults = (kind: string): Record<string, any> => {
+    const def = JMX_ELEMENTS.getElement(kind);
+    const out: Record<string, any> = {};
+    for (const f of (def && def.fields) || []) out[f.key] = f.default === undefined ? '' : f.default;
+    return out;
+  };
+
+  const addNative = (kind: string) => {
+    const id = ++nativeSeq;
+    setNativeElements((prev) => prev.concat([{ id, kind, values: nativeDefaults(kind), appliesTo: '' }]));
+    // 新元件直接摊开填参数：否则点一次「添加」还得再点一次才看得见字段
+    setOpenNative((prev) => Object.assign({}, prev, { [id]: true }));
+    expandSec('native');
+  };
+
+  const removeNative = (id: number) => setNativeElements((prev) => prev.filter((n) => n.id !== id));
+
+  const setNativeValue = (id: number, key: string, val: any) =>
+    setNativeElements((prev) =>
+      prev.map((n) => (n.id === id ? Object.assign({}, n, { values: Object.assign({}, n.values, { [key]: val }) }) : n))
+    );
+
+  const setNativeAppliesTo = (id: number, appliesTo: string) =>
+    setNativeElements((prev) => prev.map((n) => (n.id === id ? Object.assign({}, n, { appliesTo }) : n)));
+
+  /**
+   * 模板抽屉「用元件代替」：按模板的 native 声明直接生成一个预填好的元件。
+   * 返回 false = 这条模板没有原生替代（调用方提示「这条只能写脚本」）。
+   */
+  const pickTemplateAsNative = (id: string): boolean => {
+    const r = nativeOf(id);
+    if (!r.ok) return false;
+    const nid = ++nativeSeq;
+    setNativeElements((prev) => prev.concat([{ id: nid, kind: String(r.element), values: r.values || {}, appliesTo: '' }]));
+    setOpenNative((prev) => Object.assign({}, prev, { [nid]: true }));
+    expandSec('native');
+    const def = JMX_ELEMENTS.getElement(String(r.element));
+    toast('已添加元件「' + (def ? def.label : r.element) + '」，点「生成预览」写进 jmx');
+    return true;
+  };
+
+  /** 组装附加元件：参数不合格的交给生成器报 warnings，这里不预先丢 */
+  const buildNatives = () =>
+    nativeElements.map((n) => ({ kind: n.kind, values: n.values, appliesTo: n.appliesTo }));
 
   /* ---------- 生成 jmx ---------- */
   const doGenJmx = async () => {
@@ -445,7 +655,8 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
         onError,
         csv: buildCsv(),
         syncTimer: buildSync(),
-        extraElements: buildExtras()
+        extraElements: buildExtras(),
+        nativeElements: buildNatives()
       });
       if (!res.ok) {
         toast(res.message || '生成失败', 'error');
@@ -499,7 +710,8 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
         onError,
         csv: buildCsv(),
         syncTimer: buildSync(),
-        extraElements: buildExtras()
+        extraElements: buildExtras(),
+        nativeElements: buildNatives()
       };
       let payload: Record<string, any> = base;
       for (;;) {
@@ -638,308 +850,602 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
         </span>
       </div>
 
+      {/*
+       * 一眼状态条：不用滚到底就知道「生成了没有、写盘了没有、有几条提醒」。
+       * 原来这三件事只有右下角的预览区和底部按钮知道 —— 表单长到三四屏时，
+       * 点完「生成预览」界面没有任何可见变化（结果在不在一屏里的地方）。
+       */}
+      {tab === 'jmx' ? (
+        <div className="scriptgen-status">
+          <span className={'scriptgen-pill' + (savedJmx ? ' is-saved' : jmxCode ? ' is-ready' : '')}>
+            {savedJmx ? '已保存' : jmxCode ? '已生成' : '未生成'}
+          </span>
+          <span className="scriptgen-status-main" title={savedJmx || jmxFile}>
+            {savedJmx
+              ? savedJmx
+              : jmxCode
+                ? jmxFile + ' · ' + jmxCode.split('\n').length + ' 行（还没写盘）'
+                : '选好接口和参数，点左下「生成预览」'}
+          </span>
+          <span className="scriptgen-status-chips">
+            <Tag>{threads + ' 线程'}</Tag>
+            <Tag>{duration > 0 ? '持续 ' + duration + ' 秒' : '循环 ' + loops + ' 次'}</Tag>
+            {syncEnabled ? <Tag>{'集合 ' + syncGroupSize + ' 人'}</Tag> : null}
+            {csvEnabled ? <Tag>{'CSV ' + csvVars.split(',').filter(Boolean).length + ' 变量'}</Tag> : null}
+            {nativeElements.length ? <Tag>{nativeElements.length + ' 元件'}</Tag> : null}
+            {extraElements.length ? <Tag>{extraElements.length + ' 段代码'}</Tag> : null}
+            {shownWarnings.length ? <Tag color="orange">{shownWarnings.length + ' 条提醒'}</Tag> : null}
+          </span>
+        </div>
+      ) : null}
+
       {/* ============ JMeter 脚本 ============ */}
       {tab === 'jmx' ? (
         <div className="scriptgen-body">
           <div className="scriptgen-form">
-            <div className="scriptgen-field">
-              <label>接口</label>
-              <Select
-                mode="multiple"
-                size="small"
-                style={{ width: '100%' }}
-                value={apiIds}
-                onChange={setApiIds}
-                placeholder={apis.length ? '选一个或多个接口（按选择顺序执行）' : '还没有接口记录'}
-                showSearch
-                optionFilterProp="label"
-                options={apis.map((a) => ({
-                  value: a.id,
-                  label: `${a.data.method} ${a.data.url} · ${a.title}`
-                }))}
-              />
-            </div>
-
-            <div className="scriptgen-field">
-              <label>测试计划名</label>
-              <Input size="small" value={planName} onChange={(e) => setPlanName(e.target.value)} />
-            </div>
-
-            {/* 并发场景预设：把「线程数 + Ramp-Up + 循环 + 集合点」这一组值一次填对 */}
-            <div className="scriptgen-field">
-              <label>并发场景</label>
-              <Space size={6} wrap>
-                {SCENARIOS.map((s: any) => (
-                  <Button
-                    key={s.key}
-                    size="small"
-                    type={scenario === s.key ? 'primary' : 'default'}
-                    onClick={() => pickScenario(s.key)}
-                  >
-                    {s.label}
-                  </Button>
-                ))}
-                <Button size="small" type={scenario === 'custom' ? 'primary' : 'default'} onClick={() => pickScenario('custom')}>
-                  自定义
-                </Button>
-              </Space>
-              {scenarioHint ? (
-                <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
-                  {scenarioHint}
-                </div>
-              ) : null}
-            </div>
-
-            <div className="scriptgen-row">
-              <div className="scriptgen-field">
-                <label>线程数</label>
-                <InputNumber size="small" min={1} max={10000} value={threads} onChange={(v) => setThreads(Number(v) || 1)} style={{ width: '100%' }} />
-              </div>
-              <div className="scriptgen-field">
-                <label>Ramp-Up（秒）</label>
-                <InputNumber size="small" min={0} max={3600} value={rampUp} onChange={(v) => setRampUp(Number(v) || 0)} style={{ width: '100%' }} />
-              </div>
-            </div>
-
-            <div className="scriptgen-row">
-              <div className="scriptgen-field">
-                <label>循环次数</label>
-                <InputNumber
-                  size="small"
-                  min={1}
-                  max={1000000}
-                  value={loops}
-                  disabled={duration > 0}
-                  onChange={(v) => setLoops(Number(v) || 1)}
-                  style={{ width: '100%' }}
-                />
-              </div>
-              <div className="scriptgen-field">
-                <label>持续时长（秒，0=按循环）</label>
-                <InputNumber size="small" min={0} max={86400} value={duration} onChange={(v) => setDuration(Number(v) || 0)} style={{ width: '100%' }} />
-              </div>
-            </div>
-
-            {/* 集合点（同步定时器）：秒杀那类「同一毫秒一起打」的场景 */}
-            <div className="scriptgen-field">
-              <Checkbox checked={syncEnabled} onChange={(e) => setSyncEnabled(e.target.checked)}>
-                集合点（同步定时器）：凑满人数再一起放行
-              </Checkbox>
-              {syncEnabled ? (
-                <>
-                  <div className="scriptgen-row" style={{ marginTop: 6 }}>
-                    <div className="scriptgen-field">
-                      <label>集合人数</label>
-                      <InputNumber
-                        size="small"
-                        min={1}
-                        max={10000}
-                        value={syncGroupSize}
-                        onChange={(v) => setSyncGroupSize(Number(v) || 1)}
-                        style={{ width: '100%' }}
-                      />
-                    </div>
-                    <div className="scriptgen-field">
-                      <label>超时（毫秒，0=无限等）</label>
-                      <InputNumber
-                        size="small"
-                        min={0}
-                        max={3600000}
-                        value={syncTimeout}
-                        onChange={(v) => setSyncTimeout(Number(v) || 0)}
-                        style={{ width: '100%' }}
-                      />
-                    </div>
-                  </div>
-                  {syncIssues.length
-                    ? syncIssues.map((w: any, i: number) => (
-                        <Alert
-                          key={i}
-                          type={w.level === 'error' ? 'error' : 'warning'}
-                          showIcon
-                          style={{ marginTop: 6 }}
-                          message={w.text}
-                        />
-                      ))
-                    : null}
-                </>
-              ) : null}
-            </div>
-
-            <div className="scriptgen-row">
-              <div className="scriptgen-field">
-                <label>RT 上限（毫秒，0=不生成断言）</label>
-                <InputNumber size="small" min={0} max={600000} value={rtLimit} onChange={(v) => setRtLimit(Number(v) || 0)} style={{ width: '100%' }} />
-              </div>
-              <div className="scriptgen-field">
-                <label>出错时</label>
-                <Select
-                  size="small"
-                  value={onError}
-                  onChange={setOnError}
-                  style={{ width: '100%' }}
-                  options={[
-                    { value: 'continue', label: '继续' },
-                    { value: 'startnextloop', label: '开始下次循环' },
-                    { value: 'stopthread', label: '停止线程' }
-                  ]}
-                />
-              </div>
-            </div>
-
-            <div className="scriptgen-row">
-              <div className="scriptgen-field">
-                <label>域名（空=从接口取）</label>
-                <Input size="small" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="自动" />
-              </div>
-              <div className="scriptgen-field">
-                <label>端口（空=从接口取）</label>
-                <Input size="small" value={port} onChange={(e) => setPort(e.target.value)} placeholder="自动" />
-              </div>
-            </div>
-
-            {/* 交接来源：说清这两个值是「从哪个脚本抄过来的」，不然看起来像上次残留 */}
-            {handoff ? (
-              <div className="muted scriptgen-handoff">
-                {'来自「' + (handoff.file || '源脚本') + '」：' + handoffSummary}
-                {sourceProtocol ? '（' + sourceProtocol + '）' : ''}
-              </div>
-            ) : null}
-
             {/*
-              协议对不上：生成器把 HTTPSampler.protocol 写成**所选接口 URL 的协议**，
-              源脚本是 https、接口是 http 时，新脚本会打到另一个协议上（端口对了也白搭）。
-              这里不假装能改（改不了），而是把事实说清 + 指出去哪儿改。
-            */}
-            {protocolMismatch ? (
-              <Alert
-                type="warning"
-                showIcon
-                className="scriptgen-handoff-warn"
-                message={'源脚本是 ' + sourceProtocol + '，所选接口地址是 ' + pickedProtocol + '://'}
-                description="生成时协议取自接口记录的地址，改这里不会生效：要改成一致，请到「接口记录」里改这条接口的 URL。"
-              />
-            ) : null}
+             * 左列按「一组一个可折叠卡片」重排（原来是十五个字段平铺、要滚三四屏）。
+             * 规律：必填的两组（接口 / 并发）默认展开，可选项默认收起但标题右边带当前值摘要，
+             * 所以「收起」不等于「看不见自己在配什么」。
+             */}
+            <ConfigSection
+              title="接口与计划"
+              summary={apiIds.length ? apiIds.length + ' 个接口 · ' + planName : '还没选接口'}
+              open={!!openSec.basic}
+              onToggle={() => toggleSec('basic')}
+            >
+              <div className="scriptgen-field">
+                <label>接口</label>
+                <Select
+                  mode="multiple"
+                  size="small"
+                  style={{ width: '100%' }}
+                  value={apiIds}
+                  onChange={setApiIds}
+                  placeholder={apis.length ? '选一个或多个接口（按选择顺序执行）' : '还没有接口记录'}
+                  showSearch
+                  optionFilterProp="label"
+                  /*
+                   * 下拉不跟随输入框宽度：左列只有 380px 上下，「POST https://test.refund.local/api/v1/refund · 创建退款单」
+                   * 在这里会被截成「创…」，而选接口恰恰是最需要看清的一步。让下拉按内容自己撑开。
+                   */
+                  popupMatchSelectWidth={false}
+                  /*
+                   * 选中的标签改成「序号 · 方法 · 接口名」。
+                   * 一是 URL 在这么窄的标签里必然被截断；二是这个选择是「按选择顺序执行」的，
+                   * 序号比 URL 更能说明执行次序，完整 URL 放 title 里鼠标悬停可看。
+                   */
+                  tagRender={(props) => {
+                    const idx = apiIds.indexOf(String(props.value));
+                    const a = apis.find((x) => String(x.id) === String(props.value));
+                    const text = (idx >= 0 ? idx + 1 + '. ' : '') + (a ? a.data.method + ' ' + a.title : String(props.label || ''));
+                    return (
+                      <span
+                        className="scriptgen-api-tag"
+                        title={a ? a.data.method + ' ' + a.data.url : String(props.label || '')}
+                        onMouseDown={(e) => e.stopPropagation()}
+                      >
+                        {text}
+                        <span
+                          className="scriptgen-api-tag-x"
+                          role="button"
+                          aria-label={'移除接口 ' + (a ? a.title : '')}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setApiIds(apiIds.filter((x) => String(x) !== String(props.value)));
+                          }}
+                        >
+                          ×
+                        </span>
+                      </span>
+                    );
+                  }}
+                  options={apis.map((a) => ({
+                    value: a.id,
+                    label: `${a.data.method} ${a.data.url} · ${a.title}`
+                  }))}
+                />
+              </div>
 
-            {/* CSV 参数化（规划要求「参数化配置」） */}
-            <div className="scriptgen-field">
-              <label>
-                <Checkbox checked={csvEnabled} onChange={(e) => setCsvEnabled(e.target.checked)}>
-                  启用 CSV 参数化（CSV Data Set Config）
-                </Checkbox>
-              </label>
-            </div>
+              <div className="scriptgen-row">
+                <div className="scriptgen-field">
+                  <label>测试计划名</label>
+                  <Input size="small" value={planName} onChange={(e) => setPlanName(e.target.value)} />
+                </div>
+                {/* 版本不用去设置里翻：生成时取「设置 → 压测」的 JMeter，这里只说结果 */}
+                <div className="scriptgen-field">
+                  <label>JMeter 版本</label>
+                  <div className="muted" style={{ fontSize: 12, lineHeight: '22px' }}>
+                    {jmeterVersion ? (
+                      <>
+                        <Tag color="green" style={{ marginRight: 6 }}>
+                          {jmeterVersion}
+                        </Tag>
+                        （已写入脚本）
+                      </>
+                    ) : (
+                      '生成时自动读取'
+                    )}
+                  </div>
+                </div>
+              </div>
 
-            {csvEnabled ? (
-              <>
-                <div className="scriptgen-row">
-                  <div className="scriptgen-field">
-                    <label>CSV 文件（相对 jmx 所在目录）</label>
-                    <Input size="small" value={csvFile} onChange={(e) => setCsvFile(e.target.value)} />
-                  </div>
-                  <div className="scriptgen-field">
-                    <label>变量名（逗号分隔）</label>
-                    <Input
-                      size="small"
-                      value={csvVars}
-                      placeholder="userName,mobile"
-                      onChange={(e) => setCsvVars(e.target.value)}
-                    />
-                  </div>
+              <div className="scriptgen-row">
+                <div className="scriptgen-field">
+                  <label>域名（空=从接口取）</label>
+                  <Input size="small" value={domain} onChange={(e) => setDomain(e.target.value)} placeholder="自动" />
                 </div>
                 <div className="scriptgen-field">
-                  <Space size={12} wrap>
-                    <Checkbox checked={csvRecycle} onChange={(e) => setCsvRecycle(e.target.checked)}>
-                      读完循环（recycle）
-                    </Checkbox>
-                    <Checkbox checked={csvStopThread} onChange={(e) => setCsvStopThread(e.target.checked)}>
-                      读完停止线程
-                    </Checkbox>
-                    <Checkbox checked={csvIgnoreFirst} onChange={(e) => setCsvIgnoreFirst(e.target.checked)}>
-                      忽略首行（表头）
-                    </Checkbox>
-                  </Space>
+                  <label>端口（空=从接口取）</label>
+                  <Input size="small" value={port} onChange={(e) => setPort(e.target.value)} placeholder="自动" />
                 </div>
-                <div className="muted" style={{ fontSize: 12 }}>
-                  {/* 用 {'...'} 包起来，否则 esbuild 会把这里当插值 */}
-                  {'CSV 里每行一条数据，请求里用 ${变量名} 引用（如 ${userName}）'}
-                </div>
-              </>
-            ) : null}
+              </div>
 
-            {csvEnabled && csvFrom ? (
-              <>
-                <div className="muted scriptgen-handoff" style={{ wordBreak: 'break-all' }}>
-                  {'来自「测试数据」：' + csvFrom.count.toLocaleString() + ' 行 · ' + csvFrom.file}
+              {/* 交接来源：说清这两个值是「从哪个脚本抄过来的」，不然看起来像上次残留 */}
+              {handoff ? (
+                <div className="muted scriptgen-handoff">
+                  {'来自「' + (handoff.file || '源脚本') + '」：' + handoffSummary}
+                  {sourceProtocol ? '（' + sourceProtocol + '）' : ''}
                 </div>
-                {headerHint(csvFrom.headers, csvFrom.mode) ? (
-                  <Alert
-                    type="info"
-                    showIcon
-                    style={{ marginTop: 6 }}
-                    message={headerHint(csvFrom.headers, csvFrom.mode)}
-                  />
+              ) : null}
+
+              {/*
+                协议对不上：生成器把 HTTPSampler.protocol 写成**所选接口 URL 的协议**，
+                源脚本是 https、接口是 http 时，新脚本会打到另一个协议上（端口对了也白搭）。
+                这里不假装能改（改不了），而是把事实说清 + 指出去哪儿改。
+              */}
+              {protocolMismatch ? (
+                <Alert
+                  type="warning"
+                  showIcon
+                  className="scriptgen-handoff-warn"
+                  message={'源脚本是 ' + sourceProtocol + '，所选接口地址是 ' + pickedProtocol + '://'}
+                  description="生成时协议取自接口记录的地址，改这里不会生效：要改成一致，请到「接口记录」里改这条接口的 URL。"
+                />
+              ) : null}
+            </ConfigSection>
+
+            {/* 并发语义：线程数 + Ramp-Up 的**组合**才决定「铺开」还是「一起打」 */}
+            <ConfigSection
+              title="并发与场景"
+              summary={
+                threads +
+                ' 线程 · ' +
+                rampUp +
+                ' 秒铺开 · ' +
+                (duration > 0 ? '持续 ' + duration + ' 秒' : '循环 ' + loops + ' 次')
+              }
+              open={!!openSec.load}
+              onToggle={() => toggleSec('load')}
+            >
+              {/* 并发场景预设：把「线程数 + Ramp-Up + 循环 + 集合点」这一组值一次填对 */}
+              <div className="scriptgen-field">
+                <label>并发场景</label>
+                <Space size={6} wrap>
+                  {SCENARIOS.map((s: any) => (
+                    <Button
+                      key={s.key}
+                      size="small"
+                      type={scenario === s.key ? 'primary' : 'default'}
+                      onClick={() => pickScenario(s.key)}
+                    >
+                      {s.label}
+                    </Button>
+                  ))}
+                  <Button size="small" type={scenario === 'custom' ? 'primary' : 'default'} onClick={() => pickScenario('custom')}>
+                    自定义
+                  </Button>
+                </Space>
+                {scenarioHint ? (
+                  <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                    {scenarioHint}
+                  </div>
                 ) : null}
-              </>
-            ) : null}
+              </div>
+
+              <div className="scriptgen-row">
+                <div className="scriptgen-field">
+                  <label>线程数</label>
+                  <InputNumber size="small" min={1} max={10000} value={threads} onChange={(v) => setThreads(Number(v) || 1)} style={{ width: '100%' }} />
+                </div>
+                <div className="scriptgen-field">
+                  <label>Ramp-Up（秒）</label>
+                  <InputNumber size="small" min={0} max={3600} value={rampUp} onChange={(v) => setRampUp(Number(v) || 0)} style={{ width: '100%' }} />
+                </div>
+              </div>
+
+              <div className="scriptgen-row">
+                <div className="scriptgen-field">
+                  <label>循环次数</label>
+                  <InputNumber
+                    size="small"
+                    min={1}
+                    max={1000000}
+                    value={loops}
+                    disabled={duration > 0}
+                    onChange={(v) => setLoops(Number(v) || 1)}
+                    style={{ width: '100%' }}
+                  />
+                </div>
+                <div className="scriptgen-field">
+                  <label>持续时长（秒，0=按循环）</label>
+                  <InputNumber size="small" min={0} max={86400} value={duration} onChange={(v) => setDuration(Number(v) || 0)} style={{ width: '100%' }} />
+                </div>
+              </div>
+
+              <div className="scriptgen-row">
+                <div className="scriptgen-field">
+                  <label>RT 上限（毫秒）</label>
+                  <InputNumber size="small" min={0} max={600000} value={rtLimit} onChange={(v) => setRtLimit(Number(v) || 0)} style={{ width: '100%' }} />
+                  {/* 「0=不生成断言」原来挤在标签里，左列只有 170px 宽，会在「断/言」中间断行；挪成下面一行 */}
+                  <div className="muted" style={{ fontSize: 11, marginTop: 2 }}>0 = 不生成断言</div>
+                </div>
+                <div className="scriptgen-field">
+                  <label>出错时</label>
+                  <Select
+                    size="small"
+                    value={onError}
+                    onChange={setOnError}
+                    style={{ width: '100%' }}
+                    options={[
+                      { value: 'continue', label: '继续' },
+                      { value: 'startnextloop', label: '开始下次循环' },
+                      { value: 'stopthread', label: '停止线程' }
+                    ]}
+                  />
+                </div>
+              </div>
+            </ConfigSection>
+
+            {/*
+             * 集合点：凑满人数再一起放行。
+             * 有校验问题时强制展开（syncIssues 不藏在折叠区里）——
+             * 「凑不满人数」这种提示写在收起的分组里等于没提示。
+             */}
+            <ConfigSection
+              title="集合点（同步定时器）"
+              summary={syncEnabled ? '凑满 ' + syncGroupSize + ' 人 · 超时 ' + syncTimeout + 'ms' : '未启用'}
+              open={!!openSec.sync || syncIssues.length > 0}
+              onToggle={() => toggleSec('sync')}
+            >
+              <div className="scriptgen-field">
+                <Checkbox checked={syncEnabled} onChange={(e) => setSyncEnabled(e.target.checked)}>
+                  集合点（同步定时器）：凑满人数再一起放行
+                </Checkbox>
+                {syncEnabled ? (
+                  <>
+                    <div className="scriptgen-row" style={{ marginTop: 6 }}>
+                      <div className="scriptgen-field">
+                        <label>集合人数</label>
+                        <InputNumber
+                          size="small"
+                          min={1}
+                          max={10000}
+                          value={syncGroupSize}
+                          onChange={(v) => setSyncGroupSize(Number(v) || 1)}
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                      <div className="scriptgen-field">
+                        <label>超时（毫秒，0=无限等）</label>
+                        <InputNumber
+                          size="small"
+                          min={0}
+                          max={3600000}
+                          value={syncTimeout}
+                          onChange={(v) => setSyncTimeout(Number(v) || 0)}
+                          style={{ width: '100%' }}
+                        />
+                      </div>
+                    </div>
+                    {syncIssues.length
+                      ? syncIssues.map((w: any, i: number) => (
+                          <Alert
+                            key={i}
+                            type={w.level === 'error' ? 'error' : 'warning'}
+                            showIcon
+                            style={{ marginTop: 6 }}
+                            message={w.text}
+                          />
+                        ))
+                      : null}
+                  </>
+                ) : null}
+              </div>
+            </ConfigSection>
+
+            {/* CSV 参数化（规划要求「参数化配置」）；从「测试数据」交接过来时自动展开 */}
+            <ConfigSection
+              title="CSV 参数化"
+              summary={
+                csvEnabled ? csvFile + ' · ' + csvVars.split(',').filter(Boolean).length + ' 个变量' : '未启用'
+              }
+              open={!!openSec.csv || !!csvFrom}
+              onToggle={() => toggleSec('csv')}
+            >
+              <div className="scriptgen-field">
+                <label>
+                  <Checkbox checked={csvEnabled} onChange={(e) => setCsvEnabled(e.target.checked)}>
+                    启用 CSV 参数化（CSV Data Set Config）
+                  </Checkbox>
+                </label>
+              </div>
+
+              {csvEnabled ? (
+                <>
+                  <div className="scriptgen-row">
+                    <div className="scriptgen-field">
+                      <label>CSV 文件（相对 jmx 所在目录）</label>
+                      <Input size="small" value={csvFile} onChange={(e) => setCsvFile(e.target.value)} />
+                    </div>
+                    <div className="scriptgen-field">
+                      <label>变量名（逗号分隔）</label>
+                      <Input
+                        size="small"
+                        value={csvVars}
+                        placeholder="userName,mobile"
+                        onChange={(e) => setCsvVars(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="scriptgen-field">
+                    <Space size={12} wrap>
+                      <Checkbox checked={csvRecycle} onChange={(e) => setCsvRecycle(e.target.checked)}>
+                        读完循环（recycle）
+                      </Checkbox>
+                      <Checkbox checked={csvStopThread} onChange={(e) => setCsvStopThread(e.target.checked)}>
+                        读完停止线程
+                      </Checkbox>
+                      <Checkbox checked={csvIgnoreFirst} onChange={(e) => setCsvIgnoreFirst(e.target.checked)}>
+                        忽略首行（表头）
+                      </Checkbox>
+                    </Space>
+                  </div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {/* 用 {'...'} 包起来，否则 esbuild 会把这里当插值 */}
+                    {'CSV 里每行一条数据，请求里用 ${变量名} 引用（如 ${userName}）'}
+                  </div>
+                </>
+              ) : null}
+
+              {csvEnabled && csvFrom ? (
+                <>
+                  <div className="muted scriptgen-handoff" style={{ wordBreak: 'break-all' }}>
+                    {'来自「测试数据」：' + csvFrom.count.toLocaleString() + ' 行 · ' + csvFrom.file}
+                  </div>
+                  {headerHint(csvFrom.headers, csvFrom.mode) ? (
+                    <Alert
+                      type="info"
+                      showIcon
+                      style={{ marginTop: 6 }}
+                      message={headerHint(csvFrom.headers, csvFrom.mode)}
+                    />
+                  ) : null}
+                </>
+              ) : null}
+            </ConfigSection>
+
+            {/* 附加元件：优先用 JMeter 原生元件（比塞 Groovy 脚本可靠，也不会互相覆盖变量） */}
+            <ConfigSection
+              title="附加元件（推荐，JMeter 原生）"
+              summary={
+                nativeElements.length
+                  ? nativeElements.length +
+                    ' 个：' +
+                    nativeElements
+                      .map((n) => {
+                        const d = JMX_ELEMENTS.getElement(n.kind);
+                        return d ? d.label : n.kind;
+                      })
+                      .join('、')
+                  : '未添加'
+              }
+              open={!!openSec.native}
+              onToggle={() => toggleSec('native')}
+            >
+              {nativeElements.length ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {nativeElements.map((n) => {
+                    const def = JMX_ELEMENTS.getElement(n.kind);
+                    if (!def) return null;
+                    const rowOpen = !!openNative[n.id];
+                    return (
+                      <div key={n.id} className="scriptgen-el">
+                        {/* 一行一条：类型 + 参数摘要 + 删除；点这一行才摊开参数表单 */}
+                        <div
+                          className="scriptgen-el-head"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={rowOpen}
+                          title={nativeSummary(n)}
+                          onClick={() => toggleRow(setOpenNative, n.id)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              toggleRow(setOpenNative, n.id);
+                            }
+                          }}
+                        >
+                          <Tag color="blue" style={{ margin: 0 }}>
+                            {def.label}
+                          </Tag>
+                          <span className="scriptgen-el-sum">{nativeSummary(n)}</span>
+                          <span className="scriptgen-sec-caret">{rowOpen ? '收起' : '展开'}</span>
+                          <Button
+                            type="text"
+                            size="small"
+                            danger
+                            icon={<DeleteOutlined />}
+                            onClick={(ev) => {
+                              // 删除不连带展开/收起那一行
+                              ev.stopPropagation();
+                              removeNative(n.id);
+                            }}
+                            aria-label={'删除元件 ' + def.label}
+                          />
+                        </div>
+                        {rowOpen ? (
+                          <div className="scriptgen-el-body">
+                            {/* 参数表单：字段全由元件自己声明，界面不重复定义 */}
+                            {def.fields.map((f: any) =>
+                              f.type === 'bool' ? (
+                                <Checkbox
+                                  key={f.key}
+                                  checked={!!n.values[f.key]}
+                                  onChange={(ev) => setNativeValue(n.id, f.key, ev.target.checked)}
+                                >
+                                  {f.label}
+                                </Checkbox>
+                              ) : (
+                                <div key={f.key} style={{ flex: '1 1 180px', minWidth: 160 }}>
+                                  <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>
+                                    {f.label}
+                                    {f.required ? <span style={{ color: 'var(--danger-text)' }}> *</span> : null}
+                                  </div>
+                                  <Input
+                                    size="small"
+                                    className={f.type === 'number' ? '' : 'mono'}
+                                    value={n.values[f.key] === undefined ? '' : String(n.values[f.key])}
+                                    placeholder={f.placeholder || ''}
+                                    onChange={(ev) => setNativeValue(n.id, f.key, ev.target.value)}
+                                  />
+                                </div>
+                              )
+                            )}
+                            {/* 只挂某一个接口：多接口时不选它就等于挂全部，容易覆盖变量 */}
+                            <div style={{ flex: '0 0 180px', minWidth: 160 }}>
+                              <div className="muted" style={{ fontSize: 11, marginBottom: 2 }}>
+                                作用范围
+                              </div>
+                              <Select
+                                size="small"
+                                style={{ width: '100%' }}
+                                value={n.appliesTo}
+                                onChange={(v) => setNativeAppliesTo(n.id, v)}
+                                options={[
+                                  { value: '', label: '每个接口都挂' },
+                                  ...apis.map((a: any, i: number) => ({
+                                    value: String(i),
+                                    label: '只挂第 ' + (i + 1) + ' 个：' + (a.data && a.data.name ? a.data.name : '接口 ' + (i + 1))
+                                  }))
+                                ]}
+                              />
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <div className="muted" style={{ fontSize: 12 }}>
+                  还没有附加元件。要提取 token 用「JSON 提取器」，要校验返回用「JSON 断言」/「状态码断言」——
+                  这些 JMeter 原生元件比写脚本可靠，也不会互相覆盖变量。
+                </div>
+              )}
+              <Space size={6} wrap>
+                <Select
+                  size="small"
+                  style={{ width: 168 }}
+                  placeholder="添加元件…"
+                  value={null}
+                  onChange={(v) => addNative(String(v))}
+                  options={JMX_ELEMENTS.ELEMENT_KEYS.map((k: string) => {
+                    const d = JMX_ELEMENTS.getElement(k);
+                    return { value: k, label: d ? d.label : k };
+                  })}
+                />
+                <Button size="small" type="link" icon={<ReadOutlined />} onClick={() => setTplOpen(true)}>
+                  从模板选
+                </Button>
+              </Space>
+            </ConfigSection>
 
             {/* 附加代码：把脚本模板里的断言 / 提取代码直接生成进 jmx（不用生成完再去 GUI 里拖元件） */}
-            <div className="scriptgen-field">
-              <label>附加代码（JSR223，可选）</label>
+            <ConfigSection
+              title="附加代码（JSR223，可选）"
+              summary={extraElements.length ? extraElements.length + ' 段' : '未添加'}
+              open={!!openSec.extra}
+              onToggle={() => toggleSec('extra')}
+            >
               {extraElements.length ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                  {extraElements.map((e) => (
-                    <div
-                      key={e.id}
-                      style={{
-                        border: '1px solid var(--line-soft)',
-                        borderRadius: 6,
-                        padding: 6,
-                        background: 'var(--surface)'
-                      }}
-                    >
-                      <Space size={6} style={{ width: '100%', justifyContent: 'space-between' }}>
-                        <Space size={6}>
-                          <Select
-                            size="small"
-                            value={e.type}
-                            onChange={(v) => setExtra(e.id, { type: v })}
-                            style={{ width: 108 }}
-                            options={EXTRA_OPTIONS}
-                          />
+                  {extraElements.map((e) => {
+                    const rowOpen = !!openExtra[e.id];
+                    return (
+                      <div key={e.id} className="scriptgen-el">
+                        <div
+                          className="scriptgen-el-head"
+                          role="button"
+                          tabIndex={0}
+                          aria-expanded={rowOpen}
+                          title={extraSummary(e)}
+                          onClick={() => toggleRow(setOpenExtra, e.id)}
+                          onKeyDown={(ev) => {
+                            if (ev.key === 'Enter' || ev.key === ' ') {
+                              ev.preventDefault();
+                              toggleRow(setOpenExtra, e.id);
+                            }
+                          }}
+                        >
+                          <Tag style={{ margin: 0 }}>
+                            {e.type === 'pre' ? '前置处理' : e.type === 'post' ? '后置处理' : '断言'}
+                          </Tag>
                           {e.name ? (
-                            <Tag style={{ fontSize: 11, maxWidth: 150, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            <Tag
+                              color="geekblue"
+                              style={{ margin: 0, fontSize: 11, maxWidth: 120, overflow: 'hidden', textOverflow: 'ellipsis' }}
+                              title={e.name}
+                            >
                               {e.name}
                             </Tag>
                           ) : null}
-                        </Space>
-                        <Button
-                          type="text"
-                          size="small"
-                          danger
-                          icon={<DeleteOutlined />}
-                          onClick={() => removeExtra(e.id)}
-                          aria-label={'删除附加代码 ' + (e.name || e.type)}
-                        />
-                      </Space>
-                      <Input.TextArea
-                        size="small"
-                        className="mono"
-                        value={e.code}
-                        autoSize={{ minRows: 2, maxRows: 8 }}
-                        placeholder={'// 从「脚本模板」带过来，或直接粘 Groovy 代码'}
-                        onChange={(ev) => setExtra(e.id, { code: ev.target.value, name: '' })}
-                        style={{ marginTop: 6 }}
-                      />
-                    </div>
-                  ))}
+                          <span className="scriptgen-el-sum">{extraSummary(e)}</span>
+                          <span className="scriptgen-sec-caret">{rowOpen ? '收起' : '展开'}</span>
+                          <Button
+                            type="text"
+                            size="small"
+                            danger
+                            icon={<DeleteOutlined />}
+                            onClick={(ev) => {
+                              ev.stopPropagation();
+                              removeExtra(e.id);
+                            }}
+                            aria-label={'删除附加代码 ' + (e.name || e.type)}
+                          />
+                        </div>
+                        {rowOpen ? (
+                          <div className="scriptgen-el-body" style={{ display: 'block' }}>
+                            <Space size={6} style={{ marginBottom: 4 }}>
+                              {/* 改类型：断言 / 前置 / 后置决定它落在采样器的哪个位置 */}
+                              <Select
+                                size="small"
+                                value={e.type}
+                                onChange={(v) => setExtra(e.id, { type: v })}
+                                style={{ width: 108 }}
+                                options={EXTRA_OPTIONS}
+                              />
+                            </Space>
+                            <Input.TextArea
+                              size="small"
+                              className="mono"
+                              value={e.code}
+                              autoSize={{ minRows: 2, maxRows: 8 }}
+                              placeholder={'// 从「脚本模板」带过来，或直接粘 Groovy 代码'}
+                              onChange={(ev) => setExtra(e.id, { code: ev.target.value, name: '' })}
+                            />
+                          </div>
+                        ) : null}
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
                 <div className="muted" style={{ fontSize: 12 }}>
                   还没有附加代码。点「脚本模板」挑一条断言/提取模板 → 「填入附加代码」，就会写进生成的 jmx。
                 </div>
               )}
-              <Space size={6} style={{ marginTop: 2 }}>
+              <Space size={6}>
                 <Button size="small" type="link" icon={<PlusOutlined />} onClick={addExtra}>
                   添加附加代码
                 </Button>
@@ -947,25 +1453,13 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
                   从模板选
                 </Button>
               </Space>
-            </div>
+            </ConfigSection>
 
-            <div className="scriptgen-field">
-              <label>JMeter 版本</label>
-              <div className="muted" style={{ fontSize: 12 }}>
-                {jmeterVersion ? (
-                  <>
-                    <Tag color="green" style={{ marginRight: 6 }}>
-                      {jmeterVersion}
-                    </Tag>
-                    （已写入脚本，打开不会提示版本不一致）
-                  </>
-                ) : (
-                  '生成时自动从「设置 → 压测」的 JMeter 路径读取'
-                )}
-              </div>
-            </div>
-
-            <Space size={6} wrap style={{ marginTop: 8 }}>
+            {/*
+             * 动作栏：钉在左列底部（sticky）。
+             * 表单再长，「生成预览 / 保存为 .jmx」都在手边，不用滚回最底部。
+             */}
+            <div className="scriptgen-actions">
               {/* 脚本模板入口：断言/提取代码的现成写法，选中可一键填进上面的附加代码 */}
               <Button size="small" icon={<ReadOutlined />} onClick={() => setTplOpen(true)}>
                 脚本模板
@@ -979,62 +1473,72 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
               <Button size="small" icon={<CopyOutlined />} onClick={() => doCopy(jmxCode)} disabled={!jmxCode}>
                 复制
               </Button>
-            </Space>
+            </div>
           </div>
 
           <div className="scriptgen-output">
             <div className="scriptgen-output-head">
               <span>{jmxFile || 'jmx 预览'}</span>
-              {jmxCode ? (
-                <span className="muted" style={{ fontSize: 12 }}>
-                  {jmxCode.split('\n').length} 行
-                </span>
-              ) : null}
-            </div>
-            {/* 保存成功后给下一步入口：直接去「压测脚本」页看刚生成的脚本 */}
-            {savedJmx ? (
-              <Alert
-                type="success"
-                showIcon
-                style={{ marginBottom: 8 }}
-                message={
-                  <span>
-                    已生成 <span className="mono">{savedJmx}</span>
+              <Space size={8}>
+                {jmeterVersion ? (
+                  <Tag color="green" style={{ margin: 0 }}>
+                    JMeter {jmeterVersion}
+                  </Tag>
+                ) : null}
+                {jmxCode ? (
+                  <span className="muted" style={{ fontSize: 12 }}>
+                    {jmxCode.split('\n').length} 行
                   </span>
-                }
-                action={
-                  <Button size="small" type="link" icon={<ArrowRightOutlined />} onClick={goJmxPage}>
-                    去「压测脚本」页查看
-                  </Button>
-                }
-              />
-            ) : null}
-            {/* 生成器算出来的提醒：集合人数凑不满、CSV 不在脚本目录… 这类「脚本看着好好的、一跑就出事」 */}
-            {shownWarnings.length ? (
-              <div style={{ marginBottom: 8 }}>
-                {shownWarnings.map((w: string, i: number) => (
-                  <Alert
-                    key={i}
-                    type="warning"
-                    showIcon
-                    icon={<WarningOutlined />}
-                    style={{ marginBottom: 6 }}
-                    message={w}
-                  />
-                ))}
-              </div>
-            ) : null}
-            {jmxCode ? (
-              // jmx 就是 XML：标签/属性/文本分开染色，行号方便对照 JMeter 树
-              <CodeBlock code={jmxCode} lang="xml" copyable={false} maxHeight="none" />
-            ) : (
-              <StateEmpty
-                kind="no-data"
-                object="JMX 脚本"
-                desc="选好接口和参数，点「生成预览」；生成的脚本可直接用 JMeter 打开"
-                action={{ label: '生成预览', onClick: doGenJmx }}
-              />
-            )}
+                ) : null}
+              </Space>
+            </div>
+            {/* 栏头固定、代码区自己滚：预览再长也不会把「成功没成功」顶出屏幕 */}
+            <div className="scriptgen-output-body">
+              {/* 保存成功后给下一步入口：直接去「压测脚本」页看刚生成的脚本 */}
+              {savedJmx ? (
+                <Alert
+                  type="success"
+                  showIcon
+                  style={{ marginBottom: 8 }}
+                  message={
+                    <span>
+                      已生成 <span className="mono">{savedJmx}</span>
+                    </span>
+                  }
+                  action={
+                    <Button size="small" type="link" icon={<ArrowRightOutlined />} onClick={goJmxPage}>
+                      去「压测脚本」页查看
+                    </Button>
+                  }
+                />
+              ) : null}
+              {/* 生成器算出来的提醒：集合人数凑不满、CSV 不在脚本目录… 这类「脚本看着好好的、一跑就出事」 */}
+              {shownWarnings.length ? (
+                <div style={{ marginBottom: 8 }}>
+                  {shownWarnings.map((w: string, i: number) => (
+                    <Alert
+                      key={i}
+                      type="warning"
+                      showIcon
+                      icon={<WarningOutlined />}
+                      style={{ marginBottom: 6 }}
+                      message={w}
+                    />
+                  ))}
+                </div>
+              ) : null}
+              {jmxCode ? (
+                // jmx 就是 XML：标签/属性/文本分开染色，行号方便对照 JMeter 树
+                <CodeBlock code={jmxCode} lang="xml" copyable={false} maxHeight="none" />
+              ) : (
+                <StateEmpty
+                  kind="no-data"
+                  object="JMX 脚本"
+                  desc="选好接口和参数，点「生成预览」；生成的脚本可直接用 JMeter 打开"
+                  action={{ label: '生成预览', onClick: doGenJmx }}
+                />
+              )}
+            </div>
           </div>
         </div>
       ) : null}
@@ -1259,14 +1763,15 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
               </div>
             ) : null}
 
-            <Space size={6} wrap style={{ marginTop: 8 }}>
+            {/* 动作栏和 jmx 分支一样钉在左列底部，SQL 表单长的时候不用滚回去找按钮 */}
+            <div className="scriptgen-actions">
               <Button type="primary" size="small" icon={<DatabaseOutlined />} onClick={doGenSql} loading={busy}>
                 生成 SQL
               </Button>
               <Button size="small" icon={<CopyOutlined />} onClick={() => doCopy(sqlCode)} disabled={!sqlCode}>
                 复制
               </Button>
-            </Space>
+            </div>
           </div>
 
           <div className="scriptgen-output">
@@ -1278,16 +1783,19 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
                 </span>
               ) : null}
             </div>
-            {sqlCode ? (
-              <CodeBlock code={sqlCode} lang="sql" copyable={false} maxHeight="none" />
-            ) : (
-              <StateEmpty
-                kind="no-data"
-                object="SQL 脚本"
-                desc="填好库名、表和参数，点「生成 SQL」；只是生成语句，不会连库执行"
-                action={{ label: '生成 SQL', onClick: doGenSql }}
-              />
-            )}
+            {/* 栏头固定、语句区自己滚（和 jmx 预览同一套壳，长语句不会把栏头顶走） */}
+            <div className="scriptgen-output-body">
+              {sqlCode ? (
+                <CodeBlock code={sqlCode} lang="sql" copyable={false} maxHeight="none" />
+              ) : (
+                <StateEmpty
+                  kind="no-data"
+                  object="SQL 脚本"
+                  desc="填好库名、表和参数，点「生成 SQL」；只是生成语句，不会连库执行"
+                  action={{ label: '生成 SQL', onClick: doGenSql }}
+                />
+              )}
+            </div>
           </div>
         </div>
       ) : null}
@@ -1301,6 +1809,7 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
         open={tplOpen}
         onClose={() => setTplOpen(false)}
         onPick={pickTemplate}
+        onPickNative={pickTemplateAsNative}
       />
     </div>
   );

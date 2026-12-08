@@ -88,6 +88,7 @@ const unit = [
   'test-migrate.cjs',
   'test-mock-coverage.cjs',
   'test-module-field.cjs',
+  'test-native-elements.cjs',
   'test-notes.cjs',
   'test-openapi.cjs',
   'test-pack-script.cjs',

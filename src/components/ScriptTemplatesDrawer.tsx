@@ -7,7 +7,8 @@ import {
   WarningOutlined,
   FolderOpenOutlined,
   PlayCircleOutlined,
-  ImportOutlined
+  ImportOutlined,
+  ThunderboltOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
@@ -68,6 +69,14 @@ type Props = {
   onPickTemplate?: (tpl: TemplatePickPayload) => void;
   /** 插入按钮文案（脚本生成页是「填入附加代码」，代码调试页是「插入到光标处」） */
   pickLabel?: string;
+  /**
+   * 可选：能产出 JMeter 原生元件的模板上多一个「用元件代替」按钮。
+   *
+   * 为什么要有：这类模板（断言状态码 / 提取 token…）本来就用原生元件更合适，
+   * 塞 Groovy 脚本反而会互相覆盖变量、压测机还多一层解释执行开销。
+   * 返回 true = 添加成功（抽屉自己弹提示），false = 这条没有原生替代。
+   */
+  onPickNative?: (id: string) => boolean;
   /** 底部说明第一句；两个场景的说法不一样，所以可覆盖 */
   footerHint?: string;
 };
@@ -97,6 +106,7 @@ export default function ScriptTemplatesDrawer({
   onPick,
   onPickTemplate,
   pickLabel = '填入附加代码',
+  onPickNative,
   footerHint = DEFAULT_FOOTER_HINT
 }: Props) {
   const [keyword, setKeyword] = useState('');
@@ -137,6 +147,18 @@ export default function ScriptTemplatesDrawer({
   /** 当前模板能不能「直接带进生成的 jmx」 */
   const insertKind = active && active.category ? INSERT_KIND[active.category] : undefined;
   const canInsert = !!insertKind && (!!onPick || !!onPickTemplate);
+
+  /**
+   * 当前模板有没有原生元件替代。
+   * 用 native 声明判断，不在界面里重写一份「哪些模板能转元件」的名单。
+   */
+  const canNative = !!onPickNative && !!(active && active.native);
+
+  /** 用原生元件代替脚本 */
+  const insertNative = () => {
+    if (!active || !onPickNative) return;
+    onPickNative(active.id);
+  };
 
   /** 把当前模板塞进脚本生成页的附加代码区（占位符换成默认值，粘进去就能跑） */
   const insert = () => {
@@ -220,15 +242,21 @@ export default function ScriptTemplatesDrawer({
     >
       <div className="tpl-layout">
         <aside className="tpl-list">
-          <Input
-            allowClear
-            size="small"
-            prefix={<SearchOutlined style={{ color: 'var(--text-3)' }} />}
-            placeholder="搜模板"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-            style={{ marginBottom: 8 }}
-          />
+          {/*
+           * 搜索框跟着列表一起滚，模板一多就得先滚回顶上才能换关键词。
+           * 这里只加一层 sticky 外壳（.tpl-list-search），DOM 结构不动。
+           */}
+          <div className="tpl-list-search">
+            <Input
+              allowClear
+              size="small"
+              prefix={<SearchOutlined style={{ color: 'var(--text-3)' }} />}
+              placeholder="搜模板"
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              style={{ marginBottom: 8 }}
+            />
+          </div>
           <div
             className={'tpl-item' + (showNoCode ? ' active' : '')}
             role="button"
@@ -322,6 +350,11 @@ export default function ScriptTemplatesDrawer({
                   {active.name}
                 </h3>
                 <Space size={8}>
+                  {canNative ? (
+                    <Button size="small" icon={<ThunderboltOutlined />} onClick={insertNative}>
+                      用元件代替
+                    </Button>
+                  ) : null}
                   {canInsert ? (
                     <Button size="small" icon={<ImportOutlined />} onClick={insert}>
                       {pickLabel}

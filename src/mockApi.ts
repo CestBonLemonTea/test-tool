@@ -21,6 +21,7 @@ import { buildTemplate, templateFileName } from '../shared/importTemplate';
  */
 import { TARGET_META } from '../shared/codegenTargetMeta';
 import { checkSync } from '../shared/jmxPresets';
+import { generateJmx } from '../shared/jmxgen';
 import type { RendererApi, RunCase } from './platform/api';
 
 const now = () => Date.now();
@@ -1192,12 +1193,36 @@ const isTrashed = (id: string) => {
             threads: payload && payload.threads
           })
         : [];
+      /**
+       * 浏览器预览里没有主进程，但生成器是纯函数 —— 直接用它算。
+       * 为什么不用写死的假 XML：附加元件、断言、CSV、集合点这些都得在预览里
+       * 看得见，写死的话「预览有、真机没有」这类问题在预览阶段永远发现不了。
+       * 接口记录用两段占位数据（mock 里没有库），只要能体现元件挂载位置即可。
+       */
+      const demoApis = [
+        { data: { name: '登录', method: 'POST', url: 'http://127.0.0.1:8080/api/login', headers: 'Content-Type: application/json', body: '{"user":"a"}', bodyType: 'json' } },
+        { data: { name: '查询', method: 'GET', url: 'http://127.0.0.1:8080/api/list', headers: '', body: '', bodyType: 'none' } }
+      ];
+      const gen = generateJmx({
+        apis: demoApis,
+        name: (payload && payload.name) || '压测计划',
+        threads: payload && payload.threads,
+        rampUp: payload && payload.rampUp,
+        loops: payload && payload.loops,
+        duration: payload && payload.duration,
+        rtLimit: payload && payload.rtLimit,
+        onError: payload && payload.onError,
+        csv: payload && payload.csv,
+        syncTimer: payload && payload.syncTimer,
+        extraElements: payload && payload.extraElements,
+        nativeElements: payload && payload.nativeElements
+      });
       return {
         ok: true,
         jmeterVersion: '5.6.3',
-        filename: '压测计划.jmx',
-        xml: '<?xml version="1.0" encoding="UTF-8"?>\n<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">\n  <hashTree>\n    <!-- mock 预览 -->\n  </hashTree>\n</jmeterTestPlan>\n',
-        warnings: issues.map((i: any) => i.text)
+        filename: (gen && gen.filename) || '压测计划.jmx',
+        xml: (gen && gen.xml) || '<?xml version="1.0" encoding="UTF-8"?>\n<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">\n  <hashTree>\n  </hashTree>\n</jmeterTestPlan>\n',
+        warnings: issues.map((i: any) => i.text).concat((gen && gen.warnings) || [])
       };
     },
     /**

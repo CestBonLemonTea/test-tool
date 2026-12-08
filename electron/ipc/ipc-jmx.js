@@ -177,6 +177,8 @@ function register(deps) {
       csvDir: String(payload.dir || '').trim() || settings.jmxDir || '',
       // 附加 JSR223 代码（脚本生成页的「附加代码」/ 脚本模板带过来的断言、前置、后置）
       extraElements: payload.extraElements,
+      // 附加原生元件（JSON 提取器 / JSON 断言 / 状态码断言 / 响应体断言 / RT 断言）
+      nativeElements: payload.nativeElements,
       jmeterVersion
     });
     return Object.assign({}, gen, { jmeterVersion: jmeterVersion || '5.6.3' });
@@ -246,6 +248,8 @@ function register(deps) {
       csvDir: dir,
       // 保存走的是同一套生成逻辑，附加代码必须一起带上，否则「预览有、保存丢」
       extraElements: payload.extraElements,
+      // 原生元件同理：预览里看到 JSON 提取器，保存后 jmx 里也必须有
+      nativeElements: payload.nativeElements,
       jmeterVersion
     });
     if (!gen.ok) return gen;
