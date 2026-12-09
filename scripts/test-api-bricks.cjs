@@ -1226,7 +1226,10 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
 
   /* 点第 3 步（assert-status）→ 它的「响应变量」下拉只能列第 1、2 步的变量 */
   const stepRow = collect(panel3).find(
-    (n) => n.props && n.props.title === '点击修改参数' && textOf(n).indexOf('断言状态码') >= 0
+    (n) =>
+      n.props &&
+      String(n.props.title || '').indexOf('点击修改参数') === 0 &&
+      textOf(n).indexOf('断言状态码') >= 0
   );
   check('步骤行可点击编辑', !!stepRow, 'no step row');
   stepRow.props.onClick();
@@ -1692,6 +1695,127 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
     });
     check('只有前置：有 @BeforeMethod', onlyBefore.code.indexOf('@BeforeMethod') >= 0, '');
     check('只有前置：没有 @AfterMethod', onlyBefore.code.indexOf('@AfterMethod') < 0, '');
+  }
+
+  /* ============================================================
+   * 十、拖动排序（v0.80.1）
+   * ============================================================ */
+  {
+    check(
+      '步骤行容器可拖动（draggable + onDragStart）',
+      /draggable\s*\n\s*onDragStart=\{/.test(panelSrc) && /onDragStart=\{\(e\) => beginDrag\(e, phaseOf, i\)\}/.test(panelSrc),
+      'no draggable row'
+    );
+    check(
+      '落点按鼠标在行的上下半判定（clientY + getBoundingClientRect + 中线比较）',
+      /clientY/.test(panelSrc) && /getBoundingClientRect\(\)/.test(panelSrc) && /\.height \/ 2/.test(panelSrc),
+      'no midline logic'
+    );
+    check(
+      '拖动中画插入指示线（面板渲染 .brick-drop-line，样式表里有这条规则）',
+      /brick-drop-line/.test(panelSrc) &&
+        /\.brick-drop-line\s*\{[^}]*background:\s*var\(--primary\)/.test(read(path.join(ROOT, 'src', 'styles.css'))),
+      'no drop line'
+    );
+    check(
+      '死代码已删：dropAt / moveStep（只动 steps 且从未被调用）',
+      !/const dropAt = \(from: number/.test(panelSrc) &&
+        !/const moveStep = \(index: number, delta: number\)/.test(panelSrc),
+      'dead code left'
+    );
+    check(
+      '按钮文案改成「+ 添加到此段 / ✓ 添加到这一段」，「往这里加」不再出现',
+      panelSrc.indexOf('+ 添加到此段') >= 0 &&
+        panelSrc.indexOf('✓ 添加到这一段') >= 0 &&
+        panelSrc.indexOf('往这里加') < 0,
+      'button text not updated'
+    );
+
+    /* ---- 纯函数真跑：用 esbuild 转 CJS 后直接 require 不到的 TS 也能载入 ---- */
+    const moveStepPath = path.join(ROOT, 'src', 'features', 'api-bricks', 'moveStep.ts');
+    const { code } = esbuild.transformSync(read(moveStepPath), {
+      loader: 'ts',
+      format: 'cjs',
+      target: 'node18',
+      charset: 'utf8'
+    });
+    const mod = { exports: {} };
+    new Function('require', 'module', 'exports', code)(
+      () => {
+        throw new Error('moveStep.ts 应该是零依赖的纯函数');
+      },
+      mod,
+      mod.exports
+    );
+    const { insertAt, moveAcross } = mod.exports;
+
+    const mk = (k) => ({ key: k });
+    const mkList = (...ks) => ks.map(mk);
+    const keysOf = (list) => list.map((x) => x.key).join(',');
+    const dragTo = (list, insertIndex, key) => moveAcross(list, list, insertIndex, key);
+
+    /* 同段：a 拖到 c 下半（insertIndex = 3，段尾） */
+    {
+      const list = mkList('a', 'b', 'c');
+      const r = dragTo(list, 3, 'a');
+      check('同段 [a,b,c] 把 a 拖到 c 下半 → [b,c,a]', keysOf(r.dst) === 'b,c,a', keysOf(r.dst));
+      check('同段移动返回的 src 与 dst 是同一个数组（组件只 set 一次）', r.src === r.dst, 'not same array');
+      check('纯函数不改入参（原数组仍是 a,b,c）', keysOf(list) === 'a,b,c', keysOf(list));
+    }
+    /* 同段：c 拖到 a 上半 */
+    {
+      const r = dragTo(mkList('a', 'b', 'c'), 0, 'c');
+      check('同段 [a,b,c] 把 c 拖到 a 上半 → [c,a,b]', keysOf(r.dst) === 'c,a,b', keysOf(r.dst));
+    }
+    /* 同段：b 拖到 a 下半 = 原位置，必须原样不动（下标修正的回归点） */
+    {
+      const r = dragTo(mkList('a', 'b', 'c'), 1, 'b');
+      check('同段 [a,b,c] 把 b 拖到 a 下半（自己位置）→ 仍是 [a,b,c]', keysOf(r.dst) === 'a,b,c', keysOf(r.dst));
+    }
+    /* 跨段：before 收 main 的 b */
+    {
+      const before = mkList('x');
+      const main = mkList('a', 'b');
+      const r = moveAcross(main, before, 1, 'b');
+      check(
+        '跨段 before=[x] main=[a,b] 把 b 拖到 before 末尾 → before=[x,b] main=[a]',
+        keysOf(r.dst) === 'x,b' && keysOf(r.src) === 'a',
+        keysOf(r.src) + ' | ' + keysOf(r.dst)
+      );
+    }
+    /* 跨段：拖进空段 */
+    {
+      const main = mkList('a', 'b');
+      const r = moveAcross(main, [], 0, 'a');
+      check(
+        '跨段 main=[a,b] 拖 a 进空段 after → after=[a] main=[b]',
+        keysOf(r.dst) === 'a' && keysOf(r.src) === 'b',
+        keysOf(r.src) + ' | ' + keysOf(r.dst)
+      );
+    }
+    /* 越界：夹到边界，不吞掉这次移动 */
+    {
+      const list = mkList('a', 'b');
+      const lo = insertAt(list, mk('x'), -5);
+      const hi = insertAt(list, mk('x'), 99);
+      check(
+        'insertAt 越界：-5 夹到 0、99 夹到 length',
+        keysOf(lo) === 'x,a,b' && keysOf(hi) === 'a,b,x',
+        keysOf(lo) + ' | ' + keysOf(hi)
+      );
+      const rHi = moveAcross(mkList('a', 'b'), mkList('z'), 99, 'a');
+      const rLo = moveAcross(mkList('a', 'b'), mkList('z'), -5, 'a');
+      check(
+        'moveAcross 跨段越界同样夹到段尾 / 段头',
+        keysOf(rHi.dst) === 'z,a' && keysOf(rLo.dst) === 'a,z',
+        keysOf(rLo.dst) + ' | ' + keysOf(rHi.dst)
+      );
+    }
+    check(
+      '面板真的用了 features/api-bricks/moveStep（不是界面里另写一套下标）',
+      /from '\.\.\/\.\.\/features\/api-bricks\/moveStep'/.test(panelSrc) && /moveAcross\(/.test(panelSrc),
+      'panel not wired to moveStep'
+    );
   }
 
   /* ============================================================

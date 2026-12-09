@@ -389,7 +389,32 @@ check(
 );
 check('失败列表间距挂在容器上（相邻选择器那条已失效）', /\.run-fail-list\s*\{[^}]*margin-top/.test(cssSrc));
 check('.run-report-head .spacer 有 flex:1（之前是空气占位）', /\.run-report-head \.spacer\s*\{[^}]*flex:\s*1/.test(cssSrc));
-check('指标网格改成 auto-fit + minmax（窄栏不再折行参差）', /\.report-metrics\s*\{[^}]*repeat\(auto-fit, minmax\(150px, 1fr\)\)/.test(cssSrc));
+/* 只看 .report-metrics 自己那段规则：styles.css 里别处还有 grid + auto-fit（那是别处的正确用法，
+   全局否定会把它们一起判红） */
+const reportMetricsRule = (cssSrc.match(/\.report-metrics\s*\{[^}]*\}/) || [''])[0];
+check(
+  '指标改成胶囊条（flex-wrap 换行，不再是 auto-fit 网格）',
+  /flex-wrap:\s*wrap/.test(reportMetricsRule) && !/auto-fit/.test(reportMetricsRule)
+);
+check(
+  '胶囊整枚 nowrap（标签和值不会被拆成两行，v0.81 换掉 76px 标签列的原因）',
+  /\.metric-pill\s*\{[^}]*white-space:\s*nowrap/.test(cssSrc) && !/\.report-metrics \.muted\s*\{[^}]*min-width/.test(cssSrc)
+);
+check(
+  '四种色调都定义了（neutral 走默认 --tone，其余三个显式覆盖）',
+  /\.metric-pill\s*\{[^}]*--tone:\s*var\(--muted\)/.test(cssSrc) &&
+    ['primary', 'danger', 'success', 'latency'].every((t) => new RegExp('\\.metric-pill\\.tone-' + t + '\\s*\\{[^}]*--tone:').test(cssSrc))
+);
+check(
+  '分位拆成 P90/P95/P99 三枚（不再挤成「13 ms / 20 ms / 30 ms」）',
+  ['P90', 'P95', 'P99'].every((p) =>
+    new RegExp("pill\\('latency', '" + p + "'").test(read('src/components/JmxReportSummary.tsx'))
+  )
+);
+check(
+  '错误率是唯一按好坏换色的指标（有错红、零错绿，不是只有坏的时候才上色）',
+  /pill\(report\.fails \? 'danger' : 'success', '错误'/.test(read('src/components/JmxReportSummary.tsx'))
+);
 check('详情保留报告告警（不许传 showWarnings={false}）', !/showWarnings=\{false\}/.test(summarySrc));
 check('聚合条写明「统计基于最近 N 条」', /统计基于最近/.test(pageSrc));
 

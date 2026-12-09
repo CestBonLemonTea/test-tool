@@ -2506,12 +2506,31 @@ body {
 .report-sources { display: flex; gap: 4px; flex-wrap: wrap; }
 .report-src-tag { margin: 0 !important; font-size: var(--fs-xs); background: var(--bg); border-color: var(--line); color: var(--muted); }
 .report-preview { display: flex; flex-direction: column; }
-/* 指标网格（v0.80 修）：原来写死三列，420px 右栏里每格只有 130px，
-   「P90 / P95 / P99」这种长值会折行、六格高度参差不齐。auto-fit + minmax 让它按容器宽度
-   自己决定一行放几个：整宽三列、窄栏两列，不再出现半截参差的格子。 */
-.report-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px 16px; margin-top: var(--sp-1); font-size: var(--fs-sm); }
-.report-metrics > div { display: flex; gap: 8px; align-items: baseline; }
-.report-metrics .muted { min-width: 76px; }
+/* 指标胶囊（v0.81）：一指标一枚，标签淡、值加粗，颜色只在有意义的地方出现。
+   以前是「左标签列 76px + 右值」的网格：标签固定 76px，「P90 / P95 / P99」只能折成
+   「P90 / P95 /」+「P99」，右边「13 ms / 20 ms / 30 ms」再折一行，auto-fit 的六格高度参差。
+   现在容器 flex-wrap（窄了整枚换行，不出现半截标签），单枚 nowrap。
+   软底/描边用 color-mix 从 --tone 推，不逐个色调抄三行色值 —— 加一个色调只多一行。 */
+.report-metrics { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: var(--sp-2); font-size: var(--fs-sm); }
+.metric-pill {
+  --tone: var(--muted);
+  display: inline-flex;
+  align-items: baseline;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--tone) 26%, #fff);
+  background: color-mix(in srgb, var(--tone) 7%, #fff);
+  color: var(--tone);
+  white-space: nowrap;
+  line-height: 20px;
+}
+.metric-pill-k { font-size: var(--fs-xs); font-weight: 500; opacity: 0.78; }
+.metric-pill b { font-weight: 600; }
+.metric-pill.tone-primary { --tone: var(--primary-text); }
+.metric-pill.tone-danger { --tone: var(--danger); }
+.metric-pill.tone-success { --tone: var(--success-text); }
+.metric-pill.tone-latency { --tone: var(--info); }
 
 /* ---------- 脚本模板库 ---------- */
 .tpl-title { display: flex; align-items: baseline; gap: 10px; }
@@ -6023,4 +6042,19 @@ body {
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
+}
+
+/* 接口积木：拖动排序（v0.80.1）
+   插入指示线只有 2px，靠主题色在一片灰边框里跳出来；
+   段高亮用虚线外框，和「整块都是落点」的空段语义对得上。 */
+.brick-drop-line {
+  height: 2px;
+  margin: 1px 0;
+  border-radius: 1px;
+  background: var(--primary);
+}
+.brick-drop-zone {
+  outline: 1px dashed var(--primary);
+  outline-offset: 2px;
+  border-radius: 6px;
 }

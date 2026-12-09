@@ -24,6 +24,7 @@ import {
 } from './apiBrickHelpers';
 import ApiActionParamModal from './ApiActionParamModal';
 import SaveApiFlowModal from './SaveApiFlowModal';
+import { moveAcross, type BrickPhase } from '../../features/api-bricks/moveStep';
 
 /**
  * 统一的代码块（高亮 + 行号），同 BricksPanel 的做法：
@@ -170,7 +171,18 @@ export default function ApiBricksPanel(props: Props) {
    */
   const [addPhase, setAddPhase] = useState<'before' | 'main' | 'after'>('main');
   const [error, setError] = useState('');
-  const [dragIdx, setDragIdx] = useState(-1);
+  /**
+   * 拖动排序（v0.80.1）只维护两份状态：
+   *   dragFrom   —— 从哪一段的哪一条开始拖（还带 key，跨段后靠它保住同一条）
+   *   dropTarget —— 现在要插到哪一段的哪个下标（0..list.length，等于 length 就是段尾）
+   *
+   * 为什么不给「正在拖的那一行」单独存高亮：它完全能由 dragFrom.key 推出来，
+   * 多存一份迟早和 dropTarget 不同步。
+   */
+  const [dragFrom, setDragFrom] = useState<{ phase: BrickPhase; index: number; key: string } | null>(
+    null
+  );
+  const [dropTarget, setDropTarget] = useState<{ phase: BrickPhase; index: number } | null>(null);
   /** null = 跟着生成器走；字符串 = 用户手改过（步骤一变就重置） */
   const [manual, setManual] = useState<string | null>(null);
   /** v0.62：默认高亮块，点「编辑」切 textarea（和 UI 积木面板保持一致） */
@@ -425,28 +437,85 @@ export default function ApiBricksPanel(props: Props) {
 
   const removeStep = (index: number) => setSteps((prev) => prev.filter((_, i) => i !== index));
 
-  const moveStep = (index: number, delta: number) => {
-    setSteps((prev) => {
-      const j = index + delta;
-      if (j < 0 || j >= prev.length) return prev;
-      const next = prev.slice();
-      const tmp = next[index];
-      next[index] = next[j];
-      next[j] = tmp;
-      return next;
-    });
+  /* ---------- 拖动排序（v0.80.1） ---------- */
+
+  /** 按段取数组 / 按段取 setter：三段同构，拖动逻辑只写一份 */
+  const listOf = (phase: BrickPhase): ApiBricksStep[] =>
+    phase === 'before' ? beforeSteps : phase === 'after' ? afterSteps : steps;
+  const setterOf = (
+    phase: BrickPhase
+  ): React.Dispatch<React.SetStateAction<ApiBricksStep[]>> =>
+    phase === 'before' ? setBeforeSteps : phase === 'after' ? setAfterSteps : setSteps;
+
+  /**
+   * 落点 → 真移动。同段时 moveAcross 返回的 src/dst 是同一个数组，只 set 一次；
+   * 跨段时是两份新数组，分别写回各自的段。
+   */
+  const applyMove = (
+    from: { phase: BrickPhase; index: number; key: string },
+    target: { phase: BrickPhase; index: number }
+  ) => {
+    const srcList = listOf(from.phase);
+    const dstList = listOf(target.phase);
+    const out = moveAcross(srcList, dstList, target.index, from.key);
+    if (out.src === out.dst) {
+      setterOf(from.phase)(out.dst);
+      return;
+    }
+    setterOf(from.phase)(out.src);
+    setterOf(target.phase)(out.dst);
   };
 
-  /** 拖拽换位：从 from 挪到 to（HTML5 原生拖放，不引第三方库） */
-  const dropAt = (from: number, to: number) => {
-    if (from === to || from < 0 || to < 0) return;
-    setSteps((prev) => {
-      if (from >= prev.length || to >= prev.length) return prev;
-      const next = prev.slice();
-      const moved = next.splice(from, 1)[0];
-      next.splice(to, 0, moved);
-      return next;
-    });
+  const beginDrag = (e: React.DragEvent, phase: BrickPhase, index: number) => {
+    const key = listOf(phase)[index].key;
+    setDragFrom({ phase, index, key });
+    // 不设 dataTransfer 的话，部分平台会把拖动当成「没数据」直接取消
+    e.dataTransfer.effectAllowed = 'move';
+    e.dataTransfer.setData('text/plain', key);
+  };
+
+  /**
+   * 行上的 dragover：按鼠标在行的上半 / 下半决定插到它前面还是后面。
+   *
+   * 这里必须 stopPropagation —— 段容器也挂了 dragover（负责空白处落点），
+   * 不拦住的话冒泡上去会把行内算好的 index 覆盖成段尾，整行都变成「插到最后」。
+   */
+  const overRow = (e: React.DragEvent, phase: BrickPhase, index: number) => {
+    if (!dragFrom) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = 'move';
+    const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    const after = e.clientY - rect.top > rect.height / 2;
+    const next = { phase, index: index + (after ? 1 : 0) };
+    // 同一个落点不重复 setState：dragover 每秒能来几十次，白重渲染会拖住拖动本身
+    setDropTarget((prev) =>
+      prev && prev.phase === next.phase && prev.index === next.index ? prev : next
+    );
+  };
+
+  /** 段容器上的 dragover：接住段内空白 / 空段，落点算段尾 */
+  const overSection = (e: React.DragEvent, phase: BrickPhase, count: number) => {
+    if (!dragFrom) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'move';
+    setDropTarget((prev) =>
+      prev && prev.phase === phase && prev.index === count ? prev : { phase, index: count }
+    );
+  };
+
+  /** 只有段容器接 drop：行上的 drop 会冒泡到这里，落点已经由 dragover 算好了 */
+  const dropOnSection = (e: React.DragEvent) => {
+    e.preventDefault();
+    if (!dragFrom || !dropTarget) return;
+    applyMove(dragFrom, dropTarget);
+    setDragFrom(null);
+    setDropTarget(null);
+  };
+
+  const endDrag = () => {
+    setDragFrom(null);
+    setDropTarget(null);
   };
 
   const clearAll = () => {
@@ -504,9 +573,29 @@ export default function ApiBricksPanel(props: Props) {
     const remove = (i: number) => {
       setter(list.filter((_, k) => k !== i));
     };
+    /**
+     * 插入指示线：画在第 i 行**前面**；i === list.length 时就是列表末尾的那条。
+     * 线本身只有 2px 高 + 1px 外边距，塞进行之间不会把下面的内容挤得跳一下。
+     */
+    const lineAt = (i: number) =>
+      dragFrom && dropTarget && dropTarget.phase === phaseOf && dropTarget.index === i ? (
+        <div className="brick-drop-line" />
+      ) : null;
 
     return (
-      <div className="codegen-source" style={{ gap: 4 }}>
+      <div
+        className={
+          'codegen-source' + (dropTarget && dropTarget.phase === phaseOf ? ' brick-drop-zone' : '')
+        }
+        style={{ gap: 4 }}
+        /*
+         * 段容器只接 drop，不接 dragover：dragover 挂在「列表区」和「空态区」上。
+         * 因为段标题那一行也在段容器里，如果 dragover 挂在这一层，
+         * 光标从行上飘到标题（拖到一半手抖）就会把落点算成「段尾」，指示线跳到最后一条下面。
+         * drop 留在这一层是为了「松手时落在段内任意位置都算数」，落点沿用上一次 dragover 算出来的。
+         */
+        onDrop={dropOnSection}
+      >
         <div className="codegen-label" style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <span>
             {label + '（' + list.length + '）'}
@@ -528,86 +617,100 @@ export default function ApiBricksPanel(props: Props) {
             title={addPhase === phaseOf ? '当前往这一段加步骤' : '点这里，之后点的积木会加到这一段'}
             style={{ fontSize: 11, height: 20, padding: '0 6px' }}
           >
-            {addPhase === phaseOf ? '✓ 往这里加' : '+ 往这里加'}
+            {addPhase === phaseOf ? '✓ 添加到这一段' : '+ 添加到此段'}
           </Button>
         </div>
         {list.length ? (
-          <div style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}>
+          <div
+            style={{ flex: 1, overflowY: 'auto', minHeight: 0 }}
+            onDragOver={(e) => overSection(e, phaseOf, list.length)}
+          >
             {list.map((st, i) => (
-              <div
-                key={st.key}
-                onClick={() => openEdit(st, i, phaseOf)}
-                title="点击修改参数"
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 4,
-                  padding: '3px 4px',
-                  borderRadius: 6,
-                  cursor: 'pointer',
-                  border: '1px solid transparent'
-                }}
-              >
-                <span className="muted" style={{ fontSize: 11, width: 16 }}>
-                  {i + 1}.
-                </span>
-                <span
+              <React.Fragment key={st.key}>
+                {lineAt(i)}
+                <div
+                  draggable
+                  onDragStart={(e) => beginDrag(e, phaseOf, i)}
+                  onDragOver={(e) => overRow(e, phaseOf, i)}
+                  onDragEnd={endDrag}
+                  onClick={() => openEdit(st, i, phaseOf)}
+                  title="点击修改参数；按住可拖动排序"
                   style={{
-                    flex: 1,
-                    minWidth: 0,
-                    fontSize: 12,
-                    overflow: 'hidden',
-                    textOverflow: 'ellipsis',
-                    whiteSpace: 'nowrap'
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 4,
+                    padding: '3px 4px',
+                    borderRadius: 6,
+                    cursor: 'grab',
+                    opacity: dragFrom && dragFrom.key === st.key ? 0.45 : 1,
+                    border: '1px solid transparent'
                   }}
                 >
-                  {summarizeStep(st)}
-                </span>
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<ArrowUpOutlined />}
-                  disabled={i === 0}
-                  aria-label={'上移第 ' + (i + 1) + ' 步'}
-                  title="上移"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    move(i, -1);
-                  }}
-                />
-                <Button
-                  size="small"
-                  type="text"
-                  icon={<ArrowDownOutlined />}
-                  disabled={i === list.length - 1}
-                  aria-label={'下移第 ' + (i + 1) + ' 步'}
-                  title="下移"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    move(i, 1);
-                  }}
-                />
-                <Button
-                  size="small"
-                  type="text"
-                  danger
-                  icon={<DeleteOutlined />}
-                  aria-label={'删除第 ' + (i + 1) + ' 步'}
-                  title="删除"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    remove(i);
-                  }}
-                />
-              </div>
+                  <span className="muted" style={{ fontSize: 11, width: 16 }}>
+                    {i + 1}.
+                  </span>
+                  <span
+                    style={{
+                      flex: 1,
+                      minWidth: 0,
+                      fontSize: 12,
+                      overflow: 'hidden',
+                      textOverflow: 'ellipsis',
+                      whiteSpace: 'nowrap'
+                    }}
+                  >
+                    {summarizeStep(st)}
+                  </span>
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<ArrowUpOutlined />}
+                    disabled={i === 0}
+                    aria-label={'上移第 ' + (i + 1) + ' 步'}
+                    title="上移"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      move(i, -1);
+                    }}
+                  />
+                  <Button
+                    size="small"
+                    type="text"
+                    icon={<ArrowDownOutlined />}
+                    disabled={i === list.length - 1}
+                    aria-label={'下移第 ' + (i + 1) + ' 步'}
+                    title="下移"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      move(i, 1);
+                    }}
+                  />
+                  <Button
+                    size="small"
+                    type="text"
+                    danger
+                    icon={<DeleteOutlined />}
+                    aria-label={'删除第 ' + (i + 1) + ' 步'}
+                    title="删除"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      remove(i);
+                    }}
+                  />
+                </div>
+              </React.Fragment>
             ))}
+            {lineAt(list.length)}
           </div>
         ) : (
-          <Empty
-            description="点左边积木加一步"
-            image={Empty.PRESENTED_IMAGE_SIMPLE}
-            style={{ marginTop: 12 }}
-          />
+          /* 空段也要能接住拖动（新用户第一次拖多半拖进一个空段） */
+          <div style={{ flex: 1, minHeight: 0 }} onDragOver={(e) => overSection(e, phaseOf, 0)}>
+            <Empty
+              description="点左边积木加一步"
+              image={Empty.PRESENTED_IMAGE_SIMPLE}
+              style={{ marginTop: 12 }}
+            />
+          </div>
         )}
       </div>
     );

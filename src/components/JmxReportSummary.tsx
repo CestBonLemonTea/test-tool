@@ -15,6 +15,28 @@ import { Table, Tag, Alert } from 'antd';
  * 数据来自主进程 electron/jtl.js 的 parseReportDir，字段：
  * samples / fails / errRate / tps / durationS / concurrency / p90 / p95 / p99 / labels[] / warnings[]
  */
+/**
+ * 指标胶囊（v0.81）
+ *
+ * 为什么要换掉「左标签列 + 右值」的网格：标签列固定 76px，「P90 / P95 / P99」这种长标签
+ * 只能挤成「P90 / P95 /」+「P99」，右边「13 ms / 20 ms / 30 ms」再折一行 —— 六格高度参差，
+ * 圈出来那一块最难看的就是它。现在一指标一枚胶囊、整枚 nowrap，容器 flex-wrap 自己决定换行。
+ *
+ * 颜色只在「要不要注意」上有意义，不做纯装饰，所以只有四种：
+ *   neutral 灰  —— 中性规模/过程信息（样本、时长、并发）
+ *   primary 紫  —— 压测吞吐（TPS，主指标，跟主题色走）
+ *   danger 红 / success 绿 —— 错误率：有错是红，零错是绿（这是整块里唯一真正的「好/坏」判断）
+ *   latency 青蓝 —— 延迟分位（P90/P95/P99 是一类东西，同一色，和前面几枚区分开）
+ */
+type MetricTone = 'neutral' | 'primary' | 'danger' | 'success' | 'latency';
+
+const pill = (tone: MetricTone, name: string, value: React.ReactNode) => (
+  <span className={'metric-pill tone-' + tone} key={name}>
+    <span className="metric-pill-k">{name}</span>
+    <b>{value}</b>
+  </span>
+);
+
 export const fmtMs = (v: any) => (v === null || v === undefined || v === '' ? '—' : `${Math.round(Number(v))} ms`);
 export const fmtNum = (v: any, digits = 1) =>
   v === null || v === undefined || v === '' ? '—' : Number(v).toFixed(digits).replace(/\.0+$/, '');
@@ -50,37 +72,22 @@ export default function JmxReportSummary({
   return (
     <div className="jmx-report">
       <div className="report-metrics">
-        <div>
-          <span className="muted">样本</span>
-          <b>{report.samples}</b>
-        </div>
-        <div>
-          <span className="muted">错误</span>
-          <b style={{ color: report.fails ? '#e5534b' : undefined }}>
-            {report.fails}（{fmtNum(report.errRate, 2)}%）
-          </b>
-        </div>
-        <div>
-          {/* 这个标签的最终叫法要等主进程那边把口径写完（并发/线程数、TPS/吞吐）再定，
-              这里先不改取值，只留个记号别让人以为已经定稿了 */}
-          <span className="muted">TPS</span>
-          <b>{fmtNum(report.tps)}</b>
-        </div>
-        <div>
-          <span className="muted">时长</span>
-          <b>{report.durationS ? fmtNum(report.durationS) + 's' : '—'}</b>
-        </div>
-        <div>
-          {/* 同上：并发到底是「线程数」还是「最高并发请求」，等主进程口径定稿后再改名 */}
-          <span className="muted">并发</span>
-          <b>{report.concurrency || '—'}</b>
-        </div>
-        <div>
-          <span className="muted">P90 / P95 / P99</span>
-          <b>
-            {fmtMs(report.p90)} / {fmtMs(report.p95)} / {fmtMs(report.p99)}
-          </b>
-        </div>
+        {pill('neutral', '样本', report.samples ?? '—')}
+        {/* 唯一的「好/坏」判断：有失败是红，零失败给绿 —— 别只在坏的时候上色，
+            否则「没有颜色」既可能是好也可能只是没数据，看的人要自己算 */}
+        {pill(report.fails ? 'danger' : 'success', '错误', `${report.fails || 0}（${fmtNum(report.errRate, 2)}%）`)}
+        {/*
+          「TPS」这个标签的最终叫法要等主进程那边把口径写完（并发/线程数、TPS/吞吐）再定，
+          这里先不改取值，只留个记号别让人以为已经定稿了。
+        */}
+        {pill('primary', 'TPS', fmtNum(report.tps))}
+        {pill('neutral', '时长', report.durationS ? fmtNum(report.durationS) + 's' : '—')}
+        {/* 同上：并发到底是「线程数」还是「最高并发请求」，等主进程口径定稿后再改名 */}
+        {pill('neutral', '并发', report.concurrency || '—')}
+        {/* 分位拆成三枚，不再挤成「13 ms / 20 ms / 30 ms」一行折两行 */}
+        {pill('latency', 'P90', fmtMs(report.p90))}
+        {pill('latency', 'P95', fmtMs(report.p95))}
+        {pill('latency', 'P99', fmtMs(report.p99))}
       </div>
 
       {labels.length ? (
