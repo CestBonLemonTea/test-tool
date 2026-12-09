@@ -49,6 +49,10 @@
  * guard 取值：
  *   'seed'          —— *:scan 的 root，走 acceptScanRoot（校验 + 记成本会话可信根）
  *   'assertPathIn'  —— 单文件/单目录入参，handler 里必须有一处 assertPathIn(...)
+ *   'trustedRead'   —— 只读解析目录，handler 里必须有一处 assertReadablePath(...)：
+ *                      比 assertPathIn 多认「库里已归档的 reportDir」（重启后仍能解析），
+ *                      盘符根 / 系统目录 / 越界路径照样拒绝。**写通道不许用这一档**
+ *                      （写放宽 = 被改过的库能让主进程往任意目录落文件）
  *   'dialog'        —— 路径只来自 dialog，渲染进程塞不进来（只记不校验）
  *   'updater'       —— 校验在 electron/updater.js 内部（下载目录 + sha512）
  *   'none'          —— 目前没有守卫（历史遗留 / 有意为之，note 写明原因）
@@ -65,7 +69,7 @@ const PATH_PARAM_CHANNELS = [
   { channel: 'report:scan', param: 'root', guard: 'seed', note: '压测报告根扫描' },
   { channel: 'projects:scan', param: 'root', guard: 'seed', note: '代码项目扫描' },
 
-  /* ---- 单文件 / 单目录入参：assertPathIn ---- */
+  /* ---- 单文件 / 单目录入参：assertPathIn（写） / trustedRead（只读解析） ---- */
   { channel: 'kb:openFile', param: 'file', guard: 'assertPathIn' },
   { channel: 'kb:reveal', param: 'file', guard: 'assertPathIn' },
   { channel: 'notes:openFile', param: 'file', guard: 'assertPathIn' },
@@ -80,12 +84,18 @@ const PATH_PARAM_CHANNELS = [
   { channel: 'jmx:openFile', param: 'file', guard: 'assertPathIn' },
   { channel: 'jmx:reveal', param: 'file', guard: 'assertPathIn' },
   { channel: 'jmx:openGui', param: 'file', guard: 'assertPathIn', note: '交给 launchJmeter 前先过白名单' },
+  {
+    channel: 'jmx:run',
+    param: 'file',
+    guard: 'assertPathIn',
+    note: '命令行压测：会被 jmeter.bat 当脚本执行，必须先过白名单（jmeter-run.js）'
+  },
   { channel: 'jmxgen:save', param: 'dir', guard: 'assertPathIn', note: '往 dir 写 .jmx' },
   { channel: 'codegen:save', param: 'dir', guard: 'assertPathIn', note: '往 dir 写骨架代码' },
-  { channel: 'report:parse', param: 'dir', guard: 'assertPathIn' },
-  { channel: 'allure:parse', param: 'dir', guard: 'assertPathIn' },
-  { channel: 'allure:flaky', param: 'dirs', guard: 'assertPathIn', note: '任一越界整单拒绝' },
-  { channel: 'allure:archive', param: 'dir', guard: 'assertPathIn' },
+  { channel: 'report:parse', param: 'dir', guard: 'trustedRead', note: '只读解析；历史 reportDir 重启后要能开，见 sharedHelpers.assertReadablePath' },
+  { channel: 'allure:parse', param: 'dir', guard: 'trustedRead', note: '只读解析；同上' },
+  { channel: 'allure:flaky', param: 'dirs', guard: 'trustedRead', note: '任一越界整单拒绝；只读' },
+  { channel: 'allure:archive', param: 'dir', guard: 'trustedRead', note: '只读报告目录 + 写数据库记录（不往用户目录落文件）' },
   { channel: 'codescan:coverage', param: 'root', guard: 'assertPathIn' },
   { channel: 'codescan:hardcoded', param: 'root', guard: 'assertPathIn' },
   { channel: 'codescan:deps', param: 'root', guard: 'assertPathIn' },

@@ -9,9 +9,15 @@
  *
  * 接入方式（ReportPage 工具条那一行 Space 里加一行）：
  *
- *   <AllureArchive dir={dir} summary={summary} onNavigate={onNavigate} />
+ *   <AllureArchive dir={dir} summary={summary} ready={resultIsCurrent} onNavigate={onNavigate} />
  *
  * 其中 onNavigate 由 App.tsx 传进 ReportPage（和 v0.45 的 JmxPage / ScriptGenPage 一致）。
+ *
+ * ready 为什么必须传：summary 永远来自「最近一次**成功**的解析」，而 dir 是下拉里
+ * 当前选中的目录 —— 用户把下拉切到一个解析失败 / 还没解析的目录后，两者就对不上了。
+ * 主进程 allure:archive **优先采用前端传来的 passCount**（缺了才回落到自己解析的统计），
+ * 所以「新目录名 + 旧统计」会原样落库，脏数据还看不出来。按钮必须由「这份结果是不是
+ * 当前目录的」门禁，而不是「有没有结果」。
  */
 import React, { useMemo, useState } from 'react';
 import { Alert, Button, Input, Modal, Select, Space } from 'antd';
@@ -35,6 +41,12 @@ type Props = {
   dir: string;
   /** allure:parse 返回的 summary（total / passed / failed / broken / skipped / duration） */
   summary: any;
+  /**
+   * 这份 summary 是不是**当前 dir** 解析出来的（ReportPage 的 resultIsCurrent）。
+   * false = 下拉已经换了目录但新目录还没解析成功，此时 summary 属于旧目录：
+   * 允许归档就会把旧统计写到新目录名下（P0，主进程会优先采信前端传的 passCount）。
+   */
+  ready: boolean;
   /** 页面互跳：归档成功后的「去『测试执行』页查看」 */
   onNavigate?: OnNavigate;
 };
@@ -63,7 +75,7 @@ function fmtMs(n: number): string {
   return `${Math.floor(n / 60000)}m${Math.round((n % 60000) / 1000)}s`;
 }
 
-export default function AllureArchive({ dir, summary, onNavigate }: Props) {
+export default function AllureArchive({ dir, summary, ready, onNavigate }: Props) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState('');
@@ -87,9 +99,20 @@ export default function AllureArchive({ dir, summary, onNavigate }: Props) {
     return { total, passed, failed, skipped, duration: Number(s.duration) || 0 };
   }, [summary]);
 
-  const canArchive = !!dir && counts.total > 0;
+  /**
+   * 三个条件缺一不可：
+   *   dir      —— 有目录可写进记录；
+   *   ready    —— 这份 summary 属于当前 dir（见 Props.ready 的注释）；
+   *   total>0  —— 空报告归档进流水账没有意义。
+   */
+  const canArchive = !!dir && ready && counts.total > 0;
 
   const openModal = () => {
+    // 先解释「为什么不能点」：只给一个灰按钮，用户会以为是软件坏了
+    if (!ready) {
+      toast('当前目录还没解析出结果：先点「解析」，别把上一份报告的统计写到这个目录名下', 'warning');
+      return;
+    }
     if (!canArchive) {
       toast('先解析出一份 Allure 报告再归档', 'warning');
       return;
@@ -146,7 +169,13 @@ export default function AllureArchive({ dir, summary, onNavigate }: Props) {
         icon={<FileDoneOutlined />}
         onClick={openModal}
         disabled={!canArchive}
-        title={canArchive ? '把这次解析结果记进「测试执行」' : '先解析一份 Allure 报告'}
+        title={
+          canArchive
+            ? '把这次解析结果记进「测试执行」'
+            : ready
+              ? '先解析一份 Allure 报告'
+              : '当前目录还没解析出结果 —— 先点「解析」'
+        }
       >
         归档到执行记录
       </Button>

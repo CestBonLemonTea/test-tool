@@ -12,7 +12,8 @@ import {
   AimOutlined,
   CopyOutlined,
   RightOutlined,
-  DownOutlined
+  DownOutlined,
+  FileTextOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
@@ -23,6 +24,7 @@ import LoadingRows from '../components/states/LoadingRows';
 import StepsList, { AllureStep, StepSummary } from '../components/StepsList';
 import AllureArchive from '../components/AllureArchive';
 import CodeBlock from '../components/CodeBlock';
+import JmxReportSummary from '../components/JmxReportSummary';
 import { useAllureHandoff } from '../features/allure/handoff';
 import { TOOLS } from '../../shared/collections';
 import { DIALOG_W } from '../dialogWidth';
@@ -37,6 +39,22 @@ const TOOL = TOOLS.find((t: any) => t.key === 'report') || {
   name: '报告分析',
   desc: 'Allure 失败聚类 + Flaky 追踪'
 };
+
+/**
+ * 从 [{ dir, at }] 里挑「最近的 2 个」目录，at = 该目录报告里最后一个用例的结束时间。
+ *
+ * 抽成模块级纯函数是为了能被直接测（scripts/test-report-page.cjs 抠源码跑）：
+ * 「取最近两个」这件事一旦退回成「取前两个」，用户的 flaky 结论就悄悄变成拿两个
+ * 不相干的跑批在比 —— 这种错在界面上完全看不出来，只能靠测试钉住排序。
+ * 排序用 b.at - a.at（降序）；at 相同靠原顺序保持稳定，至少不会乱跳。
+ */
+function pickRecentDirs(entries: { dir: string; at: number }[]): string[] {
+  return entries
+    .slice()
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 2)
+    .map((e) => e.dir);
+}
 
 type Test = {
   id: string;
@@ -259,6 +277,23 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
   const parseSeq = useRef(0);
 
   /**
+   * 压测报告模式（v0.80.1）。
+   *
+   * 背景：压测脚本页跑完，点「查看测试报告」跳的就是这一页 —— 但这一页原本只认
+   * allure-results，压测目录（result.jtl / statistics.json）会被判解析失败。
+   * 现在两种报告共用一个页面：mode 决定渲染哪一套，解析路径各走各的 IPC。
+   *
+   * 为什么不新开一个页面：侧栏「自动化」组里已经有「报告分析」这一格，
+   * 再加一个「压测报告」等于让用户自己记住「哪份报告该去哪儿看」——
+   * 而这件事平台是能从目录内容判断出来的。
+   */
+  const [mode, setMode] = useState<'allure' | 'jmeter'>('allure');
+  /** 压测跑批清单（报告根目录下扫出来的目录） */
+  const [jmxReports, setJmxReports] = useState<any[]>([]);
+  /** 当前压测报告：dir + 解析结果 + 失败说明（失败不清屏，同 allure 那套） */
+  const [jmx, setJmx] = useState<{ dir: string; data: any; error: string }>({ dir: '', data: null, error: '' });
+
+  /**
    * 解析结果（三态 + 失败不清屏）：见文件上方 ParseSlot 的注释。
    * tests / summary / clusters 都从这一个槽派生，避免出现「tests 换了、summary 没换」的半更新。
    */
@@ -293,9 +328,19 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
     scanSeq.current = seq;
     setScanning(true);
     try {
-      const res = await api.allureScan();
+      /**
+       * 两路一起扫：allure-results 目录 + 压测跑批目录（v0.80.1）。
+       * 压测那路单独 catch 掉：报告目录没配 / 没权限是常态，
+       * 不该让「Allure 报告还看得好好的」这个页面整片报错。
+       */
+      const [res, jm] = await Promise.all([
+        api.allureScan(),
+        api.reportScan().catch(() => null as any)
+      ]);
       // 期间又点了一次扫描：这份结果作废，别去覆盖新的一次
       if (seq !== scanSeq.current) return;
+      const runs = (jm && jm.reports) || [];
+      setJmxReports(runs);
       if (!res.ok) {
         toast(res.message || '扫描失败', 'warning');
         setDirs([]);
@@ -303,7 +348,7 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
       }
       setDirs(res.dirs || []);
       if (res.dirs && res.dirs.length) setDir((cur: string) => cur || res.dirs[0]);
-      toast(`找到 ${(res.dirs || []).length} 个 allure-results`);
+      toast(`找到 ${(res.dirs || []).length} 个 allure-results、${runs.length} 个压测跑批`);
     } catch (e: any) {
       if (seq !== scanSeq.current) return;
       toast('扫描失败：' + (e && e.message ? e.message : e), 'error');
@@ -317,19 +362,71 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
    * 交接槽：测试执行页点「关联报告」时，把 reportDir 放进来。
    * 这里挂载时取一次（取完即清空），自动设目录 + 解析。
    */
-  useAllureHandoff((d: string) => {
+  useAllureHandoff((d: string, _from?: string, kind?: 'allure' | 'jmeter') => {
     setDir(d);
     setDirs((prev: string[]) => (prev.includes(d) ? prev : prev.concat([d])));
-    doParse(d);
+    doParse(d, kind || 'allure');
   });
 
-  /* ---------- 解析 ---------- */
-  const doParse = async (d?: string) => {
-    const target = d || dir;
+  /**
+   * 压测报告解析（v0.80.1）：走 electron/jtl.js 的 parseReportDir。
+   * 失败不清屏（和 allure 一样）：一次解析失败不该把用户正在看的那份报告丢掉。
+   */
+  const doParseJmx = async (target: string) => {
     if (!target) {
-      toast('先选一个 allure-results 目录', 'warning');
+      toast('先选一个压测报告目录', 'warning');
       return;
     }
+    const seq = parseSeq.current + 1;
+    parseSeq.current = seq;
+    setParsing(true);
+    setMode('jmeter');
+    try {
+      /**
+       * 先扫一次再解析：`report:parse` 只认白名单目录，而白名单是 `report:scan` 顺手登记的。
+       * 「压测脚本页跑完直接跳过来」这条路上没人扫过，不补这一步会稳定报「目录不在允许范围内」。
+       * 扫描结果顺手刷新下拉列表 —— 刚跑完的那批正好能出现在这里。
+       */
+      const scanned = await api.reportScan().catch(() => null as any);
+      if (seq !== parseSeq.current) return;
+      if (scanned && scanned.reports) setJmxReports(scanned.reports);
+      const res = await api.reportParse(target);
+      if (seq !== parseSeq.current) return;
+      if (!res || !res.ok) {
+        const msg = (res && res.message) || '解析失败';
+        toast(msg, 'error');
+        setJmx((prev) => ({ dir: target, data: prev.dir === target ? prev.data : null, error: msg }));
+        return;
+      }
+      setJmx({ dir: target, data: res.report, error: '' });
+    } catch (e: any) {
+      if (seq !== parseSeq.current) return;
+      const msg = '解析失败：' + (e && e.message ? e.message : e);
+      toast(msg, 'error');
+      setJmx((prev) => ({ dir: target, data: prev.dir === target ? prev.data : null, error: msg }));
+    } finally {
+      if (seq === parseSeq.current) setParsing(false);
+    }
+  };
+
+  /* ---------- 解析 ---------- */
+  const doParse = async (d?: string, kind?: 'allure' | 'jmeter') => {
+    const target = d || dir;
+    if (!target) {
+      toast('先选一个报告目录', 'warning');
+      return;
+    }
+    /**
+     * 报告类型：调用方说了算（交接过来的 kind）→ 其次看它是不是扫描出来的压测跑批 → 兜底 allure。
+     * 不靠「先试压测、失败再试 allure」来探测：那是两次 IPC + 一条假报错，
+     * 而目录来源本来就是已知的。
+     */
+    const k = kind || (jmxReports.some((r: any) => r.dir === target) ? 'jmeter' : 'allure');
+    if (k === 'jmeter') {
+      await doParseJmx(target);
+      return;
+    }
+    setMode('allure');
     const seq = parseSeq.current + 1;
     parseSeq.current = seq;
     setParsing(true);
@@ -491,7 +588,7 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
    * useDirs：空状态里的「自动挑两次结果比对」用它 —— 那种情况下 flakyDirs 还没选，
    * 不能只靠 state（setState 之后本函数读到的是旧值）。
    */
-  const doFlaky = async (useDirs?: string[]) => {
+  const doFlaky = async (useDirs?: string[], note?: string) => {
     const picked = useDirs && useDirs.length ? useDirs : flakyDirs;
     if (picked.length < 2) {
       toast('至少选 2 次执行记录才能比对', 'warning');
@@ -506,7 +603,8 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
       }
       setFlaky(res.flaky || []);
       setView('flaky');
-      toast(`比对 ${res.runs} 次执行，发现 ${(res.flaky || []).length} 个不稳定用例`);
+      // note：自动比对时把这俩目录名带上，用户得能核对「你说的最近是哪两个」
+      toast(`比对 ${res.runs} 次执行${note ? '（' + note + '）' : ''}，发现 ${(res.flaky || []).length} 个不稳定用例`);
     } catch (e: any) {
       toast('比对失败：' + (e && e.message ? e.message : e), 'error');
     } finally {
@@ -514,15 +612,51 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
     }
   };
 
-  /** 空态里的下一步：拿扫描到的前两个目录直接比对（不用先去下拉里一个个点） */
-  const doFlakyAuto = () => {
+  /**
+   * 空态里的下一步：挑**最近两个**目录直接比对（不用先去下拉里一个个点）。
+   *
+   * 为什么不能像老代码那样 dirs.slice(0, 2)：dirs 是扫描顺序（主进程 walk 目录的顺序），
+   * 跟「同一场景的前后两轮」没任何关系 —— 扫到的前两个完全可能是两个不相干的跑批，
+   * 比出来的 flaky 是拿苹果比橘子。
+   *
+   * 这里按报告里最后一个用例的结束时间（tests[].stop 的最大值）挑最近两个：
+   * 比目录 mtime 更贴题（mtime 会被拷贝/解压/同步重置，"最近写入"不等于"最近执行"）。
+   * 代价：得先解析每个候选目录才拿得到时间（allure:scan 只回目录名，不带 mtime），
+   * 所以这条路径放在用户点击之后跑，并给按钮挂 loading。
+   */
+  const doFlakyAuto = async () => {
     if (dirs.length < 2) {
       toast('只找到 ' + dirs.length + ' 个 allure-results：先「扫描」项目或手动选目录', 'warning');
       return;
     }
-    const picked = dirs.slice(0, 2);
-    setFlakyDirs(picked);
-    void doFlaky(picked);
+    setFlakyBusy(true);
+    try {
+      const entries: { dir: string; at: number }[] = [];
+      let bad = 0;
+      // 串行解析：并发打满主进程会同时读几十个 result 目录，机械盘上反而更慢，也让"取消"没法收场
+      for (const d of dirs) {
+        try {
+          const r: any = await api.allureParse(d);
+          if (!r || !r.ok) {
+            bad++;
+            continue;
+          }
+          const at = (r.tests || []).reduce((m: number, t: any) => Math.max(m, Number(t.stop) || 0), 0);
+          entries.push({ dir: d, at });
+        } catch (e) {
+          bad++;
+        }
+      }
+      const picked = pickRecentDirs(entries);
+      if (picked.length < 2) {
+        toast(`只有 ${picked.length} 个目录能解析出结果${bad ? `（${bad} 个解析失败）` : ''}，凑不齐 2 次执行`, 'warning');
+        return;
+      }
+      setFlakyDirs(picked);
+      await doFlaky(picked, '最近扫描的 2 个目录：' + picked.join('、'));
+    } finally {
+      setFlakyBusy(false);
+    }
   };
 
   /* ---------- 过滤后的用例 ---------- */
@@ -564,20 +698,46 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
       {/* 页头（U1）：改造前这 5 个页面的根节点直接是工具条，没有任何标题 */}
       <PageHeader title={TOOL.name} desc={TOOL.desc} />
 
-      {/* 顶部：目录选择 */}
+      {/* 顶部：目录选择（Allure 与压测共用同一个下拉，按来源分组） */}
       <div className="report-bar">
         <Space size={8} wrap>
-          <span className="muted">allure-results</span>
+          <span className="muted">报告目录</span>
           <Select
             size="small"
-            style={{ width: 380 }}
-            value={dir}
+            style={{ width: 420 }}
+            /*
+             * 别直接传 value={dir}：dir 初值是空串，antd 会把「''」当成「已经选了一个空值」，
+             * 于是 placeholder 永远不显示，首屏看着像坏了（踩坑 #6，同 JmxPage.tsx:220）。
+             * 传 undefined 才是「真的没选」。
+             */
+            value={dir || undefined}
             onChange={(v) => {
               setDir(v);
               doParse(v);
             }}
-            placeholder={dirs.length ? '选一个目录' : '点「扫描」或「选目录」'}
-            options={dirs.map((d) => ({ value: d, label: d }))}
+            placeholder={dirs.length || jmxReports.length ? '选一个目录' : '点「扫描」或「选目录」'}
+            showSearch
+            optionFilterProp="label"
+            /*
+             * 分组是必要的：两边的目录长得都像路径，混在一列里用户分不清哪个是压测跑批。
+             * 组名里保留「allure-results」字样 —— 老用户是靠这个词认位置的。
+             */
+            options={[
+              ...(jmxReports.length
+                ? [
+                    {
+                      label: '压测跑批（JMeter）',
+                      options: jmxReports.map((r: any) => ({
+                        value: r.dir,
+                        label: `${r.name || r.dir}${r.samples ? ` · ${r.samples} 样本` : ''}`
+                      }))
+                    }
+                  ]
+                : []),
+              ...(dirs.length
+                ? [{ label: 'allure-results', options: dirs.map((d) => ({ value: d, label: d })) }]
+                : [])
+            ]}
           />
           <Button size="small" icon={<ReloadOutlined />} onClick={doScan} loading={scanning}>
             扫描
@@ -595,17 +755,108 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
           >
             解析
           </Button>
-          {/* 归档到「测试执行」——对齐压测那个 ImportReportModal */}
-          <AllureArchive dir={dir} summary={summary} onNavigate={onNavigate} />
+          {/*
+            归档到「测试执行」——对齐压测那个 ImportReportModal（只对 Allure 报告有意义）。
+            ready 传 resultIsCurrent：summary 永远是「最近一次成功解析」的，而 dir 是下拉里当前选中的，
+            两者可能对不上（换到解析失败的目录）。不门禁的话点下去 = 新目录名 + 旧统计，
+            而主进程优先采用前端传的 passCount → 脏数据直接落库（P0）。
+          */}
+          {mode === 'allure' ? <AllureArchive dir={dir} summary={summary} ready={resultIsCurrent} onNavigate={onNavigate} /> : null}
         </Space>
       </div>
+
+      {/*
+        压测报告（v0.80.1）：压测脚本页跑完点「查看测试报告」就落在这里。
+        指标 + 按接口统计表和「导入压测报告」弹窗里的那份是同一个组件（JmxReportSummary）。
+      */}
+      {mode === 'jmeter' ? (
+        <div className="report-jmx">
+          {jmx.data ? (
+            <>
+              <div className="report-jmx-head">
+                <div>
+                  <div className="report-jmx-title">{jmx.data.name || '压测跑批'}</div>
+                  <div className="muted" style={{ fontSize: 12 }}>
+                    {jmx.dir}
+                  </div>
+                </div>
+                <Space size={8}>
+                  {/*
+                    主次（P1）：这三个按钮里「打开 HTML 报告」才是最权威的出口 ——
+                    时间序列、错误分类、APDEX 这些本页没有的视图都在里面，
+                    所以它当主按钮；原文件目录是给熟手查 JSON 的后门，普通按钮；
+                    「重新解析」是重试动作，不是出口，降成文字链，不跟出口抢注意力。
+                  */}
+                  {jmx.data.files && jmx.data.files.htmlIndex ? (
+                    <Button
+                      size="small"
+                      type="primary"
+                      icon={<FileTextOutlined />}
+                      onClick={() => api.jmxOpenFile(jmx.data.files.htmlIndex)}
+                    >
+                      打开 HTML 报告
+                    </Button>
+                  ) : null}
+                  <Button size="small" icon={<FolderOpenOutlined />} onClick={() => api.jmxReveal(jmx.dir)}>
+                    打开原文件目录
+                  </Button>
+                  <Button size="small" type="link" onClick={() => doParseJmx(jmx.dir)} loading={parsing}>
+                    重新解析
+                  </Button>
+                </Space>
+              </div>
+              <JmxReportSummary report={jmx.data} />
+              <Alert
+                type="info"
+                showIcon
+                style={{ marginTop: 12 }}
+                message="这是 JMeter 自己跑出来的结果"
+                description={
+                  <div>
+                    <div>指标来自 result.jtl / statistics.json（和「导入压测报告」同一套解析，不是另算一份）。</div>
+                    <div style={{ marginTop: 4 }}>
+                      分位数按 JMeter 的取整规则计算，与 JMeter 自带的 HTML 报告同口径 ——
+                      同一份 jtl，两边数字应该对得上；对不上就是解析有问题，请反馈。
+                    </div>
+                  </div>
+                }
+              />
+            </>
+          ) : (
+            /* 失败不清屏：上一次解析成功的报告还在就继续显示，上面多一条错误说明 */
+            <StateEmpty
+              title={jmx.error ? '这份压测报告没解析出来' : '正在解析压测报告'}
+              desc={
+                jmx.error ||
+                '目录里要有 result.jtl 或 html-report/statistics.json —— JMeter 跑完默认就在跑批目录里'
+              }
+              action={
+                jmx.error ? (
+                  <Button size="small" onClick={() => doParseJmx(jmx.dir)}>
+                    再试一次
+                  </Button>
+                ) : undefined
+              }
+            />
+          )}
+          {jmx.error && jmx.data ? (
+            <Alert
+              type="error"
+              showIcon
+              style={{ marginTop: 10 }}
+              message="重新解析失败，下面是上一次成功的结果"
+              description={jmx.error}
+            />
+          ) : null}
+        </div>
+      ) : null}
 
       {/*
         三态顺序：解析中（骨架） → 失败态（带重试 + 详情） → 空态（带下一步） → 结果。
         判据是「有没有属于当前目录的本次结果」，不是「tests 数组空不空」——
         空数组 + 一次失败以前会被渲染成「还没有解析结果」，那是在替后端撒谎（其实是没读到）。
       */}
-      {showSkeleton ? (
+      {mode === 'jmeter' ? null : showSkeleton ? (
         <div className="report-empty">
           <LoadingRows rows={8} bordered={false} label="正在解析 allure-results" />
         </div>
@@ -1067,12 +1318,16 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
                   </div>
                 ))
               ) : (
-                /* 空态必须给出路：自动拿扫描到的前两个目录比一次，别让人自己去下拉里翻 */
+                /*
+                  空态必须给出路：自动挑**最近两个**目录比一次（按报告里的执行时间，不是扫描顺序），
+                  按钮文案写明"最近扫描的 2 个"，跟 doFlakyAuto 里实际取的口径一致 —— 别让
+                  用户以为比对的是列表里排最前面的两个。
+                */
                 <StateEmpty
                   kind="no-data"
                   object="比对结果"
                   desc="还没比对过：要 2 次以上不同时间的执行记录，才能看出同一条用例是不是时好时坏"
-                  action={{ label: '用前两次结果比对', onClick: doFlakyAuto }}
+                  action={{ label: '用最近扫描的 2 个目录比对', onClick: doFlakyAuto }}
                   secondary={{ label: '选目录', onClick: doPick }}
                 />
               )}

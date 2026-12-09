@@ -4,6 +4,7 @@ import { FolderOpenOutlined, ReloadOutlined, FileTextOutlined, CheckCircleOutlin
 import api from '../api';
 import { toast } from '../msg';
 import { DIALOG_W } from '../dialogWidth';
+import JmxReportSummary, { fmtMs, fmtNum } from './JmxReportSummary';
 
 type Props = {
   open: boolean;
@@ -11,10 +12,6 @@ type Props = {
   /** 用户确认导入：把解析结果交给上层去建 runs 记录 */
   onImport: (report: any) => void;
 };
-
-const fmtMs = (v: any) => (v === null || v === undefined || v === '' ? '—' : `${Math.round(Number(v))} ms`);
-const fmtNum = (v: any, digits = 1) =>
-  v === null || v === undefined || v === '' ? '—' : Number(v).toFixed(digits).replace(/\.0+$/, '');
 
 /**
  * 导入压测报告。
@@ -176,113 +173,10 @@ export default function ImportReportModal({ open, onClose, onImport }: Props) {
               showIcon
               icon={<CheckCircleOutlined />}
               message={`已解析：${picked.name || picked.dir}`}
-              description={
-                <div className="report-metrics">
-                  <div>
-                    <span className="muted">样本</span>
-                    <b>{picked.samples}</b>
-                  </div>
-                  <div>
-                    <span className="muted">错误</span>
-                    <b style={{ color: picked.fails ? '#e5534b' : undefined }}>
-                      {picked.fails}（{fmtNum(picked.errRate, 2)}%）
-                    </b>
-                  </div>
-                  <div>
-                    <span className="muted">TPS</span>
-                    <b>{fmtNum(picked.tps)}</b>
-                  </div>
-                  <div>
-                    <span className="muted">时长</span>
-                    <b>{picked.durationS ? fmtNum(picked.durationS) + 's' : '—'}</b>
-                  </div>
-                  <div>
-                    <span className="muted">并发</span>
-                    <b>{picked.concurrency || '—'}</b>
-                  </div>
-                  <div>
-                    <span className="muted">P90 / P95 / P99</span>
-                    <b>
-                      {fmtMs(picked.p90)} / {fmtMs(picked.p95)} / {fmtMs(picked.p99)}
-                    </b>
-                  </div>
-                </div>
-              }
             />
-
-            {picked.labels && picked.labels.length ? (
-              <>
-                <div className="report-labels-title">
-                  <span>按接口统计（错误率高的排前面）</span>
-                </div>
-                <Table
-                  style={{ marginTop: 6 }}
-                  size="small"
-                  rowKey="label"
-                  pagination={false}
-                  dataSource={[...picked.labels].sort((a: any, b: any) => {
-                    // 错误率降序；错误率相同则按 P95 降序（最慢的靠前）
-                    const ea = Number(a.errRate) || 0;
-                    const eb = Number(b.errRate) || 0;
-                    if (eb !== ea) return eb - ea;
-                    return (Number(b.p95) || 0) - (Number(a.p95) || 0);
-                  })}
-                  columns={[
-                    {
-                      title: '接口 / 采样器',
-                      dataIndex: 'label',
-                      ellipsis: true,
-                      render: (v: string, r: any) => {
-                        const bad = (Number(r.errRate) || 0) > 0;
-                        return (
-                          <span style={{ color: bad ? '#e5534b' : undefined }}>
-                            {v}
-                            {bad && Number(r.errRate) >= 50 ? (
-                              <Tag color="red" style={{ marginLeft: 6 }}>
-                                重点
-                              </Tag>
-                            ) : null}
-                          </span>
-                        );
-                      }
-                    },
-                    { title: '样本', dataIndex: 'samples', width: 80 },
-                    {
-                      title: '错误',
-                      dataIndex: 'fails',
-                      width: 70,
-                      render: (v: number) => (v ? <span style={{ color: '#e5534b' }}>{v}</span> : <span className="muted">0</span>)
-                    },
-                    {
-                      title: '错误率',
-                      dataIndex: 'errRate',
-                      width: 90,
-                      render: (v: any) => {
-                        const n = Number(v) || 0;
-                        if (!n) return <span className="muted">0%</span>;
-                        return (
-                          <b style={{ color: n >= 50 ? '#e5534b' : n >= 10 ? '#f5a623' : '#8a90a2' }}>
-                            {fmtNum(n, 2)}%
-                          </b>
-                        );
-                      }
-                    },
-                    { title: '平均', dataIndex: 'avg', width: 90, render: (v: any) => fmtMs(v) },
-                    { title: 'P95', dataIndex: 'p95', width: 90, render: (v: any) => fmtMs(v) }
-                  ]}
-                />
-              </>
-            ) : null}
-
-            {picked.warnings && picked.warnings.length ? (
-              <Alert
-                type="warning"
-                showIcon
-                style={{ marginTop: 10 }}
-                message="解析时有告警"
-                description={picked.warnings.join('；')}
-              />
-            ) : null}
+            {/* 指标网格 + 按接口统计表抽到 JmxReportSummary：报告分析页显示的是同一份东西，
+                抄两份的话改一处等于没改 */}
+            <JmxReportSummary report={picked} />
 
             <div className="muted" style={{ fontSize: 12, marginTop: 10 }}>
               确认后会新建一条「测试执行」记录（类型=压测），指标已填好，你补个结论就能保存。

@@ -11,6 +11,9 @@ const { acceptScanRoot } = require('../shared-helpers');
 function register(deps) {
   const { handle, dialog, getWindow, getSettings, saveSettings, assertUnlocked, assertPathIn, rememberPicked } = deps;
 
+  /** 解析入口的路径守卫：见 ipc-allure.js 同名变量（历史 reportDir 重启后要能解析） */
+  const assertReadablePath = typeof deps.assertReadablePath === 'function' ? deps.assertReadablePath : deps.assertPathIn;
+
   // ---- 压测报告导入（jtl / statistics.json）----
 
   /** 扫描报告根目录，列出所有可导入的跑批 */
@@ -45,15 +48,27 @@ function register(deps) {
     }
   });
 
-  /** 解析指定目录（扫描列表里点某一条时用） */
-  handle('report:parse', async (e, { dir } = {}) => {
+  /**
+   * 解析指定目录（扫描列表里点某一条时用）。
+   * jmxFile 可选：跑批输出目录通常不复制 jmx，而并发线程数和分位标签（pct1/2/3）
+   * 只有 jmx 里才有。给了就一并读，缺口径缺字段会降级但不会瞎编；不给就只看目录。
+   */
+  handle('report:parse', async (e, { dir, jmxFile } = {}) => {
     assertUnlocked();
     if (!dir) return { ok: false, message: '缺少目录' };
-    // 入参守卫：只解析白名单目录（report:scan 扫过的根会自动进白名单）
-    const bad = assertPathIn(String(dir));
+    // 入参守卫：只解析可信目录。report:scan 扫过的根进会话白名单，
+    // 库里 runs.reportDir 里已归档的目录也认 —— 否则重开软件点历史跑批必失败
+    const bad = assertReadablePath(String(dir));
     if (bad) return bad;
+    let jmxPath = '';
+    if (jmxFile) {
+      // jmx 走同一套可信路径守卫：解析时读它，等于把它的内容带进报告
+      const badJmx = assertReadablePath(String(jmxFile));
+      if (badJmx) return badJmx;
+      jmxPath = String(jmxFile);
+    }
     try {
-      return { ok: true, report: jtlReport.parseReportDir(String(dir)) };
+      return { ok: true, report: jtlReport.parseReportDir(String(dir), jmxPath ? { jmxFile: jmxPath } : undefined) };
     } catch (err) {
       return { ok: false, message: (err && err.message) || '解析失败' };
     }

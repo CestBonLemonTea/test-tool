@@ -813,6 +813,57 @@ const isTrashed = (id: string) => {
     return Object.assign(b, { found: 1, total: 1, visible: true });
   };
 
+  /* ---- 命令行压测的「假跑」：预览里不能真起 JMeter，但事件流程要能走一遍 ----
+   * 主进程那三个事件（jmx:run-output / phase / exit）在这里用定时器重放，
+   * 形状和 electron/jmeter-run.js 完全一致，前端代码在预览里也能调到真实分支。
+   */
+  const jmxRunListeners: { output: any[]; phase: any[]; exit: any[] } = { output: [], phase: [], exit: [] };
+  let jmxRunSeq = 0;
+  let jmxRunTimers: any[] = [];
+
+  /**
+   * 预览模式的「跑批目录」：真机上是 jmeter-run 在报告根下建出来的，
+   * 报告分析页的 `report:scan` 能扫到它。预览里没有真文件系统，
+   * 就把跑过的目录记在内存里，扫描时一起吐出来 —— 否则「跑完点查看测试报告」
+   * 这条链在预览里永远断在「预览模式只认识内置的那条」，没法验收。
+   */
+  const mockRunDirs: string[] = [];
+  const mockRunReports = () =>
+    mockRunDirs.map((dir, i) =>
+      Object.assign({}, MOCK_REPORTS[0], {
+        dir,
+        name: dir.replace(/^.*[\\/]/, ''),
+        mtime: Date.now() - i * 1000,
+        samples: 120,
+        fails: 3,
+        errRate: 2.5,
+        tps: 41.2,
+        durationS: 24,
+        concurrency: 10,
+        avg: 118,
+        min: 62,
+        max: 420,
+        p50: 110,
+        p90: 180,
+        p95: 240,
+        p99: 380,
+        labels: [{ label: 'POST /api/v1/user/login', samples: 120, fails: 3, errRate: 2.5, avg: 118, p95: 240 }],
+        warnings: [],
+        files: { jtl: dir + '\\result.jtl', statistics: '', htmlIndex: dir + '\\html-report\\index.html' }
+      })
+    );
+
+  const jmxRunEmit = (kind: 'output' | 'phase' | 'exit', payload: any) => {
+    const list = jmxRunListeners[kind].slice();
+    list.forEach((cb) => {
+      try {
+        cb(payload);
+      } catch (e) {
+        /* 订阅方自己炸了不该影响别的订阅方 */
+      }
+    });
+  };
+
   const api = {
     init: async () => ({
       locked,
@@ -2325,6 +2376,130 @@ const isTrashed = (id: string) => {
     jmxPickDir: async () => ({ ok: false, message: '预览模式请直接编辑输入框' }),
     jmxPickJmeter: async () => ({ ok: false, message: '预览模式请直接编辑输入框' }),
 
+    /* ---- 命令行压测（mock）：演一遍「准备 → 压测中 → 生成报告 → 完成」----
+     * 预览里不能真起 JMeter，但「点运行 → 阶段条 → 输出滚动 → 回执」这条路要能走，
+     * 所以这里用定时器把主进程那三个事件（jmx:run-output / phase / exit）重放一遍，
+     * 形状与 electron/jmeter-run.js 完全一致。指标和目录都是假的。
+     */
+    jmxRun: async (file?: string) => {
+      if (jmxRunTimers.length) return { ok: false, code: 'BUSY', message: '已经有一次压测在跑，等它结束或先点「取消」' };
+      jmxRunSeq += 1;
+      const runId = `jmx-run-${jmxRunSeq}-${Date.now()}`;
+      const name = String(file || 'demo-plan.jmx').replace(/^.*[\\/]/, '').replace(/\.jmx$/i, '');
+      // 目录形状跟真机一致：<报告根>\<计划名>-<时间戳>-<4位>（直接一层，报告页才扫得到）
+      const dir = `D:\\demo\\jmx\\TestResult\\${name || 'jmx'}-20260101-120000-abcd`;
+      // 让报告分析页扫得到这次「假跑」的产物（见 mockRunReports）
+      if (mockRunDirs.indexOf(dir) < 0) mockRunDirs.unshift(dir);
+      const paths = {
+        jtl: dir + '\\result.jtl',
+        log: dir + '\\jmeter-run.log',
+        html: dir + '\\html-report',
+        stdout: dir + '\\jmeter-stdout.log'
+      };
+      const at = Date.now();
+      const elapsed = () => Date.now() - at;
+      const schedule: Array<[number, () => void]> = [
+        [60, () => jmxRunEmit('phase', { runId, phase: 'prepare', message: '正在准备运行环境…', progress: 5, dir, elapsedMs: elapsed() })],
+        [260, () => jmxRunEmit('phase', { runId, phase: 'running', message: 'JMeter 正在压测…', progress: 10, dir, elapsedMs: elapsed() })],
+        [
+          700,
+          () => {
+            jmxRunEmit('output', { runId, stream: 'stdout', text: 'Creating summariser <summary>\nCreated the tree successfully using plan.jmx\n' });
+            jmxRunEmit('phase', { runId, phase: 'running', message: 'JMeter 正在压测…', progress: 30, samples: 24, bytes: 1840, dir, elapsedMs: elapsed() });
+          }
+        ],
+        [
+          1400,
+          () => {
+            jmxRunEmit('output', { runId, stream: 'stdout', text: 'summary +     24 in 00:00:03 =    8.0/s Avg: 118 Min: 62 Max: 420 Err: 0 (0.00%) Active: 5 Started: 5 Finished: 0\n' });
+            jmxRunEmit('phase', { runId, phase: 'running', message: 'JMeter 正在压测…', progress: 45, samples: 96, bytes: 7310, dir, elapsedMs: elapsed() });
+          }
+        ],
+        [1900, () => jmxRunEmit('phase', { runId, phase: 'reporting', message: '正在生成压测报告…', progress: 70, samples: 120, dir, elapsedMs: elapsed() })],
+        [
+          2500,
+          () => {
+            jmxRunTimers = [];
+            jmxRunEmit('exit', {
+              runId,
+              ok: true,
+              code: 0,
+              signal: null,
+              duration: elapsed(),
+              timedOut: false,
+              canceled: false,
+              phase: 'done',
+              dir,
+              paths,
+              samples: 120,
+              report: {
+                dir,
+                samples: 120,
+                fails: 3,
+                errRate: 2.5,
+                tps: 41.2,
+                avg: 118,
+                min: 62,
+                max: 420,
+                p90: 210,
+                p95: 260,
+                p99: 380,
+                files: { jtl: true, html: true }
+              },
+              parseError: '',
+              stderrTail: '',
+              stdoutLog: paths.stdout,
+              message: '压测完成'
+            });
+          }
+        ]
+      ];
+      jmxRunTimers = schedule.map(([ms, fn]) => setTimeout(fn, ms));
+      return { ok: true, runId, dir, paths };
+    },
+    jmxRunCancel: async (runId?: string) => {
+      if (!jmxRunTimers.length) return { ok: false, code: 'NOT_RUNNING', message: '现在没有在跑的压测' };
+      jmxRunTimers.forEach((t) => clearTimeout(t));
+      jmxRunTimers = [];
+      // 取消也走 exit 事件（canceled:true），和主进程一样，不然面板一直转圈
+      jmxRunEmit('exit', {
+        runId: runId || '',
+        ok: false,
+        code: null,
+        signal: null,
+        duration: 0,
+        timedOut: false,
+        canceled: true,
+        phase: 'canceled',
+        dir: '',
+        paths: {},
+        samples: null,
+        report: null,
+        parseError: '',
+        stderrTail: '',
+        message: '已取消压测'
+      });
+      return { ok: true };
+    },
+    onJmxRunOutput: (cb: any) => {
+      jmxRunListeners.output.push(cb);
+      return () => {
+        jmxRunListeners.output = jmxRunListeners.output.filter((x) => x !== cb);
+      };
+    },
+    onJmxRunPhase: (cb: any) => {
+      jmxRunListeners.phase.push(cb);
+      return () => {
+        jmxRunListeners.phase = jmxRunListeners.phase.filter((x) => x !== cb);
+      };
+    },
+    onJmxRunExit: (cb: any) => {
+      jmxRunListeners.exit.push(cb);
+      return () => {
+        jmxRunListeners.exit = jmxRunListeners.exit.filter((x) => x !== cb);
+      };
+    },
+
     /* ---- 页面元素实时校验（mock）----
      * 五个通道，返回统一形状；不带调试开关时一律「预览不支持」，见上方说明。
      */
@@ -2395,12 +2570,12 @@ const isTrashed = (id: string) => {
 
     reportScan: async () => ({
       root: 'D:\\demo\\jmx\\report（预览模式模拟）',
-      reports: MOCK_REPORTS,
+      reports: MOCK_REPORTS.concat(mockRunReports()),
       errors: []
     }),
     reportPick: async () => ({ ok: false, message: '预览模式不支持选目录' }),
     reportParse: async (dir: string) => {
-      const hit = MOCK_REPORTS.find((r) => r.dir === dir);
+      const hit = MOCK_REPORTS.concat(mockRunReports()).find((r) => r.dir === dir);
       return hit ? { ok: true, report: hit } : { ok: false, message: '预览模式只认识内置的那条' };
     },
     reportPickDir: async () => ({ ok: false, message: '预览模式请直接编辑输入框' }),

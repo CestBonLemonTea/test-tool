@@ -935,7 +935,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             <Input
               style={{ flex: 1, maxWidth: 620 }}
               value={reportDir}
-              placeholder="留空 → 工作区/jmx/压测结果"
+              placeholder="留空 → 工作区/jmx/TestResult"
               onChange={(e) => {
                 setReportDir(e.target.value);
                 saveDirDebounced('reportDir', e.target.value);

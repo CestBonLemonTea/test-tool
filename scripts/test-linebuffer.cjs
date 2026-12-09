@@ -202,6 +202,7 @@ const key = (k, mods) => Object.assign({ key: k, ctrlKey: false, metaKey: false,
   const sidebar = read('src/components/Sidebar.tsx');
   const hookSrc = read('src/hooks/useHotkeys.ts');
   const runnerSrc = read('electron/runner.js');
+  const tipBar = read('src/components/TipBar.tsx');
 
   // --- 任务 1：环形缓冲接线 ---
   check('代码调试页用 createLineBuffer(默认上限)', /useState\(\(\) => createLineBuffer\(DEFAULT_LINE_CAP\)\)/.test(runnerPage), 'no buffer');
@@ -234,7 +235,9 @@ const key = (k, mods) => Object.assign({ key: k, ctrlKey: false, metaKey: false,
   check('造数页接 Ctrl+Enter', /useHotkeys\(\{\s*'Ctrl\+Enter'/.test(dataTool), 'no hotkey');
 
   // --- 任务 3：图标按钮 aria-label ---
-  check('代码调试页关闭提示按钮有 aria-label', /aria-label="关闭环境提示"/.test(runnerPage), 'no close label');
+  // v0.80.0：代码调试页的「关闭提示」按钮搬到全局提示条组件里了（页面不再自己渲染那个块），
+  // 这里改为断言那个共享组件还带着 aria-label（test-tip-bar.cjs 里也有同一条）。
+  check('提示条关闭按钮有 aria-label（已抽到 TipBar 组件）', /aria-label="关闭提示"/.test(tipBar), 'no close label');
   check('输出控制台有 role=log + aria-label', /role="log"/.test(runnerPage) && /aria-label="运行输出"/.test(runnerPage), 'no log label');
   check('造数页删除字段按钮有 aria-label', /aria-label=\{'删除字段 ' \+/.test(dataTool), 'no delete label');
   check('造数页复制单条按钮有 aria-label', /aria-label=\{'复制第 ' \+/.test(dataTool), 'no copy label');

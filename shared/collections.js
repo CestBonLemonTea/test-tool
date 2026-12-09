@@ -201,6 +201,57 @@ const COLLECTIONS = [
        */
       linkedReport: { field: 'reportDir', when: { field: 'kind', equals: ['api', 'ui'] } }
     },
+    /**
+     * 页面布局（v0.80）。缺省 = 通用集合页的老样子：列表 + 点行弹抽屉。
+     * 'split' = 左列表 / 右常驻详情，点一行只换右边内容。
+     *
+     * 为什么放成集合配置而不是页面里写 if (key === 'runs')：
+     * CollectionPage 是十几个集合共用的框架，把「runs 特殊」写进框架里，
+     * 下次哪个集合想要分栏就得再改框架；写成开关，谁要谁加一行。
+     * 详情里要不要插报告摘要、列表行要不要显示指标，同理。
+     */
+    layout: 'split',
+    /**
+     * 顶部聚合条：'runs' = 近 7 天次数 / 功能通过率 / 采样错误率 / 功能失败最多 /
+     * 压测错误最多 / 最慢 P95。
+     * 注意（v0.80 修）：功能（条用例）和压测（个采样）是两套量纲，分两组显示、绝不跨组相加
+     * —— 400 个采样能把 3 条失败用例稀释成 0.7%，那种百分数谁看了都误解。
+     * 值就是这个集合独有的统计口径名，页面只认这几个字符串，
+     * 不认识的集合什么都不画 —— 不用在框架里判断「这条是不是测试执行」。
+     */
+    statsBar: 'runs',
+    /** 详情页内嵌的报告摘要：目录字段 / 类型字段 / 哪几类走 allure、哪几类走 jmeter */
+    reportSummary: {
+      dirField: 'reportDir',
+      kindField: 'kind',
+      allureKinds: ['api', 'ui'],
+      jmeterKinds: ['perf']
+    },
+    /**
+     * 列表行内指标：按 kind 取一组字段拼成「通过 39 / 失败 3」。
+     * 只描述取哪些字段，怎么画由 CollectionPage 统一做——别的集合加一份配置就能复用。
+     */
+    rowMetrics: [
+      {
+        when: { field: 'kind', equals: ['api', 'ui'] },
+        items: [
+          { label: '通过', field: 'passCount', tone: 'ok' },
+          { label: '失败', field: 'failCount', tone: 'bad' }
+        ]
+      },
+      {
+        when: { field: 'kind', equals: ['perf'] },
+        items: [
+          /**
+           * 待定（v0.80）：'TPS' 和下面的「并发」最终叫什么，要等主进程那一路把口径写完
+           * （TPS 是「每秒事务数」还是「每秒请求数」、并发是「线程数」还是「最高并发请求」）。
+           * 现在只改展示位置和说明方式，取值逻辑一行不动，免得两路改动互相打架。
+           */
+          { label: 'TPS', field: 'tps', digits: 1 },
+          { label: '错误率', field: 'errRate', suffix: '%', tone: 'bad' }
+        ]
+      }
+    ],
     fields: [
       { key: 'name', label: '标题', type: 'text', required: true, placeholder: '如：下单链路 10 并发 1 分钟' },
       {

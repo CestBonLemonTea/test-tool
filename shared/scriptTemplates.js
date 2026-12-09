@@ -115,7 +115,7 @@ const NO_CODE_NEEDED = [
     need: '生成 HTML 可视化报告',
     use: '命令行 -e -o',
     how: 'jmeter -n -t x.jmx -l result.jtl -e -o report/',
-    note: '输出目录必须为空，否则报错。这就是「压测结果」目录里 html-report 的来源'
+    note: '输出目录必须为空，否则报错。平台里的「运行」会自动建一个新的 TestResult 子目录来放这些产物'
   },
   {
     need: '参数化文件路径不写死',

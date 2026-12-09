@@ -79,6 +79,8 @@ const unit = [
   'test-jmx-writeback.cjs',
   // v0.78.1：启动 JMeter 界面时改用 jmeterw.cmd（不弹控制台黑框）
   'test-jmeter-launcher.cjs',
+  // v0.80.0：命令行压测（目录规划 / 命令拼装 / 阶段事件 / 跑完解析）
+  'test-jmeter-run.cjs',
   'test-linebuffer.cjs',
   'test-links.cjs',
   'test-list-tooltip.cjs',
@@ -113,12 +115,22 @@ const unit = [
   'test-table-hover.cjs',
   'test-templates.cjs',
   'test-theme.cjs',
+  // v0.80.0：全局提示条（模块级 store + 绿条倒计时）
+  'test-tip-bar.cjs',
   'test-ui-bricks.cjs',
   'test-updater.cjs',
   'test-v41.cjs',
   'test-vars.cjs',
   // v0.79.0：背景天气特效（雪 / 雨 / 樱花）的粒子纯逻辑 + 四处接线
-  'test-weather-fx.cjs'
+  'test-weather-fx.cjs',
+  // v0.80.1：报告分析页的压测模式 + 「查看测试报告」交接（含摘要组件只留一份）
+  'test-report-jmx.cjs',
+  // v0.81.0：测试执行页改分栏（左账本 + 右常驻详情）+ 详情内嵌报告摘要 + 行内指标 + 聚合条
+  'test-exec-panel.cjs',
+  // v0.81.0：历史报告目录重开软件还能解析（可信根放行，写通道不放宽）
+  'test-report-path-trust.cjs',
+  // v0.81.0：报告分析页（归档只准用当前目录的解析结果 + 下拉占位 + Flaky 取最近两次）
+  'test-report-page.cjs'
 ];
 
 /**

@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Table, Input, Button, Tag, Drawer, Segmented, Tooltip, Alert, Modal } from 'antd';
+import { Table, Input, Button, Tag, Drawer, Segmented, Tooltip, Alert, Modal, Dropdown } from 'antd';
 import {
   ReloadOutlined,
   SearchOutlined,
@@ -7,6 +7,7 @@ import {
   FileTextOutlined,
   PlayCircleOutlined,
   FolderOutlined,
+  StopOutlined,
   WarningOutlined,
   CheckCircleOutlined,
   CloseCircleOutlined,
@@ -16,21 +17,73 @@ import {
   CodeOutlined,
   RedoOutlined,
   EditOutlined,
-  SaveOutlined
+  SaveOutlined,
+  BarChartOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
+import { showTip, updateTip } from '../tip';
 import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
 import StateEmpty from '../components/states/StateEmpty';
 import StateError from '../components/states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from '../components/states/LoadingRows';
 import { buildHandoff, plainDomain, setJmxHandoff } from '../features/jmx/handoff';
 import type { JmxSource } from '../features/jmx/handoff';
+import { setJmxReportHandoff } from '../features/allure/handoff';
 import { buildHayIndex, jmxHay, matchHay, normalizeKeyword, readHay } from '../utils/searchIndex';
 import type { OnNavigate } from '../route';
 
 /** 每页条数（分页受控 + 页码收敛共用） */
 const PAGE_SIZE = 50;
+
+/**
+ * 命令行压测的四个阶段（和 electron/jmeter-run.js 的 PHASES 对齐）。
+ * 只列「要给人看」的四个：出错的 failed / canceled 不进这条进度条，改用 Alert 说。
+ */
+const RUN_PHASES = [
+  { key: 'prepare', label: '准备' },
+  { key: 'running', label: '压测' },
+  { key: 'reporting', label: '生成报告' },
+  { key: 'done', label: '完成' }
+];
+
+/** 压测进度提示条的 id：同一次运行反复 updateTip 用的就是它（不要每次都 show 一条新的） */
+const JMX_RUN_TIP_ID = 'jmeter-run';
+
+/**
+ * 运行身份放在模块作用域，而不是组件 state。
+ *
+ * JMeter 是主进程拉起的子进程：切到别的页面、关掉抽屉、组件卸载，它都还在跑。
+ * state 会随卸载一起消失，回来只能看到「未在运行」、连取消按钮都没有 ——
+ * 所以 id / 文件 / 开始时间必须活在组件外面。
+ */
+const runSession = { id: '', file: '', startedAt: 0 };
+
+/**
+ * 页面卸载后也要知道「跑完了」：模块级订阅只绑一次，只清 runSession，不碰 React state。
+ * 不这么做的话，用户在别处等压测结束再回来，runSession 里还挂着一次早就结束的 runId，
+ * 会被误判成「仍在运行」。
+ */
+let sessionExitBound = false;
+function bindRunSessionExit() {
+  if (sessionExitBound || typeof api.onJmxRunExit !== 'function') return;
+  sessionExitBound = true;
+  api.onJmxRunExit((d: any) => {
+    if (!runSession.id) return;
+    // 不是这一次的退出事件就别清（并发 / 迟到的旧事件）
+    if (d && d.runId && String(d.runId) !== runSession.id) return;
+    runSession.id = '';
+    runSession.file = '';
+    runSession.startedAt = 0;
+  });
+}
+
+/** 「仍在运行 3 分 12 秒」：秒数在面板里读不出量级，分秒更直观 */
+const fmtElapsed = (ms: number) => {
+  const total = Math.max(0, Math.floor(ms / 1000));
+  const m = Math.floor(total / 60);
+  return m > 0 ? `${m} 分 ${total % 60} 秒` : `${total} 秒`;
+};
 
 /**
  * 扫描结果槽位：data = 上一次成功的结果，error = 这一次没成功。
@@ -98,10 +151,13 @@ function activateOnEnterSpace(e: React.KeyboardEvent, run: () => void) {
  *   · 成功返回 pruned:number（本次清理掉的旧备份份数，保留最近 10 份）。
  * ============================================================ */
 
-/** 线程组行里可改的三个数字字段（顺序就是界面上的列顺序） */
+/**
+ * 线程组行里可改的三个数字字段（顺序就是界面上的列顺序）。
+ * 「Ramp-Up（秒）」用 JMeter 原生的英文名：老手在界面上找不到「爬坡」会怀疑工具不懂 JMeter。
+ */
 const EDIT_NUM_FIELDS: { key: string; label: string }[] = [
   { key: 'numThreads', label: '线程数' },
-  { key: 'rampUp', label: '爬坡秒' },
+  { key: 'rampUp', label: 'Ramp-Up（秒）' },
   { key: 'loops', label: '循环次数' }
 ];
 
@@ -111,11 +167,13 @@ const EDIT_NUM_FIELDS: { key: string; label: string }[] = [
  * 以前 editable 里只有字面量 ThreadGroup，SetupThreadGroup / PostThreadGroup 根本不可编辑；
  * 现在三类都进来，靠徽标区分，否则用户分不清「这条是普通线程组还是 setUp/tearDown」。
  * type 缺失（老后端）按 thread 显示，不做假报错。
+ * 文案跟表格里的 TG_TYPE_LABEL 用同一套名字（setUp / tearDown 线程组），
+ * 一处叫「前置」一处叫「setUp」只会让人怀疑是两个东西。
  */
 const EDIT_TG_BADGE: Record<string, { label: string; color: string }> = {
   thread: { label: '线程组', color: 'blue' },
-  setup: { label: '前置', color: 'gold' },
-  teardown: { label: '后置', color: 'default' }
+  setup: { label: 'setUp 线程组', color: 'gold' },
+  teardown: { label: 'tearDown 线程组', color: 'default' }
 };
 
 const tgBadgeOf = (type: any) => EDIT_TG_BADGE[String(type == null ? '' : type)] || EDIT_TG_BADGE.thread;
@@ -123,7 +181,7 @@ const tgBadgeOf = (type: any) => EDIT_TG_BADGE[String(type == null ? '' : type)]
 /** 确认框里 from → to 的中文字段名 */
 const EDIT_FIELD_LABEL: Record<string, string> = {
   numThreads: '线程数',
-  rampUp: '爬坡秒',
+  rampUp: 'Ramp-Up（秒）',
   loops: '循环次数',
   value: '值'
 };
@@ -145,7 +203,8 @@ type EditFail = { code: string; message: string };
 const editKey = (kind: string, index: number, field: string) => kind + ':' + index + ':' + field;
 const textOf = (v: any) => (v === null || v === undefined ? '' : String(v));
 
-const EDIT_GRID = 'minmax(100px, 1fr) 72px 72px 132px';
+// 「Ramp-Up（秒）」比「爬坡秒」长，第三列给到 96px，否则表头折两行、跟输入框对不齐
+const EDIT_GRID = 'minmax(100px, 1fr) 72px 96px 132px';
 const EDIT_ASSERT_GRID = 'minmax(120px, 1fr) 100px 132px';
 const editGridRow: React.CSSProperties = {
   display: 'grid',
@@ -281,7 +340,11 @@ function AttachLine({ label, list }: { label: string; list: any[] }) {
   );
 }
 
-const TG_TYPE_LABEL: Record<string, string> = { thread: '线程组', setup: 'setUp', teardown: 'tearDown' };
+const TG_TYPE_LABEL: Record<string, string> = {
+  thread: '线程组',
+  setup: 'setUp 线程组',
+  teardown: 'tearDown 线程组'
+};
 
 /** 监听器类型：guiclass 是稳定的，testname 会被用户改 */
 const LISTENER_KIND: Record<string, string> = {
@@ -370,6 +433,202 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
   const [editDraft, setEditDraft] = useState<Record<string, string>>({});
   const [editFail, setEditFail] = useState<EditFail | null>(null);
   const [saving, setSaving] = useState(false);
+
+  /* ============================================================
+   * 命令行压测（v0.80.0）：在平台里点一下就跑
+   *
+   * 状态都放本页：只有一个消费者（下面这个抽屉），抽成 hook 反而要多跳一层。
+   * 事件语义和「代码运行」面板一致（runId + output + phase + exit），
+   * 所以这里的心智模型和 CodeRunnerPage 是同一套，不用重新学。
+   * ============================================================ */
+  const [runOpen, setRunOpen] = useState(false);
+  const [runId, setRunId] = useState('');
+  const [runBusy, setRunBusy] = useState(false);
+  /** 这一轮运行是不是「回来接上的」（日志只从接上那一刻开始有，别让人以为卡住） */
+  const [runRestored, setRunRestored] = useState(false);
+  const [runStartedAt, setRunStartedAt] = useState(0);
+  const [runElapsed, setRunElapsed] = useState(0);
+  const [runPhase, setRunPhase] = useState({ phase: '', message: '', progress: 0, samples: null as number | null });
+  const [runOut, setRunOut] = useState<string[]>([]);
+  const [runResult, setRunResult] = useState<any>(null);
+  const [runNotice, setRunNotice] = useState<{ text: string; needSettings: boolean } | null>(null);
+  /** 事件回调里要判「是不是我这一次」：用 ref，避免闭包拿到旧的 runId */
+  const runIdRef = useRef('');
+  /**
+   * 这一轮运行属于哪个脚本（文件名）。
+   * 面板挂在「当前 detail」的抽屉里，但运行状态是页面级的 —— 没有这个 ref，
+   * 跑完 A 再点开 B，B 的抽屉会顶着 A 的摘要和日志。
+   */
+  const runFileRef = useRef('');
+
+  useEffect(() => {
+    runIdRef.current = runId;
+  }, [runId]);
+
+  /** 订阅主进程的三个事件（挂载一次，卸载时取消订阅） */
+  useEffect(() => {
+    const mine = (d: any) => !d || !runIdRef.current || !d.runId || String(d.runId) === runIdRef.current;
+    const offOut =
+      typeof api.onJmxRunOutput === 'function'
+        ? api.onJmxRunOutput((d: any) => {
+            if (!mine(d)) return;
+            const text = String((d && d.text) || '');
+            if (!text) return;
+            setRunOut((prev) => {
+              // 面板只留最近 400 行：它是「看着它在动」的窗口，完整日志在磁盘上
+              const next = prev.concat(text.split(/\r?\n/).filter((l) => l !== ''));
+              return next.length > 400 ? next.slice(next.length - 400) : next;
+            });
+          })
+        : null;
+    const offPhase =
+      typeof api.onJmxRunPhase === 'function'
+        ? api.onJmxRunPhase((d: any) => {
+            if (!mine(d)) return;
+            setRunPhase({
+              phase: String((d && d.phase) || ''),
+              message: String((d && d.message) || ''),
+              progress: Number((d && d.progress) || 0),
+              samples: typeof (d && d.samples) === 'number' ? d.samples : null
+            });
+            const p = Number((d && d.progress) || 0);
+            if (p > 0) {
+              updateTip(JMX_RUN_TIP_ID, {
+                type: 'info',
+                content: String((d && d.message) || 'JMeter 正在压测…'),
+                progress: Math.min(99, p)
+              });
+            }
+          })
+        : null;
+    const offExit =
+      typeof api.onJmxRunExit === 'function'
+        ? api.onJmxRunExit((d: any) => {
+            if (!mine(d)) return;
+            // 运行身份跟着结束清掉：否则重挂载会把一次已经结束的压测当成「仍在运行」
+            runSession.id = '';
+            runSession.file = '';
+            runSession.startedAt = 0;
+            setRunBusy(false);
+            setRunResult(d || null);
+            setRunPhase((prev) => ({
+              phase: String((d && d.phase) || (d && d.ok ? 'done' : 'failed')),
+              message: String((d && d.message) || ''),
+              progress: d && d.ok ? 100 : prev.progress,
+              samples: d && typeof d.samples === 'number' ? d.samples : prev.samples
+            }));
+            // 提示条：成功绿条 6 秒自收；失败留久一点（12 秒），让人看清原因
+            if (d && d.ok) {
+              const samples = typeof d.samples === 'number' ? d.samples : 0;
+              const errRate = d.report && typeof d.report.errRate === 'number' ? d.report.errRate : 0;
+              updateTip(JMX_RUN_TIP_ID, {
+                type: 'success',
+                content: `压测完成：${samples} 次请求，失败 ${errRate}%`,
+                detail: d.dir ? `结果在 ${d.dir}` : undefined,
+                progress: 100,
+                durationMs: 6000
+              });
+              // 不再额外 toast 一句同样的话：上面那条提示条就在屏幕顶部同一位置、
+              // 带绿条和「结果在 …」，再弹一条一模一样的 antd message 就是两条并排打架。
+            } else {
+              const why = d && d.canceled ? '已取消压测' : String((d && d.message) || '压测失败');
+              updateTip(JMX_RUN_TIP_ID, { type: 'error', content: why, progress: undefined, durationMs: 12000 });
+            }
+          })
+        : null;
+    return () => {
+      [offOut, offPhase, offExit].forEach((fn: any) => {
+        if (typeof fn === 'function') fn();
+      });
+    };
+  }, []);
+
+  /*
+   * 离开页面**不要**主动收提示条：主进程里的 JMeter 还在跑，提示条正是
+   * 「它没停」的唯一线索。收掉之后回来会误以为一切都没发生过。
+   */
+
+  /**
+   * 重挂载时恢复「还在跑」。
+   *
+   * 卸载会丢掉 runBusy / runId / runOpen，但压测本身没停；从模块作用域读回身份，
+   * 按 startedAt 继续算已耗时，取消按钮才点得到。
+   */
+  useEffect(() => {
+    bindRunSessionExit();
+    if (!runSession.id) return;
+    runIdRef.current = runSession.id;
+    setRunId(runSession.id);
+    setRunStartedAt(runSession.startedAt);
+    setRunElapsed(Date.now() - runSession.startedAt);
+    setRunBusy(true);
+    setRunOpen(true);
+    setRunRestored(true);
+    runFileRef.current = runSession.file;
+  }, []);
+
+  /** 跑的时候每秒刷一次「已耗时」，让人知道没卡死 */
+  useEffect(() => {
+    if (!runBusy) return undefined;
+    const t = window.setInterval(() => setRunElapsed(Date.now() - (runStartedAt || Date.now())), 1000);
+    return () => window.clearInterval(t);
+  }, [runBusy, runStartedAt]);
+
+  const resetRunPhase = () => {
+    setRunPhase({ phase: 'prepare', message: '正在启动 JMeter…', progress: 2, samples: null });
+  };
+
+  /**
+   * 点「命令行压测（-n）」。
+   *
+   * 这里**不做**「结果目录为空就先弹目录选择」——那个交互（先选目录再跑）会让人以为
+   * 平台在改他的配置；而且「压测报告」目录本来就在设置页有明确的一行。
+   * 空的时候主进程直接回 NO_REPORT_DIR，这里就地给一条「去设置」的入口。
+   */
+  const startRun = async (f: any) => {
+    if (!f || !f.fullPath || runBusy) return;
+    // 先记归属：面板后面要靠它判断「抽屉里这份详情是不是这次运行的那个脚本」
+    runFileRef.current = String(f.file || '');
+    setRunOpen(true);
+    setRunRestored(false);
+    setRunOut([]);
+    setRunResult(null);
+    setRunNotice(null);
+    resetRunPhase();
+    showTip({ id: JMX_RUN_TIP_ID, type: 'info', content: '正在启动 JMeter…', progress: 5 });
+    const res = await api.jmxRun(f.fullPath);
+    if (!res || !res.ok) {
+      const msg = String((res && res.message) || '启动失败');
+      setRunBusy(false);
+      setRunPhase({ phase: 'failed', message: msg, progress: 0, samples: null });
+      // 失败只留一处显眼位置：提示条（12 秒、可手动关）。面板里另有 Alert 给「去设置」按钮，
+      // 再加一条 antd message 就是同一句话第三遍。
+      updateTip(JMX_RUN_TIP_ID, { type: 'error', content: msg, durationMs: 12000 });
+      if (res && res.code === 'NO_REPORT_DIR') setRunNotice({ text: msg, needSettings: true });
+      return;
+    }
+    // 身份写进模块作用域：页面卸载 / 重进都要能接上这一次运行
+    const id = String(res.runId || '');
+    const startedAt = Date.now();
+    runSession.id = id;
+    runSession.file = String(f.file || '');
+    runSession.startedAt = startedAt;
+    runIdRef.current = id;
+    setRunId(id);
+    setRunStartedAt(startedAt);
+    setRunElapsed(0);
+    setRunBusy(true);
+  };
+
+  const cancelRun = async () => {
+    const r = await api.jmxRunCancel(runIdRef.current);
+    if (!r || !r.ok) toast(String((r && r.message) || '取消失败'), 'warning');
+  };
+
+  const openRunPath = (target: string) => {
+    if (!target) return;
+    api.jmxReveal(target);
+  };
 
   const load = async () => {
     setLoading(true);
@@ -594,6 +853,16 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
     setInfo(null);
     setInfoError('');
     setEditOpen(false); // 换文件回到「只读优先」的默认姿态
+    /*
+     * 运行状态是页面级的，抽屉是文件级的。
+     * 跑完 A 再点开 B：B 的抽屉不能顶着 A 的摘要、日志和「查看测试报告」（那会拿 A 的目录跳走）。
+     * 换到别的脚本就先收起面板，状态一个都不清 —— 回到 A 时再自动展开，还能接着看。
+     */
+    if (runFileRef.current && runFileRef.current !== String(f.file || '')) {
+      setRunOpen(false);
+    } else if (runFileRef.current && (runBusy || runResult || runNotice)) {
+      setRunOpen(true);
+    }
     await loadInfo(f.fullPath);
   };
 
@@ -916,7 +1185,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
     {
       title: '脚本',
       dataIndex: 'file',
-      width: '34%',
+      width: '32%',
       render: (_: any, f: any) => (
         <div className="jmx-name-cell">
           <div className="jmx-name-line">
@@ -947,6 +1216,12 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                 <span className="muted">{t.numThreads} 线程</span>
               </div>
             ))}
+            {/* 只画前两个是排版选择，不是全部；不写这一行就是静默丢信息 */}
+            {enabled.length > 2 ? (
+              <div className="muted" style={{ fontSize: 11 }}>
+                另有 {enabled.length - 2} 个已启用
+              </div>
+            ) : null}
             {f.threadGroups.length > enabled.length ? (
               <div className="muted" style={{ fontSize: 11 }}>
                 另有 {f.threadGroups.length - enabled.length} 个未启用
@@ -963,11 +1238,19 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
       render: (_: any, f: any) => {
         const issues = f.health.issues || [];
         if (!issues.length) return <Tag color="green">正常</Tag>;
-        const worst = issues[0];
+        /*
+         * 颜色原先取 health.level、文案取 issues[0]，两者可能不是同一条：
+         * 徽标写「严重」、右边却挂一条 warning 的标题，看着像在忽悠人。
+         * 统一按「最严重的那条」来：先 error，再 warn，最后兜底第一条。
+         */
+        const worst =
+          issues.find((i: any) => i.level === 'error') ||
+          issues.find((i: any) => i.level === 'warn') ||
+          issues[0];
         return (
           <div className="jmx-health-cell">
-            <Tag color={f.health.level === 'error' ? 'red' : f.health.level === 'warn' ? 'gold' : 'default'}>
-              {LEVEL_TEXT[f.health.level] || f.health.level}
+            <Tag color={worst.level === 'error' ? 'red' : worst.level === 'warn' ? 'gold' : 'default'}>
+              {LEVEL_TEXT[worst.level] || worst.level}
             </Tag>
             <span className="jmx-health-title" title={issues.map((i: any) => i.title).join('\n')}>
               {worst.title}
@@ -979,7 +1262,9 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
     {
       title: '修改时间',
       dataIndex: 'mtime',
-      width: '12%',
+      // 「2026-12-09 11:27」要 ~120px；窄窗口下不给 ellipsis 会折成两行把整行撑高
+      width: '14%',
+      ellipsis: true,
       render: (v: number) => <span className="muted">{fmtTime(v)}</span>
     },
     {
@@ -1066,6 +1351,39 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
           style={{ marginBottom: 12 }}
           message="没找到 JMeter"
           description="到「设置 → 压测」里指定 jmeter.bat 路径，之后就能在列表里一键打开脚本编辑。"
+        />
+      ) : null}
+
+      {/*
+        运行身份活在模块作用域，所以抽屉关掉、切到别的脚本时面板看不见，
+        但主进程里的 JMeter 还在跑。这里在页面顶部常驻一条：是哪个脚本、跑了多久，
+        取消按钮就在手边 —— 不然用户只能靠「记得刚才点过」来猜。
+        当前抽屉正显示这次运行的脚本、面板也开着时不必重复（抽屉里有完整面板）。
+      */}
+      {runBusy && !(detail && runOpen && runFileRef.current === detail.file) ? (
+        <Alert
+          type="info"
+          showIcon
+          style={{ marginBottom: 12 }}
+          message={`「${runFileRef.current || '脚本'}」的压测仍在运行（已运行 ${fmtElapsed(runElapsed)}）`}
+          description="离开本页不会中断它。可以继续看进度，也可以在这里直接取消。"
+          action={
+            <div style={{ display: 'flex', gap: 6 }}>
+              <Button
+                size="small"
+                onClick={() => {
+                  const hit = files.find((x: any) => x.file === runFileRef.current);
+                  if (hit) void openDetail(hit);
+                  else toast('这个脚本已不在当前目录列表里，先「重新扫描」再来', 'warning');
+                }}
+              >
+                看进度
+              </Button>
+              <Button size="small" danger onClick={cancelRun}>
+                取消
+              </Button>
+            </div>
+          }
         />
       ) : null}
 
@@ -1262,6 +1580,22 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
               「改参数」和「基于这个重新生成」放最前 —— 用户最常找的就是这两个。
             */}
             <div className="jmx-actions">
+              <Button
+                size="small"
+                type="primary"
+                icon={<PlayCircleOutlined />}
+                loading={runBusy}
+                onClick={() => startRun(detail)}
+              >
+                {/* 同一个抽屉里另有「用 JMeter 编辑」：两条路语义完全不同，名字必须点明走的是命令行 -n */}
+                命令行压测（-n）
+              </Button>
+              {/* 收起面板后总得有路回去；否则只能先点别的文件再点回来 */}
+              {runFileRef.current === detail.file && !runOpen && (runBusy || runResult) ? (
+                <Button size="small" icon={<PlayCircleOutlined />} onClick={() => setRunOpen(true)}>
+                  查看本次压测
+                </Button>
+              ) : null}
               <Button size="small" icon={<EditOutlined />} onClick={focusEdit}>
                 改参数
               </Button>
@@ -1275,6 +1609,207 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                 打开文件
               </Button>
             </div>
+
+            {/*
+              命令行压测面板（v0.80.0）。
+              只在点过「命令行压测（-n）」之后才出现：没跑的时候它是一块空壳，占着概览上方的位置没意义。
+              面板自己的四种状态（跑着 / 跑完 / 出错 / 取消）都在这里说清楚，
+              不需要用户再去翻日志才知道发生了什么。
+              面板是页面级的、抽屉是文件级的 —— 副行必须写明这次跑的是哪个脚本，
+              否则跑完 A 点开 B，会以为这份摘要属于 B。
+            */}
+            {runOpen ? (
+              <div className={`jmx-run-panel${runBusy ? ' is-running' : ''}`}>
+                <div className="jmx-run-head">
+                  <div className="jmx-run-title">
+                    <PlayCircleOutlined />
+                    命令行压测
+                    <span className="jmx-run-sub">
+                      {runFileRef.current ? (
+                        <>
+                          <span
+                            title={runFileRef.current}
+                            style={{
+                              display: 'inline-block',
+                              maxWidth: 220,
+                              overflow: 'hidden',
+                              textOverflow: 'ellipsis',
+                              whiteSpace: 'nowrap',
+                              verticalAlign: 'bottom'
+                            }}
+                          >
+                            {runFileRef.current}
+                          </span>
+                          {' · '}
+                        </>
+                      ) : null}
+                      {runBusy
+                        ? `已运行 ${fmtElapsed(runElapsed)}（超时上限 30 分钟）`
+                        : runResult && runResult.ok
+                          ? `用时 ${Math.round((runResult.durationMs || 0) / 1000)}s`
+                          : '未在运行'}
+                    </span>
+                  </div>
+                  <div className="jmx-run-head-actions">
+                    {runBusy ? (
+                      <Button size="small" danger icon={<StopOutlined />} onClick={cancelRun}>
+                        取消
+                      </Button>
+                    ) : null}
+                    {runResult && runResult.dir ? (
+                      /*
+                       * 一个控件两种用法（v0.80.1）：
+                       * 点主按钮 → 带着这次跑批目录跳到「报告分析」，看平台里的指标；
+                       * 悬停/点右侧箭头 → 下拉出「打开原文件目录 / 打开 HTML 报告」，要原生结果的人一步就到。
+                       *
+                       * 为什么用 Dropdown.Button 而不是「Button + Dropdown 包一层」：
+                       * 后者在视觉上是「一个实心按钮 + 一个浮在白底上的菜单项」，主次关系靠位置暗示，
+                       * 悬停时菜单还会盖住按钮下沿 —— 用户原话「样式不统一，很丑」。
+                       * 分裂按钮把两半画成同一个控件，箭头本身就是「这里还有别的」的提示。
+                       */
+                      <Dropdown.Button
+                        size="small"
+                        type="primary"
+                        trigger={['hover']}
+                        onClick={() => {
+                          // 跳转标记要带这次跑的是哪个脚本：面板是页面级的，不能用抽屉里的 detail
+                          setJmxReportHandoff({ dir: runResult.dir, from: runFileRef.current || (detail && (detail.file || detail.name)) });
+                          if (onNavigate) onNavigate({ type: 'tool', key: 'report' });
+                        }}
+                        menu={{
+                          items: [
+                            {
+                              key: 'dir',
+                              icon: <FolderOutlined />,
+                              label: '打开原文件目录',
+                              onClick: () => openRunPath(runResult.dir)
+                            },
+                            ...(runResult.htmlIndex
+                              ? [
+                                  {
+                                    key: 'html',
+                                    icon: <FileTextOutlined />,
+                                    label: '打开 HTML 报告',
+                                    onClick: () => api.jmxOpenFile(runResult.htmlIndex)
+                                  }
+                                ]
+                              : [])
+                          ]
+                        }}
+                      >
+                        <BarChartOutlined /> 查看测试报告
+                      </Dropdown.Button>
+                    ) : null}
+                    {!runBusy ? (
+                      <Button size="small" type="text" onClick={() => setRunOpen(false)}>
+                        收起
+                      </Button>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* 阶段：四个点 + 当前那一句说明。失败/取消不进进度条，用 Alert 说 */}
+                <div className="jmx-run-phases">
+                  {RUN_PHASES.map((p) => {
+                    const idx = RUN_PHASES.findIndex((x) => x.key === runPhase.phase);
+                    const done = idx >= 0 && RUN_PHASES.findIndex((x) => x.key === p.key) < idx;
+                    const active = p.key === runPhase.phase;
+                    return (
+                      <div
+                        key={p.key}
+                        className={`jmx-run-phase${done ? ' is-done' : ''}${active ? ' is-active' : ''}`}
+                      >
+                        <span className="jmx-run-dot">{done ? '✓' : active ? '●' : '○'}</span>
+                        {p.label}
+                      </div>
+                    );
+                  })}
+                </div>
+                {/*
+                  不再画进度条：主进程给的 5/10/40/60/100 是写死的，不是真实进度，
+                  「生成报告」那一段其实已经不在压测、是平台在解析结果。
+                  一根永远按时钟走的条子只会让人误判「还早」，所以改成两态文案：
+                  跑的时候报真实采样数，出报告的时候直说在解析。
+                */}
+                <div className="jmx-run-status">
+                  {runBusy
+                    ? runPhase.phase === 'reporting' || runPhase.phase === 'done'
+                      ? '解析结果中…'
+                      : `已执行 ${typeof runPhase.samples === 'number' ? runPhase.samples : 0} 次采样`
+                    : runResult && runResult.ok
+                      ? '完成'
+                      : runPhase.message || '未在运行'}
+                </div>
+
+                {runNotice ? (
+                  <Alert
+                    className="jmx-run-alert"
+                    type="warning"
+                    showIcon
+                    message={runNotice.text}
+                    action={
+                      runNotice.needSettings ? (
+                        <Button size="small" onClick={() => onNavigate && onNavigate({ type: 'settings' })}>
+                          去设置
+                        </Button>
+                      ) : null
+                    }
+                  />
+                ) : null}
+
+                {runResult && !runResult.ok && !runBusy ? (
+                  <Alert
+                    className="jmx-run-alert"
+                    type={runResult.canceled ? 'info' : 'error'}
+                    showIcon
+                    message={runResult.canceled ? '已取消压测' : runResult.message || '压测失败'}
+                    description={
+                      runResult.stderrTail ? <pre className="jmx-run-tail">{runResult.stderrTail}</pre> : undefined
+                    }
+                  />
+                ) : null}
+
+                {runResult && runResult.ok ? (
+                  <div className="jmx-run-summary">
+                    {/* 失败数在 report 里（jmeter-run 只把 samples 提到顶层）——
+                        直接读 runResult.fails 会永远是 0，而错误率又是 2.5%，两栏自相矛盾。 */}
+                    <span>
+                      样本 <b>{(runResult.report && runResult.report.samples != null ? runResult.report.samples : runResult.samples) ?? 0}</b>
+                    </span>
+                    <span>
+                      失败 <b>{(runResult.report && runResult.report.fails != null ? runResult.report.fails : runResult.fails) ?? 0}</b>
+                    </span>
+                    <span>
+                      错误率 <b>{runResult.report && runResult.report.errRate != null ? runResult.report.errRate : '—'}%</b>
+                    </span>
+                    <span>
+                      TPS <b>{runResult.report && runResult.report.tps != null ? runResult.report.tps : '—'}</b>
+                    </span>
+                  </div>
+                ) : null}
+
+                {/*
+                  实时输出：只显示「看得懂且不依赖编码」的行。
+                  JMeter 的 stdout 是 GBK，Node 里按 UTF-8 解会变问号，所以这里不硬翻中文；
+                  真正的日志落盘成 jmeter-run.log，要细节点「打开结果目录」直接看。
+                  面板里同步显示「result.jtl 每 15 秒的行数」，用来证明它真的在跑。
+                */}
+                <div className="jmx-run-log">
+                  {runOut.length === 0 ? (
+                    <div className="jmx-run-log-empty">
+                      {runBusy ? (runRestored ? '离开本页期间的输出没有留下，之后的仍会继续显示' : '等待输出…') : '这里会显示压测过程的输出，完整日志在结果目录的 jmeter-run.log'}
+                    </div>
+                  ) : (
+                    runOut.map((line, i) => (
+                      <div key={i} className="jmx-run-log-line">
+                        {line}
+                      </div>
+                    ))
+                  )}
+                </div>
+              </div>
+            ) : null}
+
 
             {detail.parseError ? (
               <Alert type="error" showIcon message="解析失败" description={detail.parseError} style={{ marginBottom: 14 }} />
@@ -1363,8 +1898,8 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                   ) : (
                     <>
                       <div className="muted" style={{ fontSize: 12, marginBottom: 8, lineHeight: 1.7 }}>
-                        线程数 1..1000000、爬坡秒 0..1000000、循环次数 -1（永久循环）或 1..1000000；
-                        前置 / 后置线程组也能改。禁用框表示文件里没有这一项（界面不会替你新建），
+                        线程数 1..1000000、Ramp-Up（秒）0..1000000、循环次数 -1（永久循环）或 1..1000000；
+                        setUp / tearDown 线程组也能改。禁用框表示文件里没有这一项（界面不会替你新建），
                         填错会被后端逐条拒绝，不会写坏文件。
                       </div>
 
@@ -1406,7 +1941,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                                       background: isTouched ? 'var(--warning)' : 'transparent'
                                     }}
                                   />
-                                  {/* 类型徽标：线程组 / 前置(setUp) / 后置(tearDown)，以前后两类根本不出现在这里 */}
+                                  {/* 类型徽标：线程组 / setUp 线程组 / tearDown 线程组，以前后两类根本不出现在这里 */}
                                   <Tag
                                     color={badge.color}
                                     style={{ marginInlineEnd: 0, fontSize: 10, lineHeight: '16px', paddingInline: 5, flex: '0 0 auto' }}
@@ -1437,7 +1972,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                             );
                           })}
                           <div className="muted" style={{ fontSize: 11, marginTop: 2, lineHeight: 1.6 }}>
-                            循环次数填 -1 = 永久循环（JMeter 里不按次数停，靠调度器或手动停止）；爬坡秒可以填 0。
+                            循环次数填 -1 = 永久循环（JMeter 里不按次数停，靠调度器或手动停止）；Ramp-Up（秒）可以填 0。
                           </div>
                         </div>
                       ) : null}

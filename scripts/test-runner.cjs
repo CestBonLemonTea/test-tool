@@ -367,11 +367,21 @@ check('卡片有锚点 id', /id="sec-env"/.test(settingsSrc), 'no anchor');
 const pageSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'CodeRunnerPage.tsx'), 'utf8');
 check('代码调试页有首次引导弹窗', /guideOpen/.test(pageSrc2), 'no guide');
 check('引导用 localStorage 记一次', /runner-guide-seen/.test(pageSrc2), 'no localStorage');
-check('有环境提示条', /env-tip/.test(pageSrc2), 'no tip');
-check('提示条 30s 倒计时', /TIP_DURATION = 30000/.test(pageSrc2), 'no duration');
-check('提示条有绿色进度条', /env-tip-bar/.test(pageSrc2), 'no bar');
-check('提示条可手动关闭', /closeTip/.test(pageSrc2), 'no close');
+/* 环境提示条 v0.79.x 起改成全局组件（src/tip.ts + src/components/TipBar.tsx），
+   页面里只剩「什么时候弹」这一件事；绿条 / 关闭按钮 / 层级都在组件里。 */
+const tipSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'tip.ts'), 'utf8');
+const tipBarSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'TipBar.tsx'), 'utf8');
+check('缺环境提示改调全局 showTip', /showTip\(\{/.test(pageSrc2), 'no showTip');
+check('提示条绿条在 TipBar 组件里', /className="tip-bar"/.test(tipBarSrc), 'no bar');
+check(
+  '30 秒由调用方传（页面不再自己定义 TIP_DURATION）',
+  /durationMs:\s*30000/.test(pageSrc2) && !/TIP_DURATION/.test(pageSrc2),
+  'duration not passed'
+);
+check('提示条可手动关闭（TipBar 的关闭按钮）', /aria-label="关闭提示"/.test(tipBarSrc), 'no close');
 check('缺环境时不运行', /if \(missingEnv\.length\) \{/.test(pageSrc2), 'runs anyway');
+check('提示栈最多 3 条（tip.ts 收口）', /MAX_TIPS = 3/.test(tipSrc), 'no cap');
+
 
 /* ---------- 16. 卸载页：不删环境说明 ---------- */
 const nsh = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.nsh'), 'utf8');

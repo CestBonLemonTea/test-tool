@@ -119,11 +119,12 @@ const results = [];
 const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: cond ? '' : JSON.stringify(extra) });
 const call = (channel, payload) => handlers[channel]({}, payload);
 
-/** 7 个子目录在指定工作区下应该是什么路径（allureDir 沿用既有语义 = 工作区根） */
+/** 7 个子目录在指定工作区下应该是什么路径（allureDir 沿用既有语义 = 工作区根）
+    注意 reportDir 是探测的：默认（新旧目录都不存在）用新名字 TestResult */
 const SUB_NAME = {
   casesDir: 'test_cases',
   jmxDir: 'jmx',
-  reportDir: path.join('jmx', '压测结果'),
+  reportDir: path.join('jmx', 'TestResult'),
   allureDir: '',
   kbDir: '知识库',
   notesDir: 'notes',

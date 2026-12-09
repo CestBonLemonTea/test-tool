@@ -821,6 +821,80 @@ function assertPathIn(target, extraRoots, settings) {
   };
 }
 
+/* ==========================================================================
+ * 只读「可信根」判定：assertReadablePath
+ *
+ * 为什么不能只靠 assertPathIn（用户实测的 bug）：
+ *   assertPathIn 的信任 = settings 里的目录 ∪ **本会话** dialog 选过 / 扫描过的目录。
+ *   第二项是进程内存（sessionRoots），关掉软件就没了。
+ *   而「测试执行」记录把报告目录存进了库（runs.reportDir）：头一次归档时
+ *   那个目录恰好在会话白名单里，所以解析得开；重开软件再点同一条记录，
+ *   会话白名单已经清空，于是稳定报「不在允许范围内」—— 库里存着的东西打不开。
+ *
+ * 所以给「读 / 解析」单开一条路，落盘的信任源有两种：
+ *   1. settings 里的目录（用户自己在设置页填的，本来就在信任链上）；
+ *   2. 调用方传进来的 extraRoots —— 目前是库里 runs.reportDir 那些目录：
+ *      它们都经过一次成功的 allure:archive，是用户亲手归档、认可过的目录。
+ * 会话内记忆**继续认**（原来就有的信任，修 bug 不该顺手把功能面收窄），
+ * 但「重启后还能开」靠的是上面两类落盘的根，不是它。
+ *
+ * 写操作不许走这里：jmx:writeback / *:save / data:genFile 仍然用 assertPathIn。
+ * 写放宽的后果是「一个被改过的库能让主进程往任意目录落文件」，读放宽最多是多读了
+ * 用户自己归档过的报告目录 —— 两者不是一个量级的风险，所以必须分开两个函数。
+ * ========================================================================== */
+
+/**
+ * 解析目录的只读守卫。
+ *
+ * 返回对象而不是抛异常，理由同 assertPathIn：handler 的返回约定是 {ok:false,message}。
+ *
+ * 判定顺序（顺序本身就是安全性的一部分）：
+ *   1. 空 → BAD_PATH
+ *   2. 盘符根 / 系统目录 → OUTSIDE_ROOT（**先于**归属判断：
+ *      就算 settings 或库里塞了 C:\Windows 这种根，也不该被当成可信根）
+ *   3. 不在任何可信根内 → OUTSIDE_ROOT
+ *   4. 在可信根内但目录不存在 → DIR_NOT_FOUND（前端才能提示「可能被移动了」）
+ *
+ * 为什么不先判存在再判归属：那样会给渲染进程一个「任意路径是否存在」的探测器
+ * （不存在 = DIR_NOT_FOUND，存在 = OUTSIDE_ROOT）。归属先判，越界路径一律同一种答案。
+ *
+ * 「不存在」和「越界」用不同 code 分开，是因为前端给的下一步不一样：
+ * 前者让用户去设置页重选目录，后者是拒绝执行。
+ *
+ * @param {string} target 待解析的目录
+ * @param {object} [settings] 当前设置
+ * @param {string[]} [extraRoots] 额外可信根（库里已归档的 reportDir）
+ * @returns {null | {ok: false, code: string, message: string}} null = 通过
+ */
+function assertReadablePath(target, settings, extraRoots) {
+  const t = String(target == null ? '' : target).trim();
+  if (!t) return { ok: false, code: 'BAD_PATH', message: '缺少目录参数' };
+  if (isForbiddenScanRoot(t)) {
+    return { ok: false, code: 'OUTSIDE_ROOT', message: '盘符根和系统目录不能读，已拒绝：' + t };
+  }
+  if (!isPathAllowed(t, extraRoots, settings)) {
+    return {
+      ok: false,
+      code: 'OUTSIDE_ROOT',
+      message: '路径不在允许解析的目录内（用例根 / 报告根 / 知识库根，或库里已归档的报告目录），已拒绝：' + t
+    };
+  }
+  let st = null;
+  try {
+    st = fs.statSync(t);
+  } catch (e) {
+    st = null;
+  }
+  if (!st) {
+    // 文案要带上目录本身：用户看到的是「哪一份报告没了」，不是一句干巴巴的失败
+    return { ok: false, code: 'DIR_NOT_FOUND', message: '目录不存在：' + t + '（可能已被移动或删除）' };
+  }
+  if (!st.isDirectory()) {
+    return { ok: false, code: 'NOT_A_DIR', message: '要解析的是目录，这里是个文件：' + t };
+  }
+  return null;
+}
+
 /**
  * 会被**真的当可执行文件启动**的四个设置项（v0.74.7 的 High）。
  *
@@ -992,6 +1066,7 @@ module.exports = {
   settingsRoots,
   isPathAllowed,
   assertPathIn,
+  assertReadablePath,
   EXEC_SETTING_RULES,
   checkExecSetting,
   recheckExecSettings,

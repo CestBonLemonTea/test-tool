@@ -399,8 +399,17 @@ function makeJmx(opts) {
   );
   check(
     '次级操作挪到正文顶部工具条（标题栏只留主操作）',
-    /<div className="jmx-actions">/.test(jmxPage) &&
-      /className="jmx-actions">[\s\S]{0,700}?改参数[\s\S]{0,300}?基于这个重新生成[\s\S]{0,300}?复制摘要[\s\S]{0,300}?打开文件/.test(jmxPage),
+    (() => {
+      // v0.81.0：窗口式正则太脆——工具条里插一个「查看本次压测」就会因为字数超限误红。
+      // 改成先切出工具条这一段，再按顺序找四个按钮文字。
+      const start = jmxPage.indexOf('<div className="jmx-actions">');
+      if (start < 0) return false;
+      const end = jmxPage.indexOf('打开文件', start);
+      if (end < 0) return false;
+      const bar = jmxPage.slice(start, end + 8);
+      const seq = ['改参数', '基于这个重新生成', '复制摘要', '打开文件'].map((k) => bar.indexOf(k));
+      return seq.every((i, k) => i >= 0 && (k === 0 || i > seq[k - 1]));
+    })(),
     'actions not moved'
   );
   check(

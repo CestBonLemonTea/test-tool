@@ -10,6 +10,7 @@ const jmxgen = require('../../shared/jmxgen');
 // CSV 路径规划（纯字符串，和渲染进程共用同一份判断）
 const jmxCsv = require('../../shared/jmxCsv');
 const jmxWriteback = require('../jmx-writeback');
+const { createRunner } = require('../jmeter-run');
 const { acceptScanRoot } = require('../shared-helpers');
 
 function register(deps) {
@@ -462,6 +463,52 @@ function register(deps) {
     // jmeter.bat 可能在任意安装目录（不在白名单里），记一下会话根备查
     rememberPicked(settings.jmeterPath);
     return { ok: true, path: settings.jmeterPath, version: jmeterVersionOf(settings.jmeterPath) };
+  });
+
+  /* ============================================================
+   * 命令行压测（`-n` 非 GUI）：在平台里点一下就把这份 jmx 跑起来
+   *
+   * 和上面那些「用 JMeter 界面打开脚本」的通道**不是一回事**：
+   *   - 那些起 GUI，人手动点开始；
+   *   - 这两个起 `jmeter.bat -n -t ...`，跑完自动解析报告。
+   * 进程、输出、取消的实现在 electron/jmeter-run.js（形状对齐 runner:run）。
+   *
+   * 事件（主进程 → 渲染进程，都是 webContents.send）：
+   *   jmx:run-output  { runId, stream:'stdout'|'stderr', text }
+   *   jmx:run-phase   { runId, phase, message, progress?, samples?, bytes?, elapsedMs }
+   *   jmx:run-exit    { runId, ok, code, canceled, timedOut, dir, report, samples, stderrTail, message, … }
+   * ============================================================ */
+  const jmxRun = createRunner({
+    send: (channel, payload) => {
+      // 渲染进程可能已经关窗/刷新：发不出去就当没发生，不能把主进程带崩
+      const w = getWindow();
+      if (!w) return;
+      if (typeof w.isDestroyed === 'function' && w.isDestroyed()) return;
+      if (w.webContents && typeof w.webContents.send === 'function') w.webContents.send(channel, payload);
+    }
+  });
+
+  /**
+   * 开始一次压测。
+   * @param {{file?:string}} payload jmx 路径（必须在白名单目录里）
+   * @returns {{ok:true, runId, dir, paths}|{ok:false, code, message}}
+   */
+  handle('jmx:run', async (e, { file } = {}) => {
+    assertUnlocked();
+    if (!file) return { ok: false, code: 'NO_FILE', message: '缺少脚本路径' };
+    const bad = assertPathIn(String(file));
+    if (bad) return bad;
+    // 设置实时取：用户可能刚在设置页改了 jmeterPath/报告目录
+    return jmxRun.start({ jmxFile: String(file), settings: getSettings() });
+  });
+
+  /**
+   * 取消当前这次压测（杀进程树，连带 java）。
+   * @param {{runId?:string}} payload 不传 = 取消当前正在跑的那次
+   */
+  handle('jmx:runCancel', async (e, { runId } = {}) => {
+    assertUnlocked();
+    return jmxRun.cancel(runId ? String(runId) : '');
   });
 }
 

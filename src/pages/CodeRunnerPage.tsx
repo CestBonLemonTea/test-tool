@@ -11,11 +11,11 @@ import {
   DownOutlined,
   ReloadOutlined,
   SettingOutlined,
-  ProfileOutlined,
-  CloseOutlined
+  ProfileOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
+import { showTip, dismissTip } from '../tip';
 import PageHeader from '../components/PageHeader';
 import { CODE_LANGS, DEFAULT_TIMEOUT_MS, clampTimeout } from '../../shared/codelab';
 import { TOOLS, RUN_KIND_OPTIONS, RUN_RESULT_OPTIONS, ENV_OPTIONS } from '../../shared/collections';
@@ -166,9 +166,6 @@ const TIMEOUT_PRESETS = [
   { value: 'custom', label: '自定义' }
 ];
 
-/** 提示条自动关闭时间（毫秒） */
-const TIP_DURATION = 30000;
-
 /**
  * 「记入执行账本」可以选的类型。
  *
@@ -254,10 +251,7 @@ export default function CodeRunnerPage() {
   const [ledgerOpen, setLedgerOpen] = useState(false);
   const [ledgerDraft, setLedgerDraft] = useState<any>(null);
   const [ledgerBusy, setLedgerBusy] = useState(false);
-  // 环境提示条（可手动关闭 / 30s 自动关）
-  const [tipVisible, setTipVisible] = useState(false);
-  const [tipPct, setTipPct] = useState(100);
-  const tipTimer = useRef<any>(null);
+  // （环境提示条已改为全局 TipBar：不再有本地的 visible / 百分比 / 计时器 state）
 
   // 模板：下拉「导入模板」+ 完整模板库抽屉
   const [tplOpen, setTplOpen] = useState(false);
@@ -449,39 +443,60 @@ export default function CodeRunnerPage() {
     if (el) el.scrollTop = el.scrollHeight;
   }, [output]);
 
-  /* ---------- 环境缺失 → 显示提示条 + 30s 倒计时 ---------- */
+  /* ---------- 环境缺失 → 全局提示条（TipBar，30s 绿条倒计时） ---------- */
   const missingEnv = useMemo(() => {
     if (!currentRunner) return [];
     return (currentRunner.needs || []).filter((n) => !mergedEnv[n]);
   }, [currentRunner, mergedEnv]);
 
+  /**
+   * 上次弹过的环境组合签名 + 自己那条提示的 id。
+   *
+   * 为什么要记签名：这个 effect 的依赖是 missingEnv（随 mergedEnv 变），
+   * 用户点一次「重新检测」、窗口切回来，它都会再跑一遍。不记签名的话，
+   * 每跑一次就多弹一条一模一样的「缺少环境」，最后叠成一摞。
+   * 同一次停留（运行器没换、缺的东西没变）只弹一次；手动关掉之后也不再复活。
+   *
+   * 为什么要记 id：换运行器时缺的环境可能变了（比如从 groovy 换成 maven），
+   * 这时应该**原地覆盖**那条提示的文案，而不是让两条一起挂着。
+   */
+  const envTipIdRef = useRef('');
+  const envTipSigRef = useRef('');
+
   useEffect(() => {
     if (!missingEnv.length) {
-      setTipVisible(false);
+      // 环境补齐（或切到不需要环境的运行器）：把之前那条收掉，别留一条已经过期的事实
+      if (envTipIdRef.current) {
+        dismissTip(envTipIdRef.current);
+        envTipIdRef.current = '';
+      }
+      envTipSigRef.current = '';
       return;
     }
-    setTipVisible(true);
-    setTipPct(100);
-    if (tipTimer.current) clearInterval(tipTimer.current);
-    const started = Date.now();
-    tipTimer.current = setInterval(() => {
-      const elapsed = Date.now() - started;
-      const pct = Math.max(0, 100 - (elapsed / TIP_DURATION) * 100);
-      setTipPct(pct);
-      if (pct <= 0) {
-        clearInterval(tipTimer.current);
-        setTipVisible(false);
-      }
-    }, 100);
-    return () => {
-      if (tipTimer.current) clearInterval(tipTimer.current);
-    };
+    const sig = missingEnv.slice().sort().join(',');
+    if (sig === envTipSigRef.current && envTipIdRef.current) return;
+    envTipSigRef.current = sig;
+    envTipIdRef.current = showTip({
+      id: 'runner-missing-env',
+      type: 'warning',
+      content: '缺少环境：' + missingEnv.map((n) => ENV_LABEL[n] || n).join('、'),
+      detail: missingEnv.map((n) => ENV_HINT[n]).filter(Boolean).join('；'),
+      // 30 秒：跟原来本地提示条的自动收起时间一致，够看完两条「装什么 / 去哪儿配」
+      durationMs: 30000
+    });
   }, [missingEnv]);
 
-  const closeTip = () => {
-    if (tipTimer.current) clearInterval(tipTimer.current);
-    setTipVisible(false);
-  };
+  /**
+   * 离开本页时收掉自己弹的那条。
+   * TipBar 是全局的，不会跟着页面卸载消失 —— 用户切去别的工具后，
+   * 还挂着一条「代码调试页缺少环境」就是纯噪音（而且点不到、关不掉它的上下文）。
+   */
+  useEffect(
+    () => () => {
+      dismissTip('runner-missing-env');
+    },
+    []
+  );
 
   /* ---------- 切运行器 ---------- */
   const changeRunner = (key: string) => {
@@ -863,30 +878,7 @@ export default function CodeRunnerPage() {
         </Button>
       </div>
 
-      {/* 环境提示条（30s 倒计时绿条） */}
-      {tipVisible && missingEnv.length ? (
-        <div className="env-tip">
-          <div className="env-tip-body">
-            <span className="env-tip-icon">!</span>
-            <span className="env-tip-text">
-              缺少环境：<b>{missingEnv.map((n) => ENV_LABEL[n] || n).join('、')}</b>
-              <span className="muted" style={{ marginLeft: 8 }}>
-                {missingEnv.map((n) => ENV_HINT[n]).filter(Boolean).join('；')}
-              </span>
-            </span>
-            <Button
-              type="text"
-              size="small"
-              icon={<CloseOutlined />}
-              onClick={closeTip}
-              className="env-tip-close"
-              aria-label="关闭环境提示"
-            />
-          </div>
-          {/* 底部自动缩减的绿色粗线 */}
-          <div className="env-tip-bar" style={{ width: `${tipPct}%` }} />
-        </div>
-      ) : null}
+      {/* 环境提示已由全局 TipBar 承担（见上方 effect），这里不再渲染本地提示条 */}
 
       {/* 顶部：运行器 + 超时 + 项目选择 */}
       <div className="runner-bar">

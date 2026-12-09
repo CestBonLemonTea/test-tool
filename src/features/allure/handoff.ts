@@ -22,10 +22,16 @@ import { useEffect } from 'react';
 import { createSlot } from '../handoff/createSlot';
 
 export type AllureHandoff = {
-  /** 要打开并自动解析的 allure-results 目录 */
+  /** 要打开并自动解析的报告目录 */
   dir: string;
   /** 来源提示：从哪条执行记录跳过来的（只有文案用途） */
   from?: string;
+  /**
+   * 报告类型（v0.80.1）。不传 = 'allure'，保住老调用方（测试执行的「关联报告」）。
+   * 'jmeter' 是压测脚本页跑完点「查看测试报告」带过来的跑批目录 ——
+   * 里面是 result.jtl / statistics.json，报告分析页要走压测那条解析路。
+   */
+  kind?: 'allure' | 'jmeter';
 };
 
 /** 待交接的目录槽位（无 TTL；排空即清） */
@@ -34,6 +40,18 @@ const slot = createSlot<AllureHandoff>();
 /** 跳转前写入（value 为空 / 没有 dir 一律当成「取消交接」） */
 export function setAllureHandoff(value: AllureHandoff | null): void {
   if (value && value.dir) slot.set(value);
+  else slot.clear();
+}
+
+/**
+ * 压测报告交接：压测脚本页跑完 →「查看测试报告」→ 报告分析页。
+ *
+ * 和 allure 共用同一个槽位是**故意的**：两者都是「把某个目录带去报告分析页」，
+ * 两套槽 = 两套排空时机 = 迟早出现「上个页面留的目录串到这次」。
+ * 差别只在 kind，消费端按它选解析路径。
+ */
+export function setJmxReportHandoff(value: { dir: string; from?: string } | null): void {
+  if (value && value.dir) slot.set({ dir: value.dir, from: value.from, kind: 'jmeter' });
   else slot.clear();
 }
 
@@ -55,10 +73,12 @@ export function clearAllureHandoff(): void {
  * 依赖故意留空 —— 交接只发生在跳转那一刻，之后用户在页面里换目录
  * 不该被这个钩子覆盖回去。
  */
-export function useAllureHandoff(onDir: (dir: string, from?: string) => void): void {
+export function useAllureHandoff(
+  onDir: (dir: string, from?: string, kind?: 'allure' | 'jmeter') => void
+): void {
   useEffect(() => {
     const h = takeAllureHandoff();
-    if (h && h.dir) onDir(h.dir, h.from);
+    if (h && h.dir) onDir(h.dir, h.from, h.kind);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 }

@@ -7,6 +7,7 @@ import Sidebar from './components/Sidebar';
 import LockScreen, { type UnlockResult } from './components/LockScreen';
 import ErrorBoundary from './components/feedback/ErrorBoundary';
 import WeatherLayer from './components/WeatherLayer';
+import TipBarHost from './components/TipBar';
 import CollectionPage from './components/CollectionPage';
 import StateEmpty from './components/states/StateEmpty';
 import JsonTool from './pages/JsonTool';
@@ -585,6 +586,13 @@ function AppBody({
         装完软件不该突然满屏飘雪，得用户自己点开。
       */}
       <WeatherLayer kind={boot && boot.settings ? boot.settings.weatherFx : 'none'} primary={skin.primary} />
+      {/*
+        通用提示条（src/tip.ts + src/components/TipBar.tsx）：全应用挂一次。
+        position: fixed + z-index 900，压在 antd 弹窗 / 抽屉（1000+）之下，不挡 Modal。
+        挂在 .app 里的理由是「跟页面同一棵 React 树」—— 主题变量、错误边界都在，
+        但它自己不吃布局（fixed 脱离文档流），所以放这儿不会挤动侧栏。
+      */}
+      <TipBarHost />
       <Sidebar route={route} onNavigate={setRoute} counts={counts} onLock={doLock} trashCount={trashCount} />
       {/*
         shell 接线：只有集合页走 PageShell（.main 不再滚动，.pg-body 是唯一滚动区）。

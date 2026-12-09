@@ -46,7 +46,8 @@ const ELECTRON_DIR = path.join(__dirname, '..', 'electron');
  * 注意：这个数字是**整个 electron/ 目录的通道总数**，多人并行改不同域时
  * 以最后一次实测为准（合并后跑一遍 node scripts/test-ipc-unique.cjs 对一下）。
  */
-const EXPECTED_CHANNELS = 133;
+/* v0.80.0：加命令行压测两条通道（jmx:run / jmx:runCancel）→ 133 + 2 = 135 */
+const EXPECTED_CHANNELS = 135;
 
 /**
  * 递归列出 electron/ 下所有 .js。

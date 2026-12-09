@@ -36,8 +36,9 @@ const DIRS = [
   {
     key: 'REPORT_ROOT',
     label: '压测报告目录',
-    fallback: ['Documents', '测试工作台', 'jmx', '压测结果'],
-    example: 'D:\\AI_Workspace\\jmx\\压测结果',
+    // 目录改过名：老版本是 jmx\压测结果，现在用 jmx\TestResult（workspace-derive 里探测，谁存在用谁）
+    fallback: ['Documents', '测试工作台', 'jmx', 'TestResult'],
+    example: 'D:\\AI_Workspace\\jmx\\TestResult',
     usedBy: 'test-jtl.cjs / test-main.cjs'
   },
   {

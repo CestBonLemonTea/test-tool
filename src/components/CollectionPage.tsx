@@ -21,7 +21,8 @@ import {
   MenuFoldOutlined,
   MenuUnfoldOutlined,
   SettingOutlined,
-  CodeOutlined
+  CodeOutlined,
+  InboxOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
@@ -47,6 +48,8 @@ import { setFlowHandoff } from '../features/flows/handoff';
 import StateEmpty from './states/StateEmpty';
 import StateError from './states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from './states/LoadingRows';
+import RunReportSummary from './RunReportSummary';
+import { aggregateRuns } from '../../shared/runSummary';
 import { buildHayIndex, matchHay, normalizeKeyword, readHay, recordHay } from '../utils/searchIndex';
 import { DIALOG_W } from '../dialogWidth';
 import type { OnNavigate } from '../route';
@@ -332,7 +335,7 @@ export default function CollectionPage({
   /**
    * 关联报告：字段名 + 「什么条件下才显示」都由 capabilities.linkedReport 决定。
    *
-   * 为什么不写 `conf.key === 'runs'`：
+   * 为什么不按集合名写死判断：
    *   v0.46 刚把「某个集合支持什么」收口到 shared/collections.js 的 capabilities，
    *   页面再按 key 写 if/else 就等于把刚拆掉的耦合装回去。
    *   没有这个能力的集合（其余 4 个）自然什么都不渲染，代码路径完全不变。
@@ -1299,7 +1302,12 @@ export default function CollectionPage({
     // v0.76.4：长文本一律走 OverflowTip —— 截断了才弹气泡，看得见全文（原来只有原生 title）
     if (f.type === 'url') return <OverflowTip className="ellipsis mono muted" text={String(value)} />;
     if (f.type === 'secret') return <span className="mono muted">••••••</span>;
-    if (f.type === 'datetime') return <span className="muted">{fmtTime(Number(value), true)}</span>;
+    /*
+      时间单独一类：`cell-time` 是 nowrap 的。
+      「12-09 12:48」里有空格，列宽差几像素浏览器就折成两行（实测 94px 时就是这样），
+      折行后行高翻倍、整张表看着像错位。宁可让它省略，也不要折。
+    */
+    if (f.type === 'datetime') return <span className="muted cell-time">{fmtTime(Number(value), true)}</span>;
     if (f.type === 'link') return <OverflowTip className="ellipsis" text={linkMap[String(value)] || '（已删除）'} />;
     return <OverflowTip className="ellipsis" text={String(value)} />;
   };
@@ -1320,18 +1328,217 @@ export default function CollectionPage({
     result: 0.8,
     ranAt: 1.3
   };
+  /**
+   * 分栏模式（左账本 + 右常驻详情）下左栏只有整宽的三分之二。
+   * 这里集中算一次，下面所有列宽都要用它：同一件事别在几处各判一次，
+   * 否则「哪些集合分栏」就有了多个事实源。
+   */
+  const isSplitLayout = conf.layout === 'split';
+  /*
+    分栏时左栏宽度跟着窗口走，列再多也装不下所有字段 → 需要知道窗口宽度来决定砍哪列。
+    只在分栏模式下监听 resize：整宽布局列宽是百分比，本来就会自适应，不必为此重渲染。
+  */
+  const [winW, setWinW] = useState<number>(() => (typeof window === 'undefined' ? 1920 : window.innerWidth));
+  useEffect(() => {
+    if (!isSplitLayout) return undefined;
+    const onResize = () => setWinW(window.innerWidth);
+    onResize();
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, [isSplitLayout]);
+  /**
+   * 表格实际宽度（像素）。分栏时必须量出来才能算像素列宽 —— 见下面 shareWidth 的注释。
+   * 用 ResizeObserver 而不是只靠 window.resize：左栏宽度还会被「标签栏收起/展开」、
+   * 窗口内面板折叠影响到，窗口尺寸不变而表格变宽的情况真实存在。
+   */
+  // antd v5 的 Table ref 不是 DOM 节点，是 { nativeElement, scrollTo } 这种对象 ——
+  // 直接 observe(ref.current) 会抛「parameter 1 is not of type 'Element'」，整页白掉
+  const tableRef = useRef<any>(null);
+  const [tableW, setTableW] = useState(0);
+  useEffect(() => {
+    if (!isSplitLayout) { setTableW(0); return undefined; }
+    const holder: any = tableRef.current;
+    const el = holder && (holder.nativeElement || holder);
+    if (!el || !(el instanceof Element)) return undefined;
+    const measure = () => setTableW(el.clientWidth);
+    measure();
+    if (typeof ResizeObserver === 'undefined') {
+      window.addEventListener('resize', measure);
+      return () => window.removeEventListener('resize', measure);
+    }
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [isSplitLayout]);
+  /**
+   * 列权重。分栏时两处要改：
+   *   · ranAt（执行时间）改吃固定像素 → 权重必须是 0，否则它既占权重又拿固定 px，
+   *     百分比之和又不够 100%，浏览器照旧摊空隙（就是这次要修的那个 bug）；
+   *   · result（结果）只有一个 Tag，但表头「本次结果」要占 4 个字 → 稍微多给一点。
+   */
+  const weightOf = (key: string) => {
+    if (!isSplitLayout) return FIELD_WEIGHT[key] || 1;
+    if (key === 'ranAt') return 0;
+    if (key === 'result') return 1;
+    // 类型列装的是一个 Tag（「接口测试」4 个字 + Tag 内边距 ≈ 80px），权重 1 时只有 73px，
+    // Tag 会被切掉一个字的边。窄栏下补到 1.2，代价从标题列出（它本来就有省略号和 tooltip）
+    if (key === 'kind') return 1.2;
+    return FIELD_WEIGHT[key] || 1;
+  };
   const listMeta = conf.listFields
-    .map((key: string) => ({ key, f: conf.fields.find((x: any) => x.key === key), weight: FIELD_WEIGHT[key] || 1 }))
-    .filter((x: any) => x.f);
+    .map((key: string) => ({
+      key,
+      f: conf.fields.find((x: any) => x.key === key),
+      // 分栏时「执行时间」要多一点：整宽排在两栏里只剩 106px，
+      // 而「2026-12-09 11:27」要 130px —— 不给够就变成「2026-12-09…」，日期都对不上号
+      weight: weightOf(key)
+    }))
+    .filter((x: any) => x.f)
+    /*
+      分栏 + 窄窗口时去掉「关联接口」和「执行时间」：左栏在 1366 屏上只剩 ~630px，
+      扣掉勾选列/更新/操作 三个固定列（228px）后，四列内容根本分不开 ——
+      实测「通过 11 失败 2」被压成「» 11 失 2」，「退款接口·改动后回归」压成「退款接…」。
+      这两条右边详情第一屏就有，不算丢；留 标题/类型/状态/结果/更新 五列刚好。
+      阈值 1440：1920 全宽时左栏 1238px，全留着也不挤。
+    */
+    .filter((x: any) => !(isSplitLayout && winW < 1440 && (x.key === 'apiRef' || x.key === 'ranAt')));
   const hasList = listMeta.length > 0;
   // 名称列宽度来自 capabilities.titleWidthPct。
   // 迁移注脚：旧实现写的是 conf.key === 'sites' ? 32 : 50；
   // 现在站点（账号列内容长）在 shared/collections.js 里配 32，组件不再认识集合名。
-  const titlePct = !hasList ? 64 : caps.titleWidthPct;
-  const titleWidth = `${titlePct}%`;
+  /**
+   * 标题列别占太多：这些记录的标题都不长（「退款接口 · 改动后回归」），
+   * 「结果 / 执行时间 / 本次结果」才是要一眼读全的。分栏时把标题压到 28%，
+   * 腾出来的空间按权重分给别的列；28% 是实测值 —— 36% 时「结果」表头已经变成
+   * 「结…」、「类型」的标签被截成「压…」。
+   */
+  const titlePct = !hasList
+    ? 64
+    : isSplitLayout
+      ? Math.min(caps.titleWidthPct, 28)
+      : caps.titleWidthPct;
   const restPct = hasList ? 100 - titlePct : 36;
-  const totalWeight = listMeta.reduce((s: number, x: any) => s + x.weight, 0) + 1.1 + 1.1;
-  const pct = (w: number) => `${((restPct * w) / totalWeight).toFixed(2)}%`;
+  /**
+   * 行内指标（v0.80）：把「通过 39 / 失败 3」这种一眼能判断的东西压进列表行。
+   *
+   * 取哪些字段由集合配置的 rowMetrics 决定（shared/collections.js），这里只负责画：
+   * 别的集合想要同样的行内数字，加一段配置就行，不用回来改组件。
+   */
+  /**
+   * 指标列权重给得比别的列宽（2.0）：一格里要塞「通过 39 / 失败 3」两个数字。
+   * 但也别给太宽 —— 列宽是按权重**重新分配百分比**的，这里多要一分，
+   * 「结果」「更新时间」就跟着缩一分（实测 2.4 时「结果」表头已经变成「结…」）。
+   */
+  /*
+    分栏窄栏（1366）时把权重抬到 2.6：「TPS 320 错误率 0.2%」这类两个字段的结果
+    比「通过 11 失败 2」长三成，2.0 时会被压成「T… 320 错… 0.2%」——
+    标签被省略就等于只有数字没有含义。标题列本来就有 tooltip 兜底，让一点给它更划算。
+  */
+  const metricsWeight = conf.rowMetrics && conf.rowMetrics.length ? (isSplitLayout && winW < 1440 ? 2.6 : 2.0) : 0;
+
+  /**
+   * 分栏时的「固定像素列」：更新时间 96 / 操作 84 / 勾选 40。
+   *
+   * 旧实现把更新时间、操作这两列仍按 1.1 权重算进 totalWeight，宽度却写成
+   * 固定 px —— 百分比只覆盖了约 76% 的 restPct，剩下的空隙被浏览器摊回各列，
+   * 「96/84 不随容器缩」的意图反而没生效，1366 宽时整表还溢出约 80px。
+   *
+   * 现在的算法：先把固定列的像素从可分配宽度里扣掉，剩下的才按权重切成百分比。
+   * CSS 的百分比只能按整表宽算，所以分栏时每列写成
+   *   calc(P% - (P/100) * fixedPx)
+   * 把固定列的像素按比例从每一列身上扣回来；P 之和正好是 100%，
+   * 于是 Σ列宽 = 整表宽，浏览器没有空隙可摊，固定列也真正固定住了。
+   *
+   * 勾选列 40px 也计入 fixedPx：它是 antd 在 columns 之外额外插的一列，
+   * 不算进来同样会制造「百分比 < 100%」的空隙。
+   */
+  // 104 而不是 96：「12-08 13:02」11 个字符 + 单元格左右内边距，96 会截成「12-08 13:…」
+  const FIXED_UPDATED_W = 104;
+  /*
+    执行时间也是固定列。它的权重在分栏里被压成 0（见上面 listMeta 的 weightOf），
+    0 权重换算出来是 0px，落到 shareWidth 的 56px 下限 —— 表头「执…」、内容「20…」。
+    这一列写的是完整时间「2026-12-09 12:17:31」（19 个字符，约 132px）+ 左右内边距，
+    96px 截成「2026-12-…」（年份留着、时分没了，比不显示更糟），132px 还差一点，
+    实测 152px 才完整放得下。
+  */
+  const FIXED_TIME_W = 152;
+  const FIXED_OP_W = 84;
+  /*
+    非分栏（整宽列表）时「更新时间 / 操作」两列仍按权重走百分比，这两个常量就是它们的权重。
+    更新时间从 1.1 抬到 1.35：整宽 875px 的表里 1.1 只分到 94px，
+    「12-09 12:48」刚好卡在折行临界（实测折成两行）—— 抬到 1.35 约 106px，稳稳一行。
+    操作列只有三个图标按钮，1.1 够，不动。
+  */
+  const UPDATED_WEIGHT = 1.35;
+  const OP_WEIGHT = 1.1;
+  const FIXED_CHECK_W = 40;
+  /*
+    1366 + 分栏时左栏只有 ~630px：勾选/更新/操作三列固定 228px，
+    剩下的分给 标题/类型/状态/结果 —— 结果列只剩 ~110px，
+    「通过 11 失败 2」被压成「通… 11 失… 2」，「错误率 0.2%」被压成「错… 0.2%」。
+    这一列是这个页面的主要信息，不能被压。所以窄分栏下把「更新」整列去掉：
+    列表本来就默认按最近修改排序，具体时间右边详情里有。1920 全宽仍保留。
+  */
+  const showUpdatedCol = !(isSplitLayout && winW < 1440);
+  const showRanAtCol = !(isSplitLayout && winW < 1440);
+  const fixedPx = isSplitLayout
+    ? (showUpdatedCol ? FIXED_UPDATED_W : 0) + (showRanAtCol ? FIXED_TIME_W : 0) +
+      FIXED_OP_W + (filtered.length ? FIXED_CHECK_W : 0)
+    : 0;
+  // 分栏时固定列已经摘出权重池；非分栏时它们仍按 1.1 / 1.1 的权重走百分比
+  const totalWeight = listMeta.reduce((s: number, x: any) => s + x.weight, 0) +
+    metricsWeight +
+    (isSplitLayout ? 0 : UPDATED_WEIGHT + OP_WEIGHT);
+  /**
+   * 把一个「占可分配宽度的百分比」翻译成 CSS 宽度。
+   * 非分栏：直接用百分比；分栏：扣掉固定列像素后换算成**像素**。
+   *
+   * 为什么分栏不能给 calc() 百分比：antd 表头、表体是两张 table，表头那张的
+   * colgroup 是它自己量完写回的**数字**（实测 127.25px ×4，四列全被摊成等宽），
+   * 表体那张才是我们给的 calc()。两张表宽度对不上 → 表头表体错位、ellipsis 也不生效。
+   * 改成像素后两张表拿到同一组数字，错位消失。
+   */
+  const shareWidth = (p: number) => {
+    if (!isSplitLayout) return `${p.toFixed(2)}%`;
+    if (!tableW) return `${p.toFixed(2)}%`; // 首帧还没量到；ResizeObserver 下一帧就纠正
+    // 下限 56px：「12-08」这种最短内容也得放得下，再窄宁可整表横向滚动
+    const px = Math.max(56, Math.round((tableW * p) / 100 - (p / 100) * fixedPx));
+    return `${px}px`;
+  };
+  const pct = (w: number) => shareWidth((restPct * w) / totalWeight);
+  const titleWidth = isSplitLayout ? shareWidth(titlePct) : `${titlePct}%`;
+
+  /**
+   * 取这一行该显示哪组指标。
+   * 配置里每组都带 when（按 kind 分流），取第一条命中的；
+   * 一个能显示的值都没有就返回 null，让单元格退化成「—」，而不是画个空壳。
+   */
+  const rowMetricsOf = (rowData: any) => {
+    const groups = (conf.rowMetrics || []) as any[];
+    if (!groups.length) return null;
+    const data = rowData || {};
+    const group = groups.find((g: any) => {
+      const when = g && g.when;
+      if (!when || !when.field) return true;
+      const allow = Array.isArray(when.equals) ? when.equals : [when.equals];
+      return allow.indexOf(data[when.field]) >= 0;
+    });
+    if (!group) return null;
+    const items = ((group.items || []) as any[])
+      .map((it: any) => {
+        const raw = data[it.field];
+        if (raw === undefined || raw === null || raw === '') return null;
+        const n = Number(raw);
+        const text = isFinite(n)
+          ? (typeof it.digits === 'number' ? n.toFixed(it.digits).replace(/\.0+$/, '') : String(n))
+          : String(raw);
+        // 0 个失败不该标红：红色是「去看一眼」的信号，0 看了也是白跑一趟
+        const tone = it.tone === 'bad' ? (isFinite(n) && n > 0 ? 'bad' : '') : it.tone || '';
+        return { label: String(it.label || ''), text: text + String(it.suffix || ''), tone };
+      })
+      .filter(Boolean) as { label: string; text: string; tone: string }[];
+    return items.length ? items : null;
+  };
 
   const columns: any[] = [
     {
@@ -1435,24 +1642,63 @@ export default function CollectionPage({
       )
     },
     ...listMeta.map(({ key, f, weight }: any) => ({
-      title: f.label,
+      /*
+        分栏时把「结果」（正常/异常这个状态）改叫「状态」：
+        下面的指标列在分栏里短写成「结果」，两列同名会让人分不清谁是状态、谁是跑批数字。
+        只在这一种布局里改名，宽屏仍是「结果 / 本次结果」，与表单里的字段名保持一致。
+      */
+      title: isSplitLayout && key === 'result' ? '状态' : f.label,
       dataIndex: ['data', key],
       key,
-      width: pct(weight),
+      width: isSplitLayout && key === 'ranAt' ? FIXED_TIME_W : pct(weight),
       ellipsis: true,
       render: (value: any) => renderListField(f, value)
     })),
-    {
-      title: '更新时间',
-      dataIndex: 'updated_at',
-      key: 'updated_at',
-      width: pct(1.1),
-      render: (v: number) => <span className="muted">{fmtTime(v)}</span>
-    },
+    // 指标列：只在集合配了 rowMetrics 时出现，其余集合的列结构一字不变
+    ...(conf.rowMetrics && conf.rowMetrics.length
+      ? [
+          {
+            // 窄栏里「本次结果」四个字会把表头挤成「结…」，分栏时用短标题，语义没变
+            title: isSplitLayout ? '结果' : '本次结果',
+            key: 'row-metrics',
+            width: pct(metricsWeight),
+            // 不开 ellipsis：这列的字数固定（两个「标签+数字」），被截断就丢结论
+            ellipsis: false,
+            render: (_: any, r: any) => {
+              const items = rowMetricsOf(r.data);
+              if (!items) return <span className="muted">—</span>;
+              return (
+                <span className="row-metrics">
+                  {items.map((it) => (
+                    <span className={'row-metric' + (it.tone ? ' is-' + it.tone : '')} key={it.label}>
+                      <span className="row-metric-label">{it.label}</span>
+                      <b>{it.text}</b>
+                    </span>
+                  ))}
+                </span>
+              );
+            }
+          }
+        ]
+      : []),
+    ...(showUpdatedCol
+      ? [
+          {
+            title: isSplitLayout ? '更新' : '更新时间',
+            dataIndex: 'updated_at',
+            key: 'updated_at',
+            width: isSplitLayout ? FIXED_UPDATED_W : pct(UPDATED_WEIGHT),
+            // 分栏时宽度是死的，窗口再小就会切字 → 宁可省略号，也不要半个时间
+            ellipsis: isSplitLayout,
+            // cell-time：nowrap。整宽时「12-09 12:48」的空格是断行点，差几像素就折两行（见 styles.css）
+            render: (v: number) => <span className="muted cell-time">{fmtTime(v)}</span>
+          }
+        ]
+      : []),
     {
       title: '',
       key: 'op',
-      width: pct(1.1),
+      width: isSplitLayout ? FIXED_OP_W : pct(OP_WEIGHT),
       render: (_: any, r: any) => (
         <div className="row-actions" onClick={(e) => e.stopPropagation()}>
           {/*
@@ -1503,6 +1749,134 @@ export default function CollectionPage({
       )
     }
   ];
+
+  /**
+   * 分栏布局（v0.80）：左列表 / 右常驻详情。
+   *
+   * 开关来自集合配置（conf.layout === 'split'）—— 框架不认识「测试执行」这个名字。
+   * 用户原话「抽屉切换记录要点 2 次」：点行弹抽屉、看完再关掉，同一件事做两遍；
+   * 分栏之后点一行只换右边内容。没开这个开关的集合走老路径，一行都不用改。
+   */
+  const split = conf.layout === 'split';
+
+  /**
+   * 顶部聚合条：近 7 天次数 / 通过率 / 失败最多的接口 / 最慢 P95。
+   *
+   * 全部从**已经加载的列表**算：这只是换个排列，为它再开一条 IPC 去读库不值。
+   * labelOf 交给页面做：apiRef 存的是 id，名字只有这一层解析得出来。
+   */
+  const runStats = useMemo(() => {
+    if (conf.statsBar !== 'runs') return null;
+    return aggregateRuns(all, {
+      days: 7,
+      labelOf: (it: any) => {
+        const d = (it && it.data) || {};
+        const apiName = d.apiRef ? linkMap[String(d.apiRef)] : '';
+        return String(apiName || d.scene || (it && it.title) || '未命名');
+      }
+    });
+  }, [conf.statsBar, all, linkMap]);
+
+  /**
+   * 聚合条两组的分子分母：hover 就能看到，不用去猜「98% 是什么的 98%」。
+   * 功能组 = 通过条数 / 判定条数；压测组 = 失败采样 / 总采样。
+   */
+  const statTip = (group: 'functional' | 'perf', s: any) => {
+    if (!s) return '';
+    if (group === 'functional') {
+      return `功能执行 ${s.functional.runs} 次：通过 ${s.functional.passed} 条 / 判定 ${s.functional.passed + s.functional.failed} 条`;
+    }
+    return `压测 ${s.perf.runs} 次：失败采样 ${s.perf.fails} / 总采样 ${s.perf.samples}`;
+  };
+
+  /**
+   * 详情的全部 props：抽屉和分栏共用同一份。
+   * 两处各写一遍的话，改一个回调就会有一边漏改——「同一逻辑两份实现」的老坑。
+   */
+  const detailProps: any = {
+    record: detail,
+    conf,
+    linkMap,
+    onClose: () => setDetail(null),
+    onEdit: () => {
+      setFormRecord(detail);
+      setFormSeq((n) => n + 1);
+      setFormOpen(true);
+    },
+    onDeleted: () => {
+      setDetail(null);
+      loadAll();
+      onCounts();
+    },
+    onLogRun: (rec: any) => onLogRun && onLogRun(rec),
+    onOpenCase,
+    onNavigate,
+    extraActions:
+      conf.key === 'flows' && detail ? (
+        <Space size={4} align="center">
+          <Button
+            size="small"
+            icon={<CodeOutlined />}
+            // 说明从「灰字」挪进 title：详情头部本来就是一行挤三样（标题 + 动作 + 关闭），
+            // 一句 180px 的灰字会把标题压成两个字，反而看不出这是哪条流程
+            title="跳到「代码生成」并自动载入这条流程，改完可直接保存"
+            onClick={() => {
+              const d = (detail && detail.data) || {};
+              const kind = String(d.kind || '').toLowerCase() === 'api' ? 'api' : 'ui';
+              if (!onNavigate) {
+                toast('打不开代码生成页', 'warning');
+                return;
+              }
+              // 交接槽只生效一次：代码生成页挂载时 take 并清空
+              setFlowHandoff({
+                id: String(detail.id),
+                kind: kind as 'ui' | 'api',
+                name: String(detail.title || d.name || '')
+              });
+              setDetail(null);
+              onNavigate({ type: 'tool', key: 'codegen' });
+            }}
+          >
+            去生成代码
+          </Button>
+        </Space>
+      ) : null
+  };
+
+  /**
+   * 分栏右侧：有选中就常驻详情，没选中给空态。
+   * 详情里再内嵌一块报告摘要（conf.reportSummary 决定要不要），
+   * 这样「这条执行过了几条、挂在哪」不用跳到报告分析页再找一遍目录。
+   */
+  const detailPanel = split ? (
+    <div className="collection-detail">
+      {detail ? (
+        <RecordDetail
+          {...detailProps}
+          inline
+          extraBody={
+            conf.reportSummary ? (
+              <RunReportSummary
+                record={detail}
+                conf={conf}
+                /* 这块只出现在分栏右栏（420px），压测表按窄栏收列；抽屉那条路不带 extraBody */
+                compact
+                // 「选择报告目录」就是页头那个导入压测报告的入口：全集合只有它会真的去选目录
+                onArchive={() => setReportOpen(true)}
+                onGoReport={onNavigate ? () => onNavigate({ type: 'tool', key: 'report' }) : undefined}
+              />
+            ) : null
+          }
+        />
+      ) : (
+        <div className="collection-detail-empty">
+          <InboxOutlined className="collection-detail-empty-icon" />
+          <div className="collection-detail-empty-title">左侧选一条记录</div>
+          <div className="muted">点一行只换右边内容，不用再点开抽屉</div>
+        </div>
+      )}
+    </div>
+  ) : null;
 
   /*
     页头计数用 `total`（同过滤条件下的全量条数），不是 `all.length`（本次载入的行数）：
@@ -1693,12 +2067,21 @@ export default function CollectionPage({
           <span className="pg-status-sep">·</span>
           <span>上次同步 {lastSyncAt ? clockText(lastSyncAt) : '—'}</span>
           <span className="pg-status-spacer" />
-          <span className="pg-status-keys">Ctrl+N 新增 · / 搜索 · Esc 关闭详情</span>
+          <span className="pg-status-keys">
+            {/* 分栏下 Esc 是「清空右栏」，不是「关抽屉」：文案跟着 split 走，别让快捷键说明骗人 */}
+            Ctrl+N 新增 · / 搜索 · {split ? 'Esc 清空右侧详情' : 'Esc 关闭详情'}
+          </span>
         </>
       }
     >
       {/* 左栅只在真有标签时才出现：没标签时让它消失，把 176px 还给表格 */}
-      <div className={'collection-body' + (asideOpen && tagList.length ? '' : ' collection-body--folded')}>
+      <div
+        className={
+          'collection-body' +
+          (asideOpen && tagList.length ? '' : ' collection-body--folded') +
+          (split ? ' collection-body--split' : '')
+        }
+      >
         {asideOpen && tagList.length ? (
           <aside className="tag-panel collection-aside">
             <div className="tag-panel-head">
@@ -1741,6 +2124,79 @@ export default function CollectionPage({
 
         <div className="collection-main">
           {/*
+            顶部聚合条（只对配了 statsBar 的集合出现）。
+            用户要的是「一眼看出这几天怎么样」，所以四条都压在表头上方，
+            不占列、不弹窗；数字全是现算的，不新增 IPC。
+          */}
+          {runStats ? (
+            <div className="runs-stats">
+              <div className="runs-stat">
+                <span className="runs-stat-label">近 {runStats.days} 天</span>
+                <b>{runStats.total} 次</b>
+              </div>
+              {/*
+                两组数字分开摆（v0.80 修）：功能执行的单位是「条用例」，
+                压测的单位是「个采样」。旧实现把两组相加得一个「通过率」，
+                400 个采样能把 3 条失败用例稀释成 0.7%——那个百分数谁也不认识。
+                现在功能只说「通过率」，压测只说「采样错误率」，不许跨组相加；
+                没样本 / 没用例的那组显示「—」。
+              */}
+              <div className="runs-stat" title={statTip('functional', runStats)}>
+                <span className="runs-stat-label">功能通过率</span>
+                <b>{runStats.functional.passRate === null ? '—' : runStats.functional.passRate + '%'}</b>
+              </div>
+              <div className="runs-stat" title={statTip('perf', runStats)}>
+                <span className="runs-stat-label">采样错误率</span>
+                <b className={runStats.perf.errRate ? 'tone-bad' : undefined}>
+                  {runStats.perf.errRate === null ? '—' : runStats.perf.errRate + '%'}
+                </b>
+              </div>
+              <div className="runs-stat">
+                <span className="runs-stat-label">功能失败最多</span>
+                <b className={runStats.functional.worst ? 'tone-bad' : undefined}>
+                  {runStats.functional.worst
+                    ? `${runStats.functional.worst.label} · ${runStats.functional.worst.count}`
+                    : '—'}
+                </b>
+              </div>
+              {/*
+                压测的「失败最多」以前永远不出现（旧实现只在 api/ui 分支里统计），
+                而压测恰恰是最该看这项的。单位是采样条数，按场景（scene）归组。
+              */}
+              <div className="runs-stat">
+                <span className="runs-stat-label">压测错误最多</span>
+                <b className={runStats.perf.worst ? 'tone-bad' : undefined}>
+                  {runStats.perf.worst ? `${runStats.perf.worst.label} · ${runStats.perf.worst.count}` : '—'}
+                </b>
+              </div>
+              <div className="runs-stat">
+                <span className="runs-stat-label">最慢 P95</span>
+                <b>{runStats.slowest ? Math.round(runStats.slowest.p95) + ' ms' : '—'}</b>
+              </div>
+              {/*
+                聚合只算「已载入的这一批」：库里 6300 条而前端只拿到 200 条时，
+                不写清楚，用户会把「最近 200 条算出来的 98%」当成全库结论（U5 的同款坑）。
+              */}
+              {slot.total > all.length || runStats.undated ? (
+                <div className="runs-stat-notes">
+                  {slot.total > all.length ? (
+                    <span
+                      className="runs-stat-note muted"
+                      title={`库里共 ${slot.total} 条，聚合只用到已载入的 ${all.length} 条`}
+                    >
+                      统计基于最近 {all.length} 条
+                    </span>
+                  ) : null}
+                  {runStats.undated ? (
+                    <span className="runs-stat-note muted" title="这些记录没填执行时间，没算进上面几条">
+                      {runStats.undated} 条没填执行时间
+                    </span>
+                  ) : null}
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+          {/*
             失败不清屏（F1）：这次没读成功、但手上有上一次的结果时，压一条错误条，
             明确写「下面还是上次读到的」，用户可以就地重试，列表和上下文都不丢。
             这条和下面 emptyText 里的 failed 空状态是互斥的两条路：
@@ -1767,10 +2223,14 @@ export default function CollectionPage({
               所以这里用 sticky 属性 + 作用域 CSS（.pg-body .ant-table-thead th）兜底背景。
           */}
           <Table
+            ref={tableRef}
             className="collection-table"
             dataSource={filtered}
             columns={columns}
             rowKey="id"
+            /* 分栏时高亮「正开着的那一条」：右边详情和左边行要对得上号，
+               否则滚两屏回来就分不清看的是哪一行（抽屉模式没有这个问题，抽屉本身就是锚点） */
+            rowClassName={(r) => (detail && r.id === detail.id ? 'ant-table-row-active' : '')}
             size="middle"
             tableLayout="fixed"
             /* 有数据时用遮罩（不闪、不清屏）；没数据时用骨架行，避免「转圈 → 空白 → 行突然出现」 */
@@ -1781,14 +2241,20 @@ export default function CollectionPage({
              *
              * 只在「有数据」时给 rowSelection —— 空列表还摆着一排复选框，
              * 看起来像「有什么可选但没显示出来」。
+             *
+             * 分栏时**保留**勾选列（没有为了省 40px 砍掉）：
+             *   它是列表里唯一能批量移入回收站的入口，砍掉不是省宽度，是删能力；
+             *   而 40px 已经计入上面的 fixedPx，不会再制造「百分比之外的空隙」。
+             *   点复选框（批量删）和点行（看详情）由 antd 各自拦冒泡，
+             *   两种心智可以共存，不需要二选一。
              */
             rowSelection={
               filtered.length
                 ? {
                     selectedRowKeys: picked as any,
                     onChange: (keys) => setPicked(keys as string[]),
-                    /* 勾选列别太宽：这一页的信息密度已经很高了 */
-                    columnWidth: 40,
+                    /* 勾选列别太宽：这一页的信息密度已经很高了（宽度常量见 FIXED_CHECK_W） */
+                    columnWidth: FIXED_CHECK_W,
                     getCheckboxProps: (r: any) => ({
                       /* 正在批量删的时候禁止再勾，避免改到一半的集合 */
                       disabled: bulkBusy,
@@ -1865,71 +2331,17 @@ export default function CollectionPage({
             })}
           />
         </div>
+        {/* 分栏右侧：详情常驻，点行只换这里的内容 */}
+        {detailPanel}
       </div>
       </PageShell>
 
-      <RecordDetail
-        record={detail}
-        conf={conf}
-        linkMap={linkMap}
-        onClose={() => setDetail(null)}
-        onEdit={() => {
-          setFormRecord(detail);
-          setFormSeq((n) => n + 1);
-    setFormOpen(true);
-        }}
-        onDeleted={() => {
-          setDetail(null);
-          loadAll();
-          onCounts();
-        }}
-        onLogRun={(rec: any) => onLogRun && onLogRun(rec)}
-        /*
-          v0.73（评审报告 §4.6 S2/S3）：详情页里「关联用例」与「用这条接口生成代码」
-          这两个动作，数据层 / IPC / 消费端早就齐了，缺的只是把 CollectionPage 手里的
-          两个回调往下递一层 —— 之前这里没传，RecordDetail 只能退化成不可点的纯文本，
-          等于「只差一次点击」卡在了透传上。
-          不传也没事：RecordDetail 两个 prop 都是可选的，会退化成只读文本。
-        */
-        onOpenCase={onOpenCase}
-        onNavigate={onNavigate}
-        /*
-          v0.63：流程模板的「去生成代码」（带灰字说明）。
-          流程的步骤只能在「代码生成」那边改（保存为流程 → 载入 → 调步骤），
-          在模板这边点开只能改名字/备注，所以给一条直达入口。
-        */
-        extraActions={
-          conf.key === 'flows' && detail ? (
-            <Space size={4} align="center">
-              <Button
-                size="small"
-                icon={<CodeOutlined />}
-                onClick={() => {
-                  const d = (detail && detail.data) || {};
-                  const kind = String(d.kind || '').toLowerCase() === 'api' ? 'api' : 'ui';
-                  if (!onNavigate) {
-                    toast('打不开代码生成页', 'warning');
-                    return;
-                  }
-                  // 交接槽只生效一次：代码生成页挂载时 take 并清空
-                  setFlowHandoff({
-                    id: String(detail.id),
-                    kind: kind as 'ui' | 'api',
-                    name: String(detail.title || d.name || '')
-                  });
-                  setDetail(null);
-                  onNavigate({ type: 'tool', key: 'codegen' });
-                }}
-              >
-                去生成代码
-              </Button>
-              <span className="muted" style={{ fontSize: 11, maxWidth: 180, lineHeight: 1.4 }}>
-                跳到「代码生成」并自动载入这条流程，改完可直接保存
-              </span>
-            </Space>
-          ) : null
-        }
-      />
+      {/*
+        非分栏集合的详情还是抽屉（老样子，一行没改行为）。
+        分栏集合的详情已经常驻在右侧，这里不能再挂一个 —— 两处盯着同一条记录，
+        会出现「右边点开了、左边抽屉又弹一次」的荒诞场景。
+      */}
+      {split ? null : <RecordDetail {...detailProps} />}
 
       <RecordForm
         // key 用「记录 id + 打开次数」：每次打开都强制重挂载，

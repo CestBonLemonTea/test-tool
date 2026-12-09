@@ -277,8 +277,19 @@ function tableChecks() {
     const body = blocks.get(row.channel) || '';
     if (row.guard === 'seed' && body.indexOf('acceptScanRoot') < 0) noCall.push(row.channel + ' (acceptScanRoot)');
     if (row.guard === 'assertPathIn' && body.indexOf('assertPathIn') < 0) noCall.push(row.channel + ' (assertPathIn)');
+    // trustedRead：只读解析档，必须真的调新守卫；写操作不许登记成这一档（见下一条）
+    if (row.guard === 'trustedRead' && body.indexOf('assertReadablePath') < 0) noCall.push(row.channel + ' (assertReadablePath)');
   }
-  check('表：guard=seed 的真的调了 acceptScanRoot；assertPathIn 的真的调了 assertPathIn', noCall.length === 0, noCall);
+  check(
+    '表：guard=seed 的真的调了 acceptScanRoot；assertPathIn / trustedRead 的真的调了对应守卫',
+    noCall.length === 0,
+    noCall
+  );
+
+  // 写通道不许用只读档：写放宽的后果（被改过的库 → 往任意目录落文件）比读大一个量级
+  const WRITE_CHANNELS = ['jmx:writeback', 'jmxgen:save', 'codegen:save', 'data:genFile', 'backup:restore'];
+  const writeRelaxed = TABLE.filter((r) => WRITE_CHANNELS.indexOf(r.channel) >= 0 && r.guard === 'trustedRead').map((r) => r.channel);
+  check('表：写通道一律不许登记成 trustedRead（只读档）', writeRelaxed.length === 0, writeRelaxed);
 
   // 守卫层结构：不许再 require shared-helpers、不许在包装层记根
   const guardSrc = fs.readFileSync(path.join(proj, 'electron', 'ipc-guard.js'), 'utf8');
@@ -347,7 +358,8 @@ async function domainChecks() {
   }
 
   /* ---- 4.3 表驱动：带 file/dir 入参的通道，越界一律 OUTSIDE_ROOT ---- */
-  const pathChannels = TABLE.filter((r) => r.guard === 'assertPathIn').map((r) => r.channel);
+  // trustedRead（只读解析档）也走同一条：它放宽的是「库里归档过的目录」，不是越界路径
+  const pathChannels = TABLE.filter((r) => r.guard === 'assertPathIn' || r.guard === 'trustedRead').map((r) => r.channel);
   for (const ch of pathChannels) {
     sharedHelpers.resetSessionRoots();
     let r;

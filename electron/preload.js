@@ -228,6 +228,25 @@ contextBridge.exposeInMainWorld('api', {
   jmxLaunch: () => invoke('jmx:launch'),
   jmxPickDir: () => invoke('jmx:pickDir'),
   jmxPickJmeter: () => invoke('jmx:pickJmeter'),
+  // 命令行压测（-n）：{ ok:true, runId, dir, paths } 或 { ok:false, code, message }
+  jmxRun: (file) => invoke('jmx:run', { file }),
+  jmxRunCancel: (runId) => invoke('jmx:runCancel', { runId }),
+  /** 订阅压测输出 / 阶段 / 退出（返回取消订阅函数，用法同 onRunnerOutput） */
+  onJmxRunOutput: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('jmx:run-output', handler);
+    return () => ipcRenderer.removeListener('jmx:run-output', handler);
+  },
+  onJmxRunPhase: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('jmx:run-phase', handler);
+    return () => ipcRenderer.removeListener('jmx:run-phase', handler);
+  },
+  onJmxRunExit: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('jmx:run-exit', handler);
+    return () => ipcRenderer.removeListener('jmx:run-exit', handler);
+  },
 
   // ---- 页面元素实时校验（起 Edge/Chrome，用 CDP 高亮定位到的元素）----
   // 五个通道返回同一个形状，界面只按事实说话：

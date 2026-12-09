@@ -148,6 +148,20 @@ function buildEnvSnapshot(settings, env) {
 function register(deps) {
   const { handle, dialog, getWindow, getSettings, store, assertUnlocked, assertPathIn, rememberPicked } = deps;
 
+  /**
+   * 解析入口的路径守卫。
+   *
+   * 为什么不用 assertPathIn：它只认「本会话选过/扫过」的目录，而「测试执行」里
+   * 存的 reportDir 是**上一次运行**归档的 —— 重开软件点开历史报告时，
+   * 会话白名单早就空了，会稳定报「不在允许范围内」。
+   * assertReadablePath 多认「库里已归档的报告目录」（main.js 注入），
+   * 重启后依然能解析；盘符根 / 系统目录 / 越界路径照样拒绝。
+   *
+   * 退化到 assertPathIn 只是给「注入方没提供新守卫」的测试桩兜底：
+   * 行为退回到改之前的样子，不会变成全放行。
+   */
+  const assertReadablePath = typeof deps.assertReadablePath === 'function' ? deps.assertReadablePath : deps.assertPathIn;
+
   /** 扫描根目录下所有 allure-results */
   handle('allure:scan', async (e, { root } = {}) => {
     assertUnlocked();
@@ -183,8 +197,9 @@ function register(deps) {
     assertUnlocked();
     const d = String(dir || '').trim();
     if (!d) return { ok: false, message: '缺少目录' };
-    // 入参守卫：只解析白名单目录（v0.43.0）
-    const bad = assertPathIn(d);
+    // 入参守卫：只解析可信目录（v0.43.0 起；v0.75.x 起还把库里已归档的 reportDir 算回来，
+    // 否则重开软件点历史报告必然失败 —— 见 assertReadablePath 的注释）
+    const bad = assertReadablePath(d);
     if (bad) return bad;
     const res = allure.parseAllureDir(d);
     if (!res.ok) return res;
@@ -204,8 +219,9 @@ function register(deps) {
     if (!list.length) return { ok: false, message: '缺少目录列表', flaky: [] };
 
     // 逐个校验：只要有一个越界就整单拒绝（不静默跳过，否则用户以为少了几次跑批）
+    // 这里和 allure:parse 同一条口径：历史报告目录也算可信（重开软件后要比对 flaky）
     for (const d of list) {
-      const bad = assertPathIn(String(d));
+      const bad = assertReadablePath(String(d));
       if (bad) return Object.assign({}, bad, { flaky: [] });
     }
 
@@ -257,8 +273,9 @@ function register(deps) {
     const dir = String(p.dir || '').trim();
     if (!dir) return { ok: false, code: 'NO_DIR', message: '缺少报告目录' };
 
-    // 入参守卫：归档会把 dir 写进执行记录，和 allure:parse 一样只认白名单目录
-    const bad = assertPathIn(dir);
+    // 入参守卫：归档会把 dir 写进执行记录，和 allure:parse 同一条口径
+    // （写的是数据库记录、读的是报告目录 —— 报告目录只读，不涉及往用户目录落文件，所以用读侧判定）
+    const bad = assertReadablePath(dir);
     if (bad) return bad;
 
     /**

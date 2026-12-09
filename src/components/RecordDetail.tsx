@@ -364,6 +364,19 @@ type Props = {
    * features/codegen/handoff 的一次性槽位，路由只管「去哪一页」。
    */
   onNavigate?: OnNavigate;
+  /**
+   * v0.80：详情常驻在列表右边（分栏布局）时传 true。
+   *
+   * 为什么不干脆让父页自己画一个面板：详情里那堆东西（关联用例、单行校验、
+   * 抽屉头部的编辑/删除、「更新于」）都是同一份实现，抄一份就是两份真相。
+   * 这里只是把外框从抽屉换成普通容器，内容一行没变。
+   */
+  inline?: boolean;
+  /**
+   * 插在字段区下面的自定义内容（分栏时「测试执行」用它塞报告摘要）。
+   * 做成插槽而不是在详情里认 runs：详情组件不该知道哪个集合长什么样。
+   */
+  extraBody?: React.ReactNode;
 };
 
 export default function RecordDetail({
@@ -376,7 +389,9 @@ export default function RecordDetail({
   onLogRun,
   extraActions,
   onOpenCase,
-  onNavigate
+  onNavigate,
+  inline,
+  extraBody
 }: Props) {
   const [showSecret, setShowSecret] = useState<Record<string, boolean>>({});
   /** 复制整条的格式：详情（人话）/ JSON / cURL（只有接口记录有） */
@@ -1102,51 +1117,91 @@ export default function RecordDetail({
     );
   };
 
-  return (
-    <Drawer
-      open={!!record}
-      // 点空白处 / Esc 关抽屉也当「这一轮校验结束」：清目标 + 关浏览器（bugB）
-      onClose={() => {
-        stopVerify();
-        onClose();
-      }}
-      width={560}
-      title={
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          <span style={{ fontWeight: 600 }}>{record.title}</span>
-          {isApis && data.source === 'openapi' ? (
-            <Tag color="blue" style={{ fontSize: 11 }} title="从 Apifox 导出文件同步来的">
-              Apifox
-            </Tag>
-          ) : null}
-          {!conf.noFavorite && record.favorite ? <StarFilled style={{ color: '#f5b301', fontSize: 12 }} /> : null}
-          {(record.tags || []).map((t: string) => (
-            <Tag key={t} style={{ fontSize: 11 }}>
-              {t}
-            </Tag>
-          ))}
+  /*
+    头部标题：标题 + 徽标 + 标签，和右边那排动作挤在同一行里。
+    之所以给标题 minWidth:0 + 省略号：动作多的时候（流程模板还带一句灰字说明），
+    标题会被压成两行小字「接口流 / 程-1125」，比截断更难认。
+  */
+  const headTitle = (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+      <span
+        style={{ fontWeight: 600, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+        title={record.title}
+      >
+        {record.title}
+      </span>
+      {isApis && data.source === 'openapi' ? (
+        <Tag color="blue" style={{ fontSize: 11 }} title="从 Apifox 导出文件同步来的">
+          Apifox
+        </Tag>
+      ) : null}
+      {!conf.noFavorite && record.favorite ? <StarFilled style={{ color: '#f5b301', fontSize: 12 }} /> : null}
+      {(record.tags || []).map((t: string) => (
+        <Tag key={t} style={{ fontSize: 11 }}>
+          {t}
+        </Tag>
+      ))}
+    </div>
+  );
+
+  const headExtra = (
+    <Space size={4}>
+      {/* v0.63：集合页可以往抽屉头部塞自己的动作（例如流程模板的「去生成代码」） */}
+      {extraActions || null}
+      <Button size="small" icon={<EditOutlined />} onClick={onEdit}>
+        编辑
+      </Button>
+      <Popconfirm
+        title="移入回收站？"
+        description="之后可以在回收站里恢复"
+        okText="移入回收站"
+        cancelText="取消"
+        onConfirm={remove}
+      >
+        {/* title 只在悬停时出现，键盘用户 tab 到这里没有名字，所以再给一条 aria-label */}
+        <Button size="small" danger icon={<DeleteOutlined />} aria-label="移入回收站" title="移入回收站" loading={deleting} />
+      </Popconfirm>
+    </Space>
+  );
+
+  /**
+   * 外框：默认还是抽屉（其它集合的老样子，一行都没动）；
+   * inline = 分栏布局右侧的常驻面板。
+   *
+   * 订正（v0.80）：这里原来写着「Esc / 点空白那套行为自然不存在」，是错的 ——
+   * 分栏下面板自己虽然不监听键盘，但页面级 keydown 仍然把 Esc 接走了，
+   * 只是语义变成了「清空右栏」（不是关抽屉）。别的地方读这段注释时不要再以为
+   * 分栏里按 Esc 没反应。
+   * 内容只写一份，两种壳共用 —— 否则分栏那份迟早跟抽屉那份漂移。
+   */
+  const shell = (children: React.ReactNode) =>
+    inline ? (
+      <div className="detail-inline">
+        <div className="detail-inline-head">
+          {headTitle}
+          <span className="spacer" />
+          {headExtra}
         </div>
-      }
-      extra={
-        <Space size={4}>
-          {/* v0.63：集合页可以往抽屉头部塞自己的动作（例如流程模板的「去生成代码」） */}
-          {extraActions || null}
-          <Button size="small" icon={<EditOutlined />} onClick={onEdit}>
-            编辑
-          </Button>
-          <Popconfirm
-            title="移入回收站？"
-            description="之后可以在回收站里恢复"
-            okText="移入回收站"
-            cancelText="取消"
-            onConfirm={remove}
-          >
-            {/* title 只在悬停时出现，键盘用户 tab 到这里没有名字，所以再给一条 aria-label */}
-            <Button size="small" danger icon={<DeleteOutlined />} aria-label="移入回收站" title="移入回收站" loading={deleting} />
-          </Popconfirm>
-        </Space>
-      }
-    >
+        <div className="detail-inline-body">{children}</div>
+      </div>
+    ) : (
+      <Drawer
+        open={!!record}
+        // 点空白处 / Esc 关抽屉也当「这一轮校验结束」：清目标 + 关浏览器（bugB）
+        onClose={() => {
+          stopVerify();
+          onClose();
+        }}
+        width={560}
+        title={headTitle}
+        extra={headExtra}
+      >
+        {children}
+      </Drawer>
+    );
+
+  return shell(
+    <>
       {/*
         详情体单独包一层错误边界：一条脏数据（比如某字段是意料之外的结构）
         不该把整个集合页顶掉 —— React 18 里没人接的 render 异常会卸载整棵树，
@@ -1237,6 +1292,9 @@ export default function RecordDetail({
           {fmtTime(record.updated_at, true)}
         </div>
       </div>
+
+      {/* 集合页自带的东西（测试执行 = 报告摘要）插在字段后面，字段区的通用逻辑不动 */}
+      {extraBody || null}
 
       {isApis ? (
         <div className="run-panel">
@@ -1420,6 +1478,6 @@ export default function RecordDetail({
         />
       ) : null}
       </ErrorBoundary>
-    </Drawer>
+    </>
   );
 }

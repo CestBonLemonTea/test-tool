@@ -467,6 +467,39 @@ function registerIpc() {
   /** 路径守卫额外放行的根：数据目录自己（含 backups/、skin/） */
   const extraRoots = () => [DATA_DIR, store.backupDir].filter(Boolean);
 
+  /**
+   * 库里已经被用户认可的报告目录（runs.reportDir）。
+   *
+   * 为什么从库里取而不是从会话白名单取：会话白名单是内存，重启即空，
+   * 而「测试执行」记录是落盘的 —— 用户第二天打开软件还点同一条记录，
+   * 靠的就是这里。目录来源是 allure:archive / 压测报告导入，都经过一次
+   * 主进程自己的解析 + 用户点「归档 / 导入」，属于既有的信任链。
+   *
+   * 走 listPage(limit:Infinity) 的理由同 ipc-allure.js 的 readAllRuns：
+   * 老的 list() 有 5000 条上限，记录一多，早期归档的报告目录就「无端越界」了。
+   * 退化路径（只实现了 list 的注入方）拿 list 的结果，至少不比以前差。
+   */
+  const recordedReportDirs = () => {
+    let rows = [];
+    try {
+      if (typeof store.listPage === 'function') {
+        rows = (store.listPage('runs', { limit: Infinity }) || {}).items || [];
+      } else if (typeof store.list === 'function') {
+        rows = store.list('runs') || [];
+      }
+    } catch (e) {
+      // 库还没初始化（启动竞态）不该把解析入口整个打死：退回「只认会话 / 设置根」的老行为
+      return [];
+    }
+    const out = [];
+    for (const r of rows) {
+      const d = r && r.data && r.data.reportDir;
+      const s = String(d == null ? '' : d).trim();
+      if (s) out.push(s);
+    }
+    return out;
+  };
+
   const deps = {
     ipcMain,
     dialog,
@@ -502,6 +535,14 @@ function registerIpc() {
       sharedHelpers.assertPathIn(target, extraRoots().concat(Array.isArray(moreRoots) ? moreRoots : []), settings),
     isPathAllowed: (target, moreRoots) =>
       sharedHelpers.isPathAllowed(target, extraRoots().concat(Array.isArray(moreRoots) ? moreRoots : []), settings),
+    /**
+     * 「只读解析」的路径守卫：比 assertPathIn 多认「库里已归档的报告目录」，
+     * 所以重开软件还能点开历史报告（reportDir 的持久化信任，见 shared-helpers.js）。
+     * 只给解析类通道用；任何会落盘的通道仍然用上面的 assertPathIn。
+     */
+    assertReadablePath: (target) => sharedHelpers.assertReadablePath(target, settings, extraRoots().concat(recordedReportDirs())),
+    /** 库里已归档的报告目录（测试 / 排查用：想确认到底是哪些目录被当成可信根） */
+    recordedReportDirs,
     /** dialog 选过 / 显式扫描过的目录记进本会话白名单 */
     rememberPicked: sharedHelpers.rememberPicked,
     rememberRoot: sharedHelpers.rememberRoot,

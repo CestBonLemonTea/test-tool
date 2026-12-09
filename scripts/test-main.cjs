@@ -493,7 +493,11 @@ const call = (channel, payload) => handlers[channel]({}, payload);
   // 默认目录现在指向「文档\测试工作台」，测试要显式传真实路径。
   // 目录 / 本机 JMeter 不在就显式跳过：这两样都是「这台机器装了什么」，不是产品契约。
   const REAL_JMX = process.env.JMX_ROOT || path.join(os.homedir(), 'Documents', '测试工作台', 'jmx');
-  const REAL_REPORT = process.env.REPORT_ROOT || path.join(os.homedir(), 'Documents', '测试工作台', 'jmx', '压测结果');
+  // 压测结果目录改过名：TestResult（新）/ 压测结果（旧），谁存在用谁
+  const REAL_REPORT =
+    process.env.REPORT_ROOT ||
+    ['TestResult', '压测结果'].map((n) => path.join(REAL_JMX, n)).find((d) => fs.existsSync(d)) ||
+    path.join(REAL_JMX, 'TestResult');
   const REAL_KB = process.env.KB_ROOT || path.join(os.homedir(), 'Documents', '测试工作台', '知识库');
 
   // JMeter 装没装是本机属性，和本机有没有 jmx 目录无关：app:init 已经让后端探过一次
