@@ -553,7 +553,7 @@ const COLLECTIONS = [
  *   写代码前  → 代码生成（骨架）
  *   写代码时  → 代码调试（跑起来看输出）
  *   写完后    → 代码体检（覆盖 + 硬编码）
- *   跑完后    → 报告分析（失败聚类 + Flaky）
+ *   跑完后    → 报告分析（Allure 失败聚类 / 压测指标 / Flaky）
  *   日常辅助  → 测试数据 / JSON 转化 / 工具箱
  */
 const TOOLS = [
@@ -562,7 +562,7 @@ const TOOLS = [
   { key: 'runner', name: '代码调试', icon: 'BugOutlined', desc: 'Groovy / Python / pytest / Maven 跑代码看输出', group: '自动化' },
   { key: 'codescan', name: '代码体检', icon: 'SafetyOutlined', desc: '接口覆盖矩阵 + 硬编码 / 脆弱定位扫描', group: '自动化' },
   { key: 'scriptgen', name: '脚本生成', icon: 'ThunderboltOutlined', desc: 'JMeter .jmx + MySQL/SQLite 快照清理 SQL', group: '自动化' },
-  { key: 'report', name: '报告分析', icon: 'BarChartOutlined', desc: 'Allure 失败聚类 + Flaky 追踪', group: '自动化' },
+  { key: 'report', name: '报告分析', icon: 'BarChartOutlined', desc: 'Allure / JMeter 报告：失败聚类、压测指标、Flaky 追踪', group: '自动化' },
   {
     key: 'config',
     name: '测试配置',

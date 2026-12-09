@@ -37,7 +37,7 @@ import type { OnNavigate } from '../route';
  */
 const TOOL = TOOLS.find((t: any) => t.key === 'report') || {
   name: '报告分析',
-  desc: 'Allure 失败聚类 + Flaky 追踪'
+  desc: 'Allure / JMeter 报告：失败聚类、压测指标、Flaky 追踪'
 };
 
 /**
@@ -876,7 +876,7 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
                     shortDir(slot.dir) +
                     '」的结果 —— 换回那个目录再解析就能看到，数据没丢'
                   : slot.error + '：目录选错、不是 allure-results、或 summary 文件损坏都可能，换个目录或再试一次'
-                : '点「扫描」找项目里的 allure-results，或「选目录」手动指定'
+                : '点「扫描」找项目里的 allure-results 或压测结果目录，也可以「选目录」手动指定'
             }
             detail={slot.error ? slot.detail || undefined : undefined}
             action={{ label: slot.error ? '重试' : '扫描项目', onClick: slot.error ? () => doParse() : doScan }}
