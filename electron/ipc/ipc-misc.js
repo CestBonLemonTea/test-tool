@@ -123,15 +123,29 @@ function register(deps) {
         return { ok: false, message: 'JSON 解析失败：' + ((err && err.message) || err) };
       }
       const parsed = openapi.parseOpenApi(doc);
-      // 解析层去重掉的条目（同一个文件里同方法同地址）也要进 stats，
-      // 否则结果卡片只能报「重复 N 条」，说不出重复的是哪几个
+      /**
+       * 文档里声明的服务地址（servers）。
+       *
+       * 为什么在这里解析而不是渲染层自己读 JSON：渲染层拿不到原始文件内容
+       * （只有解析后的 doc 摘要），而且「哪些地址算同一个」这套归一化规则
+       * 必须只有一份 —— 放主进程里，导入和以后「单独建环境」用的是同一套。
+       */
+      const declared = openapi.serversFromDoc(doc);
       const stats = store.syncApis({
         items: parsed.items,
         dupList: parsed.stats.dupList,
         dupCount: parsed.stats.dup
       });
       store.persist(); // 同步是个"大事"，立刻落盘，不等 400ms 防抖
-      return { ok: true, file, doc: parsed.doc, stats, dup: parsed.stats.dup };
+      return {
+        ok: true,
+        file,
+        doc: parsed.doc,
+        stats,
+        dup: parsed.stats.dup,
+        servers: declared.servers,
+        serverStats: declared.stats
+      };
     } catch (err) {
       /**
        * code 也要透传（v0.74.7）：解析层现在会抛 DOC_TOO_COMPLEX（文档过于复杂/超预算），

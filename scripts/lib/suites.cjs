@@ -134,7 +134,11 @@ const unit = [
   // v0.81.x：接口环境管理 —— 地址拼装纯函数（双斜杠 / 子路径 / query / host 匹配 / 五种 reason）
   'test-env-resolve.cjs',
   // v0.81.x：生成代码时按当前环境拼地址（真跑 IPC handler，验「记录 → 完整地址 → 代码」）
-  'test-codegen-env.cjs'
+  'test-codegen-env.cjs',
+  // v0.81.1：OpenAPI servers → 环境（解析/推断/只增不改/批内去重）
+  'test-openapi-servers.cjs',
+  // v0.81.1：列宽分配（下限抬升 + 亏空再分配），shared/columnWidths.js 的纯函数
+  'test-column-widths.cjs'
 ];
 
 /**

@@ -31,10 +31,23 @@ export default function EnvSwitcher() {
   const prod = isProdSite(cur);
   const [saving, setSaving] = useState(false);
 
-  const options = env.sites.map((s: any) => ({
-    value: String(s && s.id),
-    label: String((s && s.title) || (s && s.data && s.data.name) || '未命名')
-  }));
+  /*
+   * 选项文案必须带环境标签（v0.81.1）。
+   *
+   * 用户反馈：下拉里只有「CRM」这种名字，一旦同一个系统有测试/预发/生产三条同名记录，
+   * 根本看不出选的是哪台机器 —— 而这一选就决定下面所有地址打到哪儿。
+   * 所以文案统一成「名字 · 环境」，没有环境字段的退化成名字本身。
+   * 标签取值跟右边那颗胶囊同一套（ENV_LABEL），不另起一套映射。
+   */
+  const options = env.sites.map((s: any) => {
+    const name = String((s && s.title) || (s && s.data && s.data.name) || '未命名');
+    const e = toSiteEnv(s);
+    const tag = e && e.env && e.env.length ? ENV_LABEL[e.env[0]] || e.env[0] : '';
+    return {
+      value: String(s && s.id),
+      label: tag ? name + ' · ' + tag : name
+    };
+  });
 
   const onPick = async (v: any) => {
     const next = v == null ? '' : String(v);
@@ -60,40 +73,54 @@ export default function EnvSwitcher() {
 
   return (
     <div className={'env-bar' + (prod ? ' env-bar--prod' : '')}>
-      <span className="env-bar-label">当前环境</span>
+      {/*
+        两层（v0.81.1）：外层是吸顶通栏（背景/sticky/右对齐），
+        内层胶囊才是可见的边框与底色 —— 生产环境的黄底只包内容，
+        不再把整条通栏刷成一条黄带（用户反馈「黄框样式不太对」）。
+      */}
+      <div className="env-bar-inner">
+        <span className="env-bar-label">当前环境</span>
 
-      {env.error ? (
-        <Tooltip title={'环境列表没读出来：' + env.error + '（不影响用页面，重开一次试试）'}>
-          <span className="env-bar-error">读取失败</span>
-        </Tooltip>
-      ) : null}
+        {env.error ? (
+          <Tooltip title={'环境列表没读出来：' + env.error + '（不影响用页面，重开一次试试）'}>
+            <span className="env-bar-error">读取失败</span>
+          </Tooltip>
+        ) : null}
 
-      <Select
-        className="env-bar-select"
-        size="small"
-        value={env.currentId || undefined}
-        placeholder="未选环境"
-        loading={env.loading || saving}
-        disabled={saving}
-        allowClear={!!env.currentId}
-        onChange={onPick}
-        options={options}
-        notFoundContent="还没有环境记录，去「网站管理」建一条"
-        popupMatchSelectWidth={260}
-        aria-label="当前环境"
-      />
+        <Select
+          className="env-bar-select"
+          size="small"
+          value={env.currentId || undefined}
+          placeholder="未选环境"
+          loading={env.loading || saving}
+          disabled={saving}
+          allowClear={!!env.currentId}
+          onChange={onPick}
+          options={options}
+          notFoundContent="还没有环境记录，去「网站管理」建一条"
+          /*
+           * 弹层样式跟触发器对齐（v0.81.1）：触发器是 small（24px 高），
+           * 弹层原来用默认行高 32px + 固定 260px 宽，悬在一个 168px 的小框下面，
+           * 看着像「另一个控件弹出来的」——用户反馈过「下拉框样式不统一」。
+           * 宽度改成跟触发器一致（popupMatchSelectWidth 默认 true），行高/字号在
+           * styles.css 的 .env-bar-popup 里压到 26px / 12px。
+           */
+          popupClassName="env-bar-popup"
+          aria-label="当前环境"
+        />
 
-      {baseUrl ? (
-        <Tooltip title={baseUrl}>
-          <span className="env-bar-base mono">{baseUrl}</span>
-        </Tooltip>
-      ) : env.currentId && !env.loading ? (
-        <span className="env-bar-base env-bar-base--empty">这套环境还没填根地址</span>
-      ) : null}
+        {baseUrl ? (
+          <Tooltip title={baseUrl}>
+            <span className="env-bar-base mono">{baseUrl}</span>
+          </Tooltip>
+        ) : env.currentId && !env.loading ? (
+          <span className="env-bar-base env-bar-base--empty">这套环境还没填根地址</span>
+        ) : null}
 
-      {envTag ? <span className={'env-bar-tag' + (prod ? ' is-prod' : '')}>{envTag}</span> : null}
+        {envTag ? <span className={'env-bar-tag' + (prod ? ' is-prod' : '')}>{envTag}</span> : null}
 
-      {prod ? <span className="env-bar-warn">生产环境 · 接口地址是真的，别乱复制</span> : null}
+        {prod ? <span className="env-bar-warn">生产环境 · 接口地址是真的，别乱复制</span> : null}
+      </div>
     </div>
   );
 }

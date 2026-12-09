@@ -2176,8 +2176,65 @@ const isTrashed = (id: string) => {
           skippedListTotal: 5,
           at: impact.at
         },
-        dup: 2
+        dup: 2,
+        /*
+         * 文档里声明的服务地址（v0.82.0）。
+         * 同步结果卡片会把它们交给「用文档的 servers 建环境」按钮，
+         * 所以预览模式必须带两条，否则预览里那个按钮永远是 disabled。
+         */
+        servers: [
+          { name: '测试环境', baseUrl: 'https://test.merchant.local', env: 'test' },
+          { name: '预发环境', baseUrl: 'https://uat.merchant.local', env: 'staging' }
+        ],
+        serverStats: { total: 2, invalid: 0, unresolved: 0, dup: 0, skipped: [] }
       };
+    },
+
+    /**
+     * 预览模式：把 servers 建成 sites（只增不改，和主进程同一套语义）。
+     * 真机在 electron/ipc/ipc-env.js，这里只保证界面走通、能看见「新建 N 条 / 跳过 M 条」。
+     */
+    sitesCreateFromServers: async (servers: any[]) => {
+      const list = findCollection('sites');
+      const list0 = Array.isArray(servers) ? servers : [];
+      if (!list0.length) return { ok: true, created: [], skipped: [], currentSiteId: settings.currentSiteId || '' };
+      const created: any[] = [];
+      const createdEnv: string[] = [];
+      const skipped: any[] = [];
+      for (const raw of list0) {
+        const baseUrl = String((raw && raw.baseUrl) || '').trim().replace(/\/+$/, '');
+        if (!/^https?:\/\//i.test(baseUrl)) {
+          skipped.push({ baseUrl, reason: '不是合法的 http(s) 地址' });
+          continue;
+        }
+        if (list.some((r: any) => String((r.data || {}).baseUrl || '').replace(/\/+$/, '') === baseUrl)) {
+          skipped.push({ baseUrl, reason: '已存在同地址的环境，没动它' });
+          continue;
+        }
+        const env = String((raw && raw.env) || 'other');
+        const name = String((raw && raw.name) || baseUrl);
+        const id = uid();
+        list.unshift({
+          id,
+          collection: 'sites',
+          title: name,
+          data: { name, url: baseUrl, baseUrl, env: [env], variables: '[]' },
+          tags: [],
+          favorite: false,
+          deleted_at: 0,
+          created_at: now(),
+          updated_at: now()
+        });
+        created.push({ id, name, baseUrl });
+        createdEnv.push(env);
+      }
+      // 主进程语义：没有当前环境时，把「测试/其他」那条设成当前（这里优先测试）
+      if (!settings.currentSiteId && created.length) {
+        let i = createdEnv.indexOf('test');
+        if (i < 0) i = createdEnv.indexOf('other');
+        if (i >= 0) settings.currentSiteId = created[i].id;
+      }
+      return { ok: true, created, skipped, currentSiteId: settings.currentSiteId || '' };
     },
 
     // 预览模式：默认就带一份「上次同步变更」，方便看页头入口

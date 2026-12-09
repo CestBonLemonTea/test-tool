@@ -26,12 +26,16 @@ import {
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
+// 列宽分配（v0.81.1）：下限抬升 + 亏空再分配，纯函数，单独放在 shared/ 便于单测
+import { allocateWidths } from '../../shared/columnWidths';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import RecordForm from './RecordForm';
 import RecordDetail from './RecordDetail';
 import OptionEditor from './OptionEditor';
 import VarFillModal from './VarFillModal';
 import SyncResultModal from './SyncResultModal';
+// OpenAPI servers → 环境（v0.81.1）：自包含组件，不往上提 state
+import { ServerImportButton } from '../features/env/ServerImport';
 import ChangeImpactModal from './ChangeImpactModal';
 import ImportReportModal from './ImportReportModal';
 import CurlImportModal from './CurlImportModal';
@@ -1339,7 +1343,7 @@ export default function CollectionPage({
 
   // 列宽：首列固定 50%，剩余 50% 按权重分给 listFields + 更新时间 + 操作
   const FIELD_WEIGHT: Record<string, number> = {
-    method: 0.7,
+    method: 1.1,
     env: 1,
     accounts: 2.2,   // 账号列内容长（用途 + 账号 + 角色），给更多空间
     account: 1.1,
@@ -1351,6 +1355,33 @@ export default function CollectionPage({
     result: 0.8,
     ranAt: 1.3
   };
+  /**
+   * 列宽下限（v0.81.1）。
+   *
+   * 光有权重不够：权重只决定「谁多谁少」，不保证任何一列放得下自己的内容。
+   * 这些数字是按真实内容量出来的 —— 例如 method 列装的是 GET/POST/DELETE 标签，
+   * DELETE 要 62px + 单元格左右内边距（约 24px），莫约 88px；
+   * url 列至少要露出域名；accounts 列是「用途 账号 角色」三段拼接。
+   * 分配算法见 shared/columnWidths.js（低于下限的列抬到下限，亏空由其余列按权重让）。
+   */
+  const FIELD_MIN_PX: Record<string, number> = {
+    method: 88,
+    env: 64,
+    accounts: 140,   // 「用途 + 账号 + +N」三段并排，再窄账号就被省略成「…」
+    account: 110,
+    role: 90,
+    db: 110,
+    url: 130,
+    apiRef: 140,
+    kind: 88,
+    result: 76,
+    project: 96,     // 「所属项目」表头 4 个字 + 内边距，64px 会被截成「所属项…」
+    pageUrl: 120,
+    ranAt: 152
+  };
+  const DEFAULT_MIN_PX = 64;
+  /** 标题列下限：至少要能露出一句话（「退款接口 · 改动后回归」那种长度的前半段） */
+  const TITLE_MIN_PX = 152;
   /**
    * 分栏模式（左账本 + 右常驻详情）下左栏只有整宽的三分之二。
    * 这里集中算一次，下面所有列宽都要用它：同一件事别在几处各判一次，
@@ -1379,7 +1410,6 @@ export default function CollectionPage({
   const tableRef = useRef<any>(null);
   const [tableW, setTableW] = useState(0);
   useEffect(() => {
-    if (!isSplitLayout) { setTableW(0); return undefined; }
     const holder: any = tableRef.current;
     const el = holder && (holder.nativeElement || holder);
     if (!el || !(el instanceof Element)) return undefined;
@@ -1400,8 +1430,10 @@ export default function CollectionPage({
    *   · result（结果）只有一个 Tag，但表头「本次结果」要占 4 个字 → 稍微多给一点。
    */
   const weightOf = (key: string) => {
-    if (!isSplitLayout) return FIELD_WEIGHT[key] || 1;
+    // 执行时间在两种布局里都是定额列（吃 FIXED_TIME_W），必须 0 权重 ——
+    // 给了权重它就会既占权重又拿固定像素，百分比之和又不到 100%
     if (key === 'ranAt') return 0;
+    if (!isSplitLayout) return FIELD_WEIGHT[key] || 1;
     if (key === 'result') return 1;
     // 类型列装的是一个 Tag（「接口测试」4 个字 + Tag 内边距 ≈ 80px），权重 1 时只有 73px，
     // Tag 会被切掉一个字的边。窄栏下补到 1.2，代价从标题列出（它本来就有省略号和 tooltip）
@@ -1436,7 +1468,14 @@ export default function CollectionPage({
    * 权重必须计入 totalWeight：列宽是按权重重新分配百分比算的，
    * 少算一份就会出现「百分比总和 < 100%、浏览器摊空隙」那个老 bug。
    */
-  const envCols = useEnvColumns(conf.key, all);
+  const envColsAll = useEnvColumns(conf.key, all);
+  /**
+   * 窄窗口剔掉次要列（v0.81.1）。
+   * 判据是**表格实际宽度**而不是窗口宽度：分栏时左栏宽度跟窗口不成比例，
+   * 用窗口宽度判会在「窗口很大但左栏很窄」时误留列。
+   * tableW 还没量到时先全留，量到后的下一帧再按真实宽度收敛。
+   */
+  const envCols = envColsAll.filter((c: any) => !c.minTableW || !tableW || tableW >= c.minTableW);
   const envWeight = envCols.reduce((s: number, c: any) => s + c.weight, 0);
   const hasList = listMeta.length > 0 || envCols.length > 0;
   // 名称列宽度来自 capabilities.titleWidthPct。
@@ -1473,7 +1512,7 @@ export default function CollectionPage({
   const metricsWeight = conf.rowMetrics && conf.rowMetrics.length ? (isSplitLayout && winW < 1440 ? 2.6 : 2.0) : 0;
 
   /**
-   * 分栏时的「固定像素列」：更新时间 96 / 操作 84 / 勾选 40。
+   * 固定像素列：更新时间 104 / 执行时间 152 / 操作 112 / 勾选 40。
    *
    * 旧实现把更新时间、操作这两列仍按 1.1 权重算进 totalWeight，宽度却写成
    * 固定 px —— 百分比只覆盖了约 76% 的 restPct，剩下的空隙被浏览器摊回各列，
@@ -1498,15 +1537,20 @@ export default function CollectionPage({
     实测 152px 才完整放得下。
   */
   const FIXED_TIME_W = 152;
-  const FIXED_OP_W = 84;
   /*
-    非分栏（整宽列表）时「更新时间 / 操作」两列仍按权重走百分比，这两个常量就是它们的权重。
-    更新时间从 1.1 抬到 1.35：整宽 875px 的表里 1.1 只分到 94px，
-    「12-09 12:48」刚好卡在折行临界（实测折成两行）—— 抬到 1.35 约 106px，稳稳一行。
-    操作列只有三个图标按钮，1.1 够，不动。
+   * v0.81.1：操作列从 84 抬到 112。
+   *
+   * 用户截图：默认窗口下四个图标（浏览器/复制/编辑/删除）挤在一起，容易点错。
+   * 84px ÷ 4 = 21px 一格，而 antd small Button 的实际可点区域约 24px ——
+   * 图标是挨着了，可点击区域互相压着，误触是必然的。
+   * 112 = 4×24 + 左右内边距，四个按钮各占一格互不重叠。
+   */
+  const FIXED_OP_W = 112;
+  /*
+    v0.81.1：更新时间/操作两列的权重常量（UPDATED_WEIGHT / OP_WEIGHT）已删除。
+    它们现在两种布局都吃固定像素、不再参与百分比分配，
+    留着「已经没人读的常量」只会让下一个人以为改数字有用。
   */
-  const UPDATED_WEIGHT = 1.35;
-  const OP_WEIGHT = 1.1;
   const FIXED_CHECK_W = 40;
   /*
     1366 + 分栏时左栏只有 ~630px：勾选/更新/操作三列固定 228px，
@@ -1516,34 +1560,81 @@ export default function CollectionPage({
     列表本来就默认按最近修改排序，具体时间右边详情里有。1920 全宽仍保留。
   */
   const showUpdatedCol = !(isSplitLayout && winW < 1440);
-  const showRanAtCol = !(isSplitLayout && winW < 1440);
-  const fixedPx = isSplitLayout
-    ? (showUpdatedCol ? FIXED_UPDATED_W : 0) + (showRanAtCol ? FIXED_TIME_W : 0) +
-      FIXED_OP_W + (filtered.length ? FIXED_CHECK_W : 0)
-    : 0;
-  // 分栏时固定列已经摘出权重池；非分栏时它们仍按 1.1 / 1.1 的权重走百分比
-  const totalWeight = listMeta.reduce((s: number, x: any) => s + x.weight, 0) +
-    envWeight +
-    metricsWeight +
-    (isSplitLayout ? 0 : UPDATED_WEIGHT + OP_WEIGHT);
   /**
-   * 把一个「占可分配宽度的百分比」翻译成 CSS 宽度。
-   * 非分栏：直接用百分比；分栏：扣掉固定列像素后换算成**像素**。
-   *
-   * 为什么分栏不能给 calc() 百分比：antd 表头、表体是两张 table，表头那张的
-   * colgroup 是它自己量完写回的**数字**（实测 127.25px ×4，四列全被摊成等宽），
-   * 表体那张才是我们给的 calc()。两张表宽度对不上 → 表头表体错位、ellipsis 也不生效。
-   * 改成像素后两张表拿到同一组数字，错位消失。
+   * 执行时间列是不是真的在渲染（v0.81.1）。
+   * 不能再用 showRanAtCol 判：那个变量只描述「分栏窄栏砍不砍」，
+   * 非分栏时它恒为 true，而 listMeta 里到底有没有 ranAt 是集合自己的事
+   * （只有测试执行有几条记录才有执行时间）。固定像素列必须跟实际渲染的列对得上，
+   * 否则 fixedPx 多扣一份 → 其它列被白白压窄。
    */
-  const shareWidth = (p: number) => {
-    if (!isSplitLayout) return `${p.toFixed(2)}%`;
-    if (!tableW) return `${p.toFixed(2)}%`; // 首帧还没量到；ResizeObserver 下一帧就纠正
-    // 下限 56px：「12-08」这种最短内容也得放得下，再窄宁可整表横向滚动
-    const px = Math.max(56, Math.round((tableW * p) / 100 - (p / 100) * fixedPx));
-    return `${px}px`;
+  const hasRanAtCol = listMeta.some((x: any) => x.key === 'ranAt');
+  /**
+   * 固定像素列（v0.81.1：从「只在分栏时算」改成两种布局都算）。
+   *
+   * 起因：用户反馈默认窗口下「引用」「变量」表头被截成「引用…」「变…」、
+   * 四个图标挤成一团。量下来发现根子不是权重给少了，而是非分栏时这几列也按
+   * 百分比分配 —— 窄窗口下百分比换算出来的宽度根本不够「时间 + 4 个图标」，
+   * 而它们的内容长度是固定的，本来就不该跟着窗口比例缩。
+   * 现在的做法和分栏时同一套：先把这几列的像素从可分配宽度里扣掉，
+   * 剩下的才按权重切百分比，于是 Σ列宽 = 表宽，没有空隙可摊。
+   */
+  const fixedPx =
+    (showUpdatedCol ? FIXED_UPDATED_W : 0) +
+    (hasRanAtCol ? FIXED_TIME_W : 0) +
+    FIXED_OP_W +
+    (filtered.length ? FIXED_CHECK_W : 0);
+  // 固定列一律不进权重池（进了就会「既占权重又拿固定 px」→ 百分比之和不足 100%）
+  const totalWeight = listMeta.reduce((s: number, x: any) => s + x.weight, 0) + envWeight + metricsWeight;
+  /**
+   * 列宽分配（v0.81.1，三次返工之后的最终口径）。
+   *
+   * 前两版的问题：
+   *   ① 整表按百分比分 → 窗口一窄，标题和「账号列表」一起被压死；
+   *   ② 改成「先扣固定列，剩下按权重切」→ 仍然没有下限，
+   *      「变量/引用」白占几十像素、「方法」的 DELETE 标签被切一半。
+   *
+   * 现在三层：
+   *   1. 定额列（更新时间 104 / 执行时间 152 / 操作 112 / 勾选 40）先扣掉；
+   *   2. 标题列拿 titlePct，但要给其余列留出各自下限之和的空间（否则标题吃掉一切）；
+   *   3. 其余列交给 shared/columnWidths.js：按权重分，低于下限的抬到下限，
+   *      亏空由有余量的列按权重让出来。
+   *
+   * 全是像素：antd 表头/表体是两张 table，表头那张的 colgroup 是它自己量完写回的
+   * 数字（实测 127.25px ×4），表体才是我们给的宽度 —— 只有同一组数字，两张表才对得上。
+   * 首帧量不到 tableW 时退回百分比（按老比例先画一版，ResizeObserver 下一帧纠正）。
+   */
+  const minOf = (key: string) => FIELD_MIN_PX[key] || DEFAULT_MIN_PX;
+  const othersMinPx =
+    listMeta.reduce((s: number, x: any) => s + (x.key === 'ranAt' ? 0 : minOf(x.key)), 0) +
+    envCols.reduce((s: number, c: any) => s + (c.min || 120), 0) +
+    (metricsWeight ? 120 : 0);
+  const titleWantPx = tableW ? Math.round((tableW * titlePct) / 100) : 0;
+  const titlePx = tableW
+    ? Math.max(
+        TITLE_MIN_PX,
+        Math.min(titleWantPx, Math.max(120, tableW - fixedPx - othersMinPx))
+      )
+    : 0;
+  const availPx = tableW ? Math.max(0, tableW - fixedPx - titlePx) : 0;
+  const widths: Record<string, number> = tableW
+    ? allocateWidths(
+        availPx,
+        [
+          ...listMeta
+            .filter((x: any) => x.key !== 'ranAt')
+            .map((x: any) => ({ key: x.key, weight: x.weight, min: minOf(x.key) })),
+          ...envCols.map((c: any) => ({ key: c.key, weight: c.weight, min: c.min || 120 })),
+          ...(metricsWeight ? [{ key: '__metrics', weight: metricsWeight, min: 120 }] : [])
+        ],
+        DEFAULT_MIN_PX
+      )
+    : {};
+  /** 权重列的最终宽度：量到 tableW 就用分配结果，否则先按老比例画一版 */
+  const pct = (key: string, w: number) => {
+    if (!tableW) return `${((w / totalWeight) * restPct).toFixed(2)}%`;
+    return `${Math.max(56, widths[key] || 56)}px`;
   };
-  const pct = (w: number) => shareWidth((restPct * w) / totalWeight);
-  const titleWidth = isSplitLayout ? shareWidth(titlePct) : `${titlePct}%`;
+  const titleWidth = tableW ? `${titlePx}px` : `${titlePct}%`;
 
   /**
    * 取这一行该显示哪组指标。
@@ -1687,7 +1778,12 @@ export default function CollectionPage({
       title: isSplitLayout && key === 'result' ? '状态' : f.label,
       dataIndex: ['data', key],
       key,
-      width: isSplitLayout && key === 'ranAt' ? FIXED_TIME_W : pct(weight),
+      /*
+       * 执行时间是固定像素列（v0.81.1）：内容是「2026-12-09 12:17:31」这种定长文本，
+       * 跟着窗口比例缩只会把时分切掉（比不显示更糟）。所以它的权重在 weightOf 里是 0，
+       * 宽度直接吃 FIXED_TIME_W，并已计入 fixedPx。
+       */
+      width: key === 'ranAt' ? FIXED_TIME_W : pct(key, weight),
       ellipsis: true,
       render: (value: any) => renderListField(f, value)
     })),
@@ -1695,7 +1791,7 @@ export default function CollectionPage({
     ...envCols.map((c: any) => ({
       title: c.title,
       key: c.key,
-      width: pct(c.weight),
+      width: pct(c.key, c.weight),
       ellipsis: true,
       render: (_: any, r: any) => c.render(r)
     })),
@@ -1706,7 +1802,7 @@ export default function CollectionPage({
             // 窄栏里「本次结果」四个字会把表头挤成「结…」，分栏时用短标题，语义没变
             title: isSplitLayout ? '结果' : '本次结果',
             key: 'row-metrics',
-            width: pct(metricsWeight),
+            width: pct('__metrics', metricsWeight),
             // 不开 ellipsis：这列的字数固定（两个「标签+数字」），被截断就丢结论
             ellipsis: false,
             render: (_: any, r: any) => {
@@ -1732,9 +1828,10 @@ export default function CollectionPage({
             title: isSplitLayout ? '更新' : '更新时间',
             dataIndex: 'updated_at',
             key: 'updated_at',
-            width: isSplitLayout ? FIXED_UPDATED_W : pct(UPDATED_WEIGHT),
-            // 分栏时宽度是死的，窗口再小就会切字 → 宁可省略号，也不要半个时间
-            ellipsis: isSplitLayout,
+            // 固定像素（v0.81.1）：时间是定长文本，跟着窗口比例缩只会切掉时分
+            width: FIXED_UPDATED_W,
+            // 宽度是死的，窗口再小就会切字 → 宁可省略号，也不要半个时间
+            ellipsis: true,
             // cell-time：nowrap。整宽时「12-09 12:48」的空格是断行点，差几像素就折两行（见 styles.css）
             render: (v: number) => <span className="muted cell-time">{fmtTime(v)}</span>
           }
@@ -1743,7 +1840,8 @@ export default function CollectionPage({
     {
       title: '',
       key: 'op',
-      width: isSplitLayout ? FIXED_OP_W : pct(OP_WEIGHT),
+      // 固定像素（v0.81.1）：一排图标按钮的可点区域是定长的，按比例缩就会互相压
+      width: FIXED_OP_W,
       render: (_: any, r: any) => (
         <div className="row-actions" onClick={(e) => e.stopPropagation()}>
           {/*
@@ -2426,6 +2524,19 @@ export default function CollectionPage({
               }
             : undefined
         }
+      />
+
+      {/*
+        用 OpenAPI 文档里声明的 servers 一键建环境（v0.81.1）。
+        只在导入接口记录后、且文档里确实声明了 servers 时才出现在这里
+        （组件内部 servers 为空直接 return null）；建完刷新列表，当前环境由主进程挑。
+      */}
+      <ServerImportButton
+        servers={syncResult && Array.isArray(syncResult.servers) ? syncResult.servers : []}
+        onDone={() => {
+          setSyncResult(null);
+          loadAll();
+        }}
       />
 
       <ChangeImpactModal data={impact} open={impactOpen} onClose={() => setImpactOpen(false)} onOpenCase={onOpenCase} />

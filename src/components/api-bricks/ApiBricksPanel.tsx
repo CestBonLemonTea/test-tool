@@ -27,6 +27,8 @@ import SaveApiFlowModal from './SaveApiFlowModal';
 import { moveAcross, type BrickPhase } from '../../features/api-bricks/moveStep';
 import { useEnv, currentSiteOf } from '../../features/env/store';
 import { siteBaseUrl } from '../../features/env/resolve';
+// 环境变量：变量表归一化 + 注入给流程生成器的替换函数（都是纯函数，可进渲染层）
+import { siteVariables, substituteEnvVars } from '../../../shared/envResolve';
 
 /**
  * 统一的代码块（高亮 + 行号），同 BricksPanel 的做法：
@@ -235,6 +237,20 @@ export default function ApiBricksPanel(props: Props) {
     [beforeSteps, steps, afterSteps]
   );
 
+  /**
+   * 环境变量接线（v0.81.1）。
+   *
+   * 流程生成跑在渲染层，买不到主进程那套「按记录绑定的站点取变量」，
+   * 所以这里只取**当前环境**的变量表：
+   *   - 取不到（没选环境 / 环境没填变量）就是空表，`{{name}}` 会被当成老式流程变量翻成 `${name}`，
+   *     跟 v0.76 之前的行为一致，不会凭空多出警告；
+   *   - 变量表里有、但值是密钥的，`keepSecrets` 让它原样留着 + 明确告警（明文绝不进代码）。
+   * 替换函数是**注入**的：shared/apiFlowGen.js 不许 require envResolve（那条零依赖有结构测试盯着）。
+   */
+  const envSt = useEnv();
+  const envSite = currentSiteOf(envSt);
+  const envVars = useMemo(() => siteVariables(envSite), [envSite]);
+
   /** 实时预览：步骤 / 语言 / BaseUrl / 方法名任意一项变了立刻重算 */
   const gen = useMemo(
     () =>
@@ -245,9 +261,11 @@ export default function ApiBricksPanel(props: Props) {
         lang,
         baseUrl,
         testName,
-        packageName
+        packageName,
+        envVars,
+        envSub: substituteEnvVars
       }),
-    [steps, beforeSteps, afterSteps, lang, baseUrl, testName, packageName]
+    [steps, beforeSteps, afterSteps, lang, baseUrl, testName, packageName, envVars]
   );
 
   /**

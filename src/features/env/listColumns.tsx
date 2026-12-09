@@ -23,6 +23,14 @@ export type EnvCol = {
   title: string;
   /** 与 FIELD_WEIGHT 同一套权重口径，参与百分比分摊 */
   weight: number;
+  /**
+   * 表格宽度小于这个值（px）时整列不渲染（v0.81.1）。
+   * 用途只有一个：把「计数类」的次要列在窄窗口让位给要读的列，
+   * 而不是让所有列一起被压到只能看省略号。省略这个字段＝永远渲染。
+   */
+  minTableW?: number;
+  /** 该列的最小宽度（px），参与 shared/columnWidths 的下限抬升；不填用默认 120 */
+  min?: number;
   render: (row: any) => React.ReactNode;
 };
 
@@ -77,7 +85,12 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
         {
           key: 'envBaseUrl',
           title: '根地址',
-          weight: 1.7,
+          // 2.0（v0.81.1）：这列是本页最主要的识别信息，1.7 时只剩 94px，
+          // 「https://t-cloud.chehaiyang…」连域名都看不全
+          weight: 2.0,
+          // 120 而不是 140：默认窗口下表格只有 760 左右，根地址多要的 20px 是直接从
+          // 「名称」身上抢的（名称是这一行的身份列）。露到域名够认机器就行，全地址悬停看。
+          min: 120,
           render: (row: any) => {
             const base = siteBaseUrl(row);
             if (!base) return <span className="muted">未填</span>;
@@ -86,8 +99,18 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
         },
         {
           key: 'envVarCount',
-          title: '变量数',
-          weight: 0.7,
+          /*
+           * 标题叫「变量」不是「变量数」（v0.81.1）：默认窗口下这一列只有 70 出头，
+           * 三个整字 + 单元格内边距刚好放不下，表头被省略成「变…」——
+           * 一个只剩半截的表头比短名字更难认。Tooltip 里仍然说全称。
+           *
+           * minTableW：表格窄于 980px 时整列不渲染。
+           * 它只是一个计数（详情抽屉里能看到变量名），窗口一窄就该让位给
+           * 「账号列表 / 根地址」这种真正要读的列 —— 不是把所有人一起压瘦。
+           */
+          title: '变量',
+          weight: 0.6,
+          minTableW: 980,
           render: (row: any) => {
             const d = (row && row.data) || {};
             const n = countEnvVars(d.variables);
@@ -105,8 +128,11 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
         },
         {
           key: 'envApiRefs',
-          title: '引用接口数',
-          weight: 0.9,
+          // 「引用接口数」→「引用」：同「变量」，窄列下原来被截成「引用…」
+          // minTableW 同「变量」：计数类列，窄窗口让位（接口记录页能看到绑定关系）
+          title: '引用',
+          weight: 0.7,
+          minTableW: 980,
           render: (row: any) => {
             const id = String((row && row.id) || '');
             if (!apisLoaded) return <span className="muted">—</span>;
@@ -129,8 +155,18 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
       return [
         {
           key: 'envFullUrl',
-          title: '完整地址（当前环境）',
+          /*
+           * 标题只留「完整地址」（v0.81.1）：原来叫「完整地址（当前环境）」，
+           * 11 个字符 + 内边距要 140px 以上，窄窗口下表头自己先被截成「完整地址（当…」。
+           * 「当前环境」这层意思放到列 Tooltip 里说 —— 表头首先是让人扫一眼找到列。
+           */
+          title: '完整地址',
           weight: 2.4,
+          /*
+           * 220：这列是接口记录页的主要识别信息，域名 + 一级路径要能扫出来
+           * （「https://staging.refund.example.c…」）。名称列并不长，让 40px 过来值。
+           */
+          min: 220,
           render: (row: any) => {
             const view = apiUrlView(row, env.sites, env.currentId);
             if (!view.url) {

@@ -274,6 +274,265 @@ function parseHttpUrl(raw) {
   }
 }
 
+/* ============================================================
+ * 环境变量（v0.82.0）：生成代码前把 {{name}} 换成值
+ * ============================================================ */
+
+/**
+ * 占位语法：`{{变量名}}`。
+ *
+ * 为什么名字的字符集要收紧：这段正则会跑在接口地址、请求头、整个请求体上，
+ * 名字里要允许引号/花括号的话，替换出来的东西能直接改坏目标代码的字符串字面量
+ * （就是注入）。所以只收「能当标识符用」的名字：字母或下划线开头，
+ * 后面字母数字 _ . -。点号放行是为了 `env.host` 这种分组写法 ——
+ * Java 的 System.getProperty / 环境变量名都认点号。
+ */
+const VAR_PLACEHOLDER = /\{\{\s*([A-Za-z_][A-Za-z0-9_.\-]*)\s*\}\}/g;
+
+/**
+ * 变量值里允许再写占位（`{{base}}{{path}}`），但只递归这么深。
+ *
+ * 为什么要上限：值里写占位是合理需求，但「A 的值里有 {{B}}、B 的值里有 {{A}}」
+ * 就是死循环，没有上限的话一次生成能把主进程挂死。
+ */
+const VAR_MAX_DEPTH = 3;
+
+/**
+ * 单值 8KB 上限。
+ *
+ * 为什么要拦：手滑把一个证书 / 整个 JSON 文件贴进 value 是真实发生过的操作，
+ * 替换进去的产物是没法看的，而且用户根本不会意识到代码为什么变了个样。
+ * 拦住 + 警告，比默默生成一坨强。
+ */
+const VAR_MAX_VALUE = 8 * 1024;
+
+/** 一套环境最多认这么多变量：姓名表自己撑到几千行时，多半是贴错了东西 */
+const VAR_MAX_COUNT = 200;
+
+/** 变量名合法性（和 VAR_PLACEHOLDER 里那一段保持一致） */
+const VAR_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.\-]*$/;
+
+/**
+ * 环境变量表归一化 → `[{key, value, secret}]`。
+ *
+ * 站点记录里的 `variables` 是 **JSON 字符串**（这是界面存盘的形状），
+ * 也兼容已经解析好的数组、以及 `{key: value}` 这种对象 —— 后者是手写配置时最顺的形状。
+ * 认不出来的形状一律当「没有变量」：这里**绝不抛异常**，生成链路不该因为
+ * 一条脏数据整条崩掉。
+ *
+ * 重复 key 取第一个（先写的赢），不合法的 key 直接丢掉。
+ */
+function parseEnvVariables(raw) {
+  let arr = raw;
+  if (typeof raw === 'string') {
+    const s = raw.trim();
+    if (!s) return [];
+    try {
+      arr = JSON.parse(s);
+    } catch (e) {
+      return [];
+    }
+  }
+
+  let list = [];
+  if (Array.isArray(arr)) {
+    list = arr;
+  } else if (arr && typeof arr === 'object') {
+    // `{host: 'https://x'}` / `{token: {value: '...', secret: true}}}
+    list = Object.keys(arr).map((k) => {
+      const v = arr[k];
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        return { key: k, value: v.value, secret: v.secret === true };
+      }
+      return { key: k, value: v };
+    });
+  } else {
+    return [];
+  }
+
+  const out = [];
+  const seen = Object.create(null);
+  for (const item of list) {
+    if (out.length >= VAR_MAX_COUNT) break;
+    if (!item || typeof item !== 'object') continue;
+    const key = toStr(item.key);
+    if (!VAR_KEY_RE.test(key) || seen[key]) continue;
+    seen[key] = true;
+    out.push({
+      key,
+      value: item.value === undefined || item.value === null ? '' : String(item.value),
+      /**
+       * `secret` 只认真正的 true。存盘的是 JSON，历史数据里出现过字符串 "true"，
+       * 那种当普通变量处理 —— 但**读配置**这件事多写一次不泄密，写漏一次就泄了，
+       * 所以这里放宽成「字符串 'true' 也算」更安全。
+       */
+      secret: item.secret === true || String(item.secret) === 'true'
+    });
+  }
+  return out;
+}
+
+/** 站点记录 → 变量表（站点可能是 `{data:{variables}}` 也可能是裸字段） */
+function siteVariables(site) {
+  const d = (site && site.data) || site || {};
+  return parseEnvVariables(d.variables);
+}
+
+/**
+ * 变量名 → 环境变量名（Python / JS 走 `os.environ` / `process.env`，惯例是大写）。
+ * 点名 `env.host` 这种会把点降成下划线：`os.environ.get('ENV_HOST')`。
+ */
+function varEnvName(name) {
+  return String(name || '')
+    .replace(/[^A-Za-z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase();
+}
+
+/**
+ * 密钥变量的「运行时读取表达式」，按目标语言给。
+ *
+ * 为什么必须这么做：密钥变量的明文一旦落进生成的代码，产物就会被贴进
+ * 群里/提交进 git —— 那个损失不可逆。所以宁可让用户手工填，也不写明文。
+ *
+ * 注意：**本仓库的 Playwright 目标是 Java / Python**（playwright-java / playwright-python），
+ * 没有 JS 目标。需求里写的 `process.env.X || ''` 只对 JS 成立，所以这里按语言给：
+ * java → System.getProperty，python → os.environ，js → process.env（暂无人用，留着给将来的 JS 目标）。
+ *
+ * @param {'java'|'python'|'js'} kind
+ * @returns {string|null} 读不出来（不认识的语言）→ null，调用方要原样保留占位并告警
+ */
+function envSecretExpr(kind, name) {
+  const n = String(name || '');
+  if (!VAR_KEY_RE.test(n)) return null;
+  if (kind === 'java') return 'System.getProperty("' + n + '", "")';
+  if (kind === 'python') return 'os.environ.get("' + varEnvName(n) + '", "")';
+  if (kind === 'js') return '(process.env.' + varEnvName(n) + " || '')";
+  return null;
+}
+
+/** 回执台账：三个数组 + 给人看的警告，都是去重后的名字/文案 */
+function makeEnvLedger() {
+  return { used: [], secrets: [], missing: [], warnings: [] };
+}
+
+function pushOnce(arr, v) {
+  if (arr.indexOf(v) < 0) arr.push(v);
+}
+
+function envUse(ledger, name, secret) {
+  if (!ledger) return;
+  pushOnce(ledger.used, name);
+  if (secret) pushOnce(ledger.secrets, name);
+}
+
+function envMiss(ledger, name, why) {
+  if (!ledger) return;
+  pushOnce(ledger.missing, name);
+  pushOnce(
+    ledger.warnings,
+    '环境变量 {{' + name + '}} 没替换（' + why + '），代码里原样留着这个占位，请手工填'
+  );
+}
+
+/**
+ * 把文本里的 `{{name}}` 换成变量值；**取不到就不动它**。
+ *
+ * 为什么要「原样保留」而不是换成空串：`/api/user/{{uid}}` 换成 `/api/user/`
+ * 是一个**语法完全合法、但打错接口**的请求 —— 生成出来的代码能跑、结果错，
+ * 这种错最难查。留着占位至少跑起来会 404，用户一眼知道哪儿没填。
+ *
+ * @param {string} text
+ * @param {object} opts
+ * @param {Array<object>} opts.vars   `[{key,value,secret}]`（见 parseEnvVariables）
+ * @param {'java'|'python'|'js'} [opts.kind]  密钥变量读配置的写法
+ * @param {object} [opts.ledger]      回执台账（makeEnvLedger()），会被就地写
+ * @param {boolean} [opts.keepSecrets] 密钥变量原样保留（调用方后面还会再替换一次时用）
+ * @param {boolean} [opts.displayMode] 注释/docstring 用：密钥变量保留占位，不记任何账
+ * @param {boolean} [opts.silentUnknown] 名字不在变量表里时悄悄留着（流程生成用，见下）
+ * @param {number} [opts.depth]       递归层数（内部用）
+ * @returns {string}
+ */
+function substituteEnvVars(text, opts) {
+  const o = opts || {};
+  /**
+   * 只对「没指定」兜底成 java。**不认识的 kind 原样传下去**：
+   * envSecretExpr 会因此返回 null，密钥占位就能原样保留 + 告警 ——
+   * 要是这里悄悄归一成 java，将来接一个没测过的目标语言，密钥就会被塞进
+   * `System.getProperty(...)`，产出的代码在那种语言里根本编不过。宁可让它显式失败。
+   */
+  const kind = o.kind === undefined || o.kind === null || o.kind === '' ? 'java' : o.kind;
+  const depth = o.depth || 0;
+  const s = text === undefined || text === null ? '' : String(text);
+
+  // 快路径：绝大多数记录里一个占位都没有，不该为了它跑一遍正则
+  if (s.indexOf('{{') < 0) return s;
+
+  const map = Object.create(null);
+  for (const v of Array.isArray(o.vars) ? o.vars : []) map[v.key] = v;
+
+  if (depth >= VAR_MAX_DEPTH) {
+    // 到顶了：剩下的占位整段留着，并且**要报到台账上**，别让它悄悄消失
+    return s.replace(VAR_PLACEHOLDER, (m, name) => {
+      envMiss(o.ledger, name, '变量值里的占位套得太深（最多 ' + VAR_MAX_DEPTH + ' 层）');
+      return m;
+    });
+  }
+
+  return s.replace(VAR_PLACEHOLDER, (m, name) => {
+    const v = map[name];
+    if (!v) {
+      /**
+       * `silentUnknown`：不是这套环境的变量就当没看见。
+       *
+       * 为什么要这个开关：`{{token}}` 在**接口积木**里本来就是「流程变量」的老写法
+       * （shared/apiFlowGen.js 的 normalizeRefs 会把它变成 `${token}`）。
+       * 如果流程那侧也按「环境变量没定义」告警，用户拼流程时会莫名其妙收到一堆
+       * 「环境变量 {{token}} 没替换」——而它压根不是环境变量。
+       * 所以：流程生成开这个开关，只替换**确实在变量表里**的名字；单接口生成不开
+       * （那里 `{{}}` 就是环境变量，取不到必须喊出来）。
+       */
+      if (!o.silentUnknown) envMiss(o.ledger, name, '当前环境里没有这个变量');
+      return m;
+    }
+    if (v.value.length > VAR_MAX_VALUE) {
+      envMiss(o.ledger, name, '变量的值超过 ' + VAR_MAX_VALUE / 1024 + 'KB');
+      return m;
+    }
+    if (v.secret) {
+      // 注释里只显示占位：把表达式塞进 `//` 或 docstring 只会变成一坨噪声
+      if (o.displayMode) return m;
+      // 调用方还在「先拼地址」的阶段，密钥留到落代码那一遍再换
+      if (o.keepSecrets) return m;
+      const expr = envSecretExpr(kind, name);
+      if (!expr) {
+        envMiss(o.ledger, name, '这个生成目标没法安全地读密钥配置');
+        return m;
+      }
+      envUse(o.ledger, name, true);
+      /**
+       * 这里返回的是「拼进字符串字面量的片段」，不是纯表达式。
+       *
+       * 因为所有落点都在目标语言的双引号字面量里：
+       *   "/api/x?t={{token}}"  →  "/api/x?t=" + System.getProperty("token", "") + ""
+       * 直接塞 `System.getProperty(...)` 会变成一串字面文本，读不到配置。
+       * 这也是为什么不支持在「非字面量位置」用密钥变量 —— 那种位置本仓库没有。
+       */
+      return '" + ' + expr + ' + "';
+    }
+    // 值里还能再套占位，递归一层（深度上限见 VAR_MAX_DEPTH）
+    const replaced = substituteEnvVars(v.value, {
+      vars: o.vars,
+      kind,
+      ledger: o.ledger,
+      keepSecrets: o.keepSecrets,
+      depth: depth + 1
+    });
+    envUse(o.ledger, name, false);
+    return replaced;
+  });
+}
+
 module.exports = {
   joinUrl,
   splitUrl,
@@ -283,5 +542,14 @@ module.exports = {
   matchSiteByHost,
   /* 渲染层也要「这条站点记录填的根地址是多少」（页头胶囊、列表列），
      与其在前端再写一份取值，不如把内部这个助手导出去 —— 一份实现。 */
-  siteBaseUrlOf
+  siteBaseUrlOf,
+  /* v0.82.0：环境变量 → 生成代码。取值顺序（绑定环境 → 当前环境 → 没有）由
+     调用方（electron/ipc/ipc-codegen.js）决定，这里只做「给我一张变量表，替换文本」。 */
+  parseEnvVariables,
+  siteVariables,
+  envSecretExpr,
+  substituteEnvVars,
+  makeEnvLedger,
+  VAR_MAX_DEPTH,
+  VAR_MAX_VALUE
 };

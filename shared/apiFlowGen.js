@@ -255,6 +255,25 @@ function pyValue(v, ctx) {
   return pyStringExpr(String(v), ctx);
 }
 
+/**
+ * 文本里还剩哪些 `{{name}}`（去重，按出现顺序）。
+ *
+ * 为什么不从 shared/envResolve.js 引这个扫描器：本文件对渲染进程是「可直接 import 的纯函数模块」，
+ * 那条约束有结构测试盯着（test-api-bricks.cjs 的「生成器零依赖」——require 只许有 apiActions 一条）。
+ * 所以真正的替换函数是**注入**进来的（`input.envSub`），这里只留一个几行的扫描器。
+ */
+function envPlaceholders(text) {
+  const s = String(text === undefined || text === null ? '' : text);
+  if (s.indexOf('{{') < 0) return [];
+  const re = /\{\{\s*([A-Za-z_][A-Za-z0-9_.\-]*)\s*\}\}/g;
+  const out = [];
+  let m;
+  while ((m = re.exec(s)) !== null) {
+    if (out.indexOf(m[1]) < 0) out.push(m[1]);
+  }
+  return out;
+}
+
 /* ============================================================
  * 接口快照展开
  * ============================================================ */
@@ -308,24 +327,73 @@ function renderCall(step, ctx) {
   const p = (step && step.params) || {};
   const method = String(p.method || '').trim().toUpperCase() || 'GET';
   const rawPath = String(p.path || p.url || '').trim();
-  const apiName = String(p.apiName || '').trim() || method + ' ' + rawPath;
+
+  /**
+   * v0.82.0：环境变量替换（`{{host}}` / `{{token}}`）。
+   *
+   * 落在**转义之前**：这里换完，下面的 escapeJava / escapePy 才看得见真实值。
+   * 反过来的话（先转义再替换）值里的反斜杠引号就没人管了。
+   *
+   * 为什么密钥变量在这里 `keepSecrets`：本函数产出的是「一段文本」，
+   * 随后整段过 escapeJava/escapePy，塞进去的 `System.getProperty("t","")`
+   * 会被转义成一串普通字符（引号变 \"），生成的代码读不到配置、还面目全非。
+   * 而 codegen 是 ejs 模板拼装，替换位置本来就落在双引号字面量里，可以安全注入。
+   * 所以流程生成对密钥的做法是：**原样保留占位 + 明确告警**，宁可让用户手填。
+   *
+   * `silentUnknown`：不在变量表里的 `{{name}}` 不动也不告警 —— 它在积木里本来是
+   * 「流程变量」的老写法（normalizeRefs 会翻成 `${name}`），不是环境变量。
+   */
+  const envOpt = {
+    vars: ctx.envVars,
+    kind: ctx.lang === 'python' ? 'python' : 'java',
+    ledger: ctx.envLedger,
+    keepSecrets: true,
+    silentUnknown: true
+  };
+  /** 注释用：密钥保留占位、不记账（注释里塞表达式只会是噪声） */
+  const displayOpt = { vars: ctx.envVars, kind: envOpt.kind, displayMode: true, silentUnknown: true };
+
+  const callPath = ctx.envSub(rawPath, envOpt);
+  const displayPath = ctx.envSub(rawPath, displayOpt);
+  const apiName = String(p.apiName || '').trim() || method + ' ' + displayPath;
 
   let comment = '调用接口：' + apiName;
-  if (rawPath) comment += ' (' + method + ' ' + rawPath + ')';
+  if (rawPath) comment += ' (' + method + ' ' + displayPath + ')';
 
   let asName = String(p.as === undefined || p.as === null ? '' : p.as).trim();
   if (!asName) {
     asName = 'resp' + ctx.stepNo;
     warnOnce(ctx, '第 ' + ctx.stepNo + ' 步「调用接口」没有填「响应存为变量」，已用 ' + asName);
   }
-  defineVar(ctx, asName, 'response', method + ' ' + rawPath);
+  defineVar(ctx, asName, 'response', method + ' ' + displayPath);
 
   if (!rawPath) {
     warnOnce(ctx, '第 ' + ctx.stepNo + ' 步「调用接口」缺少接口快照（method/path 为空），生成的请求没有地址');
   }
 
-  const headers = normalizeHeaders(p.headers);
-  const bodyText = String(p.body === undefined || p.body === null ? '' : p.body);
+  const headers = normalizeHeaders(p.headers).map((h) => ({ k: h.k, v: ctx.envSub(h.v, envOpt) }));
+  const bodyText = ctx.envSub(String(p.body === undefined || p.body === null ? '' : p.body), envOpt);
+
+  /**
+   * 还留着的**密钥**占位要逐个说清楚。
+   *
+   * 只报「变量表里有、但是密钥」的那些：其它残留的 `{{name}}` 是积木自己的
+   * 流程变量写法（normalizeRefs 负责翻成 `${name}`），不是没填的环境变量。
+   */
+  if (envPlaceholders([callPath, bodyText, headers.map((h) => h.v).join('\n')].join('\n')).length) {
+    for (const nm of envPlaceholders([callPath, bodyText, headers.map((h) => h.v).join('\n')].join('\n'))) {
+      if (!(ctx.envVars || []).some((v) => v.key === nm && v.secret)) continue;
+      // 密钥被「保留」也算没换上：回执里要能看出它的名字（值当然不进去）
+      if (ctx.envLedger.secrets.indexOf(nm) < 0) ctx.envLedger.secrets.push(nm);
+      if (ctx.envLedger.missing.indexOf(nm) < 0) ctx.envLedger.missing.push(nm);
+      warnOnce(
+        ctx,
+        '第 ' + ctx.stepNo + ' 步里 {{' + nm + '}} 没替换：它是密钥变量，流程生成的代码没法' +
+          '安全地读配置（塞进去的表达式会被当字面量转义），请手工填'
+      );
+    }
+  }
+
   const jsonBody = /^[\[{]/.test(bodyText.trim());
   const ctIdx = headers.findIndex((h) => h.k.toLowerCase() === 'content-type');
   const ctJson = ctIdx >= 0 && /json/i.test(headers[ctIdx].v);
@@ -333,7 +401,7 @@ function renderCall(step, ctx) {
   const useJsonCt = ctJson || jsonBody;
 
   if (ctx.lang === 'python') {
-    const urlText = ctx.baseUrl ? '${BASE}' + rawPath : rawPath;
+    const urlText = ctx.baseUrl ? '${BASE}' + callPath : callPath;
     const kwargs = [];
     if (headers.length) {
       const pairs = headers.map((h) => pyStringExpr(h.k, ctx) + ': ' + pyStringExpr(h.v, ctx));
@@ -380,7 +448,7 @@ function renderCall(step, ctx) {
     lines.push(CHAIN + '.body(' + javaStringExpr(bodyText, ctx) + ')');
   }
   lines.push('.when()');
-  lines.push(CHAIN + '.' + method.toLowerCase() + '(' + javaStringExpr(rawPath, ctx) + ')');
+  lines.push(CHAIN + '.' + method.toLowerCase() + '(' + javaStringExpr(callPath, ctx) + ')');
   lines.push('.then()');
   lines.push(CHAIN + '.extract().response();');
   return { comment, lines: lines.map((l) => INDENT + l) };
@@ -605,7 +673,19 @@ function generateApiFlow(o) {
     usesContentType: false,
     usesDig: false,
     /** 当前第几步（1 开始），算进注释和警告 */
-    stepNo: 0
+    stepNo: 0,
+    /**
+     * v0.82.0：环境变量表（`[{key,value,secret}]`），由调用方从「接口绑定环境 → 当前环境」
+     * 选出来的那套站点的 variables 解析而来。没给就是空数组：老流程照旧生成，一个字不变。
+     */
+    envVars: Array.isArray(input.envVars) ? input.envVars : [],
+    /**
+     * 注入的替换函数（shared/envResolve.js 的 substituteEnvVars）。
+     * 没注入 = 完全不替换，老流程生成的字节一个不变。
+     */
+    envSub: typeof input.envSub === 'function' ? input.envSub : (t) => t,
+    /** 变量替换回执台账（warnings 会并进返回的 warnings，不单独吐） */
+    envLedger: { used: [], secrets: [], missing: [], warnings: [] }
   };
   if (lang === 'python' && ctx.baseUrl) ctx.bound.add('BASE');
 
@@ -884,6 +964,14 @@ function generateApiFlow(o) {
     lang
   });
 
+  /**
+   * 替换层自己的告警（值超长 / 递归套太深 / 读不了配置）并进总告警：
+   * 用户只该看到一份「这次生成有什么问题」，不该去两个数组里拼。
+   */
+  for (const w of ctx.envLedger.warnings) {
+    if (warnings.indexOf(w) < 0) warnings.push(w);
+  }
+
   return {
     code: lines.join('\n'),
     /** 完整可编译文件；空步骤时为 '' */
@@ -892,7 +980,17 @@ function generateApiFlow(o) {
     testClassName: clsName,
     imports: finalImports,
     warnings,
-    variables: ctx.varList.map((v) => ({ name: v.name, fromStep: v.fromStep, type: v.type }))
+    variables: ctx.varList.map((v) => ({ name: v.name, fromStep: v.fromStep, type: v.type })),
+    /**
+     * v0.82.0：变量替换回执，形状和 codegen 那边一致（见 shared/codegen.js 的 envReceipt）。
+     * used 只有真正换了值的；secrets 是「认出来是密钥但被保留」的名字（值绝不在这里）；
+     * missing 是最后还留在代码里的占位名。
+     */
+    envVarsReceipt: {
+      used: ctx.envLedger.used.slice(),
+      secrets: ctx.envLedger.secrets.slice(),
+      missing: ctx.envLedger.missing.slice()
+    }
   };
 }
 

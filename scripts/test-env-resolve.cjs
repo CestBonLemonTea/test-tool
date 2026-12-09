@@ -14,6 +14,20 @@ const path = require('path');
 const { joinUrl, splitUrl, isAbsoluteUrl, apiPathOf, resolveApiUrl, matchSiteByHost } = require(
   path.join(__dirname, '..', 'shared', 'envResolve.js')
 );
+/**
+ * v0.82.0：环境变量 → 生成代码。同一份实现（shared/envResolve.js），
+ * 这里只测「纯函数这一层」，越界/回执/密钥读法的行为都在这个文件里钉死；
+ * 「接线对不对」在 test-codegen-env.cjs（走真 IPC 入口）。
+ */
+const {
+  parseEnvVariables,
+  siteVariables,
+  envSecretExpr,
+  substituteEnvVars,
+  makeEnvLedger,
+  VAR_MAX_DEPTH,
+  VAR_MAX_VALUE
+} = require(path.join(__dirname, '..', 'shared', 'envResolve.js'));
 
 const results = [];
 const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -280,6 +294,174 @@ check('返回的是原对象（调用方还能拿到 id/title）', matchSiteByHo
     '⑧ 渲染层的 resolve.ts 是 shared 的薄壳（不许自己再实现一遍拼地址）',
     /from '\.\.\/\.\.\/\.\.\/shared\/envResolve'/.test(resolveSrc) && !/function joinUrl/.test(resolveSrc)
   );
+}
+
+/* ============================================================
+ * 9. parseEnvVariables：站点记录里的「环境变量」表
+ *
+ * 为什么这么多边界：这张表是**手填**的（界面上一行一个），
+ * 里面什么样都可能出现。解析器一旦抛异常，整条生成链路就断了；
+ * 一旦把不合法的 key 放进表，占位正则又匹配不到它 —— 两边都得钉死。
+ * ============================================================ */
+{
+  check(
+    '存盘形状（JSON 字符串）能解析',
+    eq(parseEnvVariables('[{"key":"host","value":"https://a.com"},{"key":"token","value":"t","secret":true}]'), [
+      { key: 'host', value: 'https://a.com', secret: false },
+      { key: 'token', value: 't', secret: true }
+    ]),
+    parseEnvVariables('[{"key":"host","value":"https://a.com"}]')
+  );
+  check('已经是数组也认', parseEnvVariables([{ key: 'a', value: 1 }])[0].value === '1');
+  check('{key: value} 对象也认', eq(parseEnvVariables({ host: 'h' }), [{ key: 'host', value: 'h', secret: false }]));
+  check(
+    '对象里嵌套 {value, secret} 也认',
+    eq(parseEnvVariables({ token: { value: 't', secret: true } }), [{ key: 'token', value: 't', secret: true }])
+  );
+  check('坏 JSON → 空表（绝不抛）', eq(parseEnvVariables('{not json'), []));
+  check('空串 → 空表', eq(parseEnvVariables(''), []));
+  check('null → 空表', eq(parseEnvVariables(null), []));
+  check('数字这种垃圾形状 → 空表', eq(parseEnvVariables(42), []));
+  check('值缺失时按空串（不是 undefined）', parseEnvVariables([{ key: 'a' }])[0].value === '');
+  check(
+    '非法 key 丢掉（含空格 / 中文 / 以数字开头）',
+    eq(parseEnvVariables([{ key: 'a b' }, { key: '中文' }, { key: '1x' }, { key: 'ok_1' }]).map((v) => v.key), ['ok_1']),
+    parseEnvVariables([{ key: 'a b' }, { key: '中文' }, { key: '1x' }, { key: 'ok_1' }])
+  );
+  check('重复 key 取第一个（先写的赢）', eq(parseEnvVariables([{ key: 'a', value: '1' }, { key: 'a', value: '2' }]).map((v) => v.value), ['1']));
+  check(
+    'secret 写成字符串 "true" 也算密钥（写漏一次就泄密，宁可多读一次配置）',
+    parseEnvVariables([{ key: 't', value: 'x', secret: 'true' }])[0].secret === true
+  );
+  check('secret 写成 "false" 不算', parseEnvVariables([{ key: 't', value: 'x', secret: 'false' }])[0].secret === false);
+  check('非对象项丢掉（数组里混了 null / 字符串）', eq(parseEnvVariables([null, 'x', { key: 'a', value: '1' }]).length, 1));
+  {
+    const many = [];
+    for (let i = 0; i < 300; i += 1) many.push({ key: 'v' + i, value: String(i) });
+    check('变量表有上限（200 条，防贴错东西）', parseEnvVariables(many).length === 200, parseEnvVariables(many).length);
+  }
+}
+
+check('siteVariables：{id,data:{variables}} 包装形状', siteVariables({ id: 's1', data: { variables: '[{"key":"a","value":"1"}]' } })[0].value === '1');
+check('siteVariables：裸字段形状', siteVariables({ variables: '[{"key":"a","value":"2"}]' })[0].value === '2');
+check('siteVariables：站点没填变量 → 空表', eq(siteVariables({ data: {} }), []));
+check('siteVariables：null 也不抛', eq(siteVariables(null), []));
+
+/* ============================================================
+ * 10. envSecretExpr：密钥变量「读配置」的写法
+ ============================================================ */
+check('java → System.getProperty(键, 空默认)', envSecretExpr('java', 'token') === 'System.getProperty("token", "")', envSecretExpr('java', 'token'));
+check('python → os.environ.get(大写, 空默认)', envSecretExpr('python', 'token') === 'os.environ.get("TOKEN", "")', envSecretExpr('python', 'token'));
+check('python：点/横线降成下划线再大写', envSecretExpr('python', 'env.api-key') === 'os.environ.get("ENV_API_KEY", "")', envSecretExpr('python', 'env.api-key'));
+check('js → process.env（本仓库暂没有 JS 目标，留着给将来）', envSecretExpr('js', 'token') === "(process.env.TOKEN || '')");
+check('不认识的语言 → null（调用方要原样保留 + 告警）', envSecretExpr('ruby', 'token') === null);
+check('非法变量名 → null（绝不拼进代码）', envSecretExpr('java', 'a"b') === null);
+
+/* ============================================================
+ * 11. substituteEnvVars：占位替换
+ ============================================================ */
+{
+  const vars = [
+    { key: 'host', value: 'https://real.com', secret: false },
+    { key: 'uid', value: '42', secret: false },
+    { key: 'token', value: 'SECRET-PLAIN', secret: true }
+  ];
+
+  check('普通变量直接换成值', substituteEnvVars('/api/user/{{uid}}', { vars }) === '/api/user/42');
+  check('同一个占位出现两次都换', substituteEnvVars('{{uid}}-{{uid}}', { vars }) === '42-42');
+  check('占位里面带空格也认（{{ uid }}）', substituteEnvVars('x={{ uid }}', { vars }) === 'x=42');
+  check('一个占位都没有 → 原样返回', substituteEnvVars('/api/x', { vars }) === '/api/x');
+  check('非字符串输入不抛（null → 空串）', substituteEnvVars(null, { vars }) === '');
+
+  {
+    const ledger = makeEnvLedger();
+    const out = substituteEnvVars('/api/user/{{nobody}}', { vars, ledger });
+    check('取不到值的占位**原样保留**（不换空串，否则会打错接口）', out === '/api/user/{{nobody}}', out);
+    check('取不到值进 missing', eq(ledger.missing, ['nobody']), ledger.missing);
+    check('取不到值有一条警告（文案点出占位名）', ledger.warnings.length === 1 && /nobody/.test(ledger.warnings[0]), ledger.warnings);
+    check('取不到值不算 used', eq(ledger.used, []), ledger.used);
+  }
+
+  {
+    const ledger = makeEnvLedger();
+    const out = substituteEnvVars('/api/u/{{uid}}', { vars, ledger });
+    check('换上了进 used', eq(ledger.used, ['uid']), ledger.used);
+    check('普通变量不进 secrets', eq(ledger.secrets, []), ledger.secrets);
+    check('换上了就不留占位', out === '/api/u/42');
+  }
+
+  {
+    // 密钥：默认（落代码那一遍）换成读配置的片段，明文绝不出现
+    const ledger = makeEnvLedger();
+    const javaOut = substituteEnvVars('?t={{token}}', { vars, ledger, kind: 'java' });
+    check(
+      'java 密钥 → 拼进双引号字面量的读配置片段（收尾的那个引号由模板给）',
+      javaOut === '?t=" + System.getProperty("token", "") + "',
+      javaOut
+    );
+    check('java 密钥的明文不在结果里（这是硬要求：绝不泄密）', javaOut.indexOf('SECRET-PLAIN') < 0);
+    check('密钥进 secrets 回执', eq(ledger.secrets, ['token']), ledger.secrets);
+    check('密钥也算 used', eq(ledger.used, ['token']), ledger.used);
+
+    const pyLedger = makeEnvLedger();
+    const pyOut = substituteEnvVars('?t={{token}}', { vars, ledger: pyLedger, kind: 'python' });
+    check('python 密钥 → os.environ.get', pyOut === '?t=" + os.environ.get("TOKEN", "") + "', pyOut);
+    check('python 密钥的明文不在结果里', pyOut.indexOf('SECRET-PLAIN') < 0);
+  }
+
+  {
+    // keepSecrets：先拼地址那一遍（IPC）用，占位留着，后面的 layer 再换
+    const ledger = makeEnvLedger();
+    const out = substituteEnvVars('/api/{{token}}/x', { vars, ledger, keepSecrets: true });
+    check('keepSecrets：密钥占位原样留', out === '/api/{{token}}/x', out);
+    check('keepSecrets：密钥不记 used（这一遍没换）', eq(ledger.used, []), ledger.used);
+  }
+
+  {
+    // displayMode：注释 / docstring 用
+    const ledger = makeEnvLedger();
+    const out = substituteEnvVars('{{token}} 与 {{uid}}', { vars, ledger, displayMode: true });
+    check('displayMode：普通变量照样换、密钥保留占位', out === '{{token}} 与 42', out);
+    check('displayMode：密钥不记任何账', eq(ledger.used, ['uid']) && eq(ledger.secrets, []), ledger);
+  }
+
+  {
+    // 值里还能套占位（递归），但层数有上限
+    const chain = [
+      { key: 'a', value: '{{b}}', secret: false },
+      { key: 'b', value: '{{c}}', secret: false },
+      { key: 'c', value: '{{d}}', secret: false },
+      { key: 'd', value: 'deep', secret: false }
+    ];
+    const ledger = makeEnvLedger();
+    const out = substituteEnvVars('{{a}}', { vars: chain, ledger });
+    check('递归替换有上限（' + VAR_MAX_DEPTH + ' 层），到顶保留占位', out === '{{d}}', out);
+    check('到顶的占位进 missing 并说明原因', ledger.missing.indexOf('d') >= 0 && /层/.test(ledger.warnings.join('')), ledger);
+  }
+
+  {
+    // 自引用（a → {{a}}）不能无限转
+    const self = [{ key: 'a', value: '{{a}}', secret: false }];
+    const out = substituteEnvVars('{{a}}', { vars: self, ledger: makeEnvLedger() });
+    check('自引用不会死循环（到深度上限停住）', out === '{{a}}', out);
+  }
+
+  {
+    // 单值 8KB 上限
+    const big = [{ key: 'cert', value: 'x'.repeat(VAR_MAX_VALUE + 1), secret: false }];
+    const ledger = makeEnvLedger();
+    const out = substituteEnvVars('{{cert}}', { vars: big, ledger });
+    check('值超过 8KB → 不替换、原样保留', out === '{{cert}}', out.slice(0, 20));
+    check('超长值的警告说明是尺寸问题', /KB/.test(ledger.warnings.join('')), ledger.warnings);
+  }
+
+  {
+    // 不认识的 kind（将来加别的语言）：密钥原样保留 + 告警，不泄密
+    const ledger = makeEnvLedger();
+    const out = substituteEnvVars('{{token}}', { vars, ledger, kind: 'ruby' });
+    check('不认识的目标语言 → 密钥保留占位（宁可让用户手填）', out === '{{token}}', out);
+    check('不认识的目标语言 → 有告警', ledger.warnings.length === 1, ledger.warnings);
+  }
 }
 
 /* ---------- 汇总 ---------- */

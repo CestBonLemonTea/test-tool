@@ -230,7 +230,13 @@ export default function App() {
 
   return (
     <ConfigProvider locale={zhCN} theme={antdTheme}>
-      <AntApp>
+      {/*
+        top: 56 是因为页头多了一条**吸顶**的环境条（v0.81.1）。
+        antd 的 message 默认贴顶居中，会正好压在环境条上 ——
+        切环境时弹的那句「当前环境：xxx」把用户刚点的开关挡住，纯属自己遮自己。
+        56px ≈ 16px 页边距 + 40px 环境条，落在它正下方。
+      */}
+      <AntApp message={{ top: 56 }}>
         {/* message 接线必须挂在 AntApp 内部 */}
         <MessageBridge />
         <AppBody boot={boot} setBoot={setBoot} skin={skin} />
@@ -256,6 +262,24 @@ function AppBody({
   /** 回收站角标：单独取，不进 counts（counts 的 key 就是集合 key） */
   const [trashCount, setTrashCount] = useState(0);
   const lastActive = useRef(Date.now());
+  /** .main 的滚动容器（切页要归零，见下面的 useEffect） */
+  const mainRef = useRef<HTMLElement | null>(null);
+
+  /**
+   * 切页把 .main 的滚动位置归零（v0.81.1）。
+   *
+   * 起因是用户截图：在压测脚本页滚到中间 → 切到「网站管理」，
+   * 顶部那条环境胶囊被整个推出可视区，页头按钮也被切掉一截。
+   *
+   * 根因：`.main` 对非集合页是滚动容器（overflow-y:auto），对集合页是 overflow:hidden
+   * 而由内层 .pg-body 滚 —— 两种页面共用一个 .main 元素，切页时 React 换了内容
+   * 却没人去动 scrollTop，于是旧页的滚动量沿用到了新页。
+   * overflow:hidden 也不阻止 scrollTop 生效（脚本设的值照样跳），所以集合页会整块上移。
+   */
+  useEffect(() => {
+    const el = mainRef.current;
+    if (el) el.scrollTop = 0;
+  }, [route]);
 
   useEffect(() => {
     api
@@ -599,7 +623,7 @@ function AppBody({
         shell 接线：只有集合页走 PageShell（.main 不再滚动，.pg-body 是唯一滚动区）。
         其他页面继续用 .main 自身滚动，CSS 里按 .main--collection 作用域区分。
       */}
-      <main className={'main' + (conf ? ' main--collection' : '')}>
+      <main ref={mainRef} className={'main' + (conf ? ' main--collection' : '')}>
         {/*
           全局「当前环境」切换器（v0.81.0）：挂在 main 顶上而不是各页面自己的 .pg-actions ——
           设置页、用例页这些没走 PageShell 的页面也得看得见。

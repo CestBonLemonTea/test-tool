@@ -38,6 +38,14 @@ const {
  */
 const { isSafeJavaPackage, javaPackageOf, JAVA_SUB_PACKAGE } = require('./javaPackage');
 const { TARGET_META } = require('./codegenTargetMeta');
+/**
+ * v0.82.0：环境变量（`{{name}}` 占位）。
+ *
+ * 为什么放在 shared/envResolve.js 而不是这里：那段逻辑渲染层也要用得上
+ * （积木面板会 import shared/apiFlowGen.js），而本文件 require 了 ejs，渲染层进不来。
+ * envResolve 是零依赖纯函数模块，两边共用同一份实现。
+ */
+const { substituteEnvVars, makeEnvLedger } = require('./envResolve');
 
 /* ============================================================
  * 工具函数
@@ -191,13 +199,50 @@ function parseJsonBody(body) {
 
 /**
  * 把接口记录转成模板上下文。
+ *
+ * v0.82.0：接环境变量。`api.envVars`（`[{key,value,secret}]`）是 IPC 层按
+ * 「接口绑定环境 → 当前环境 → 没有」选好的一张变量表，这里只负责替换，不查库、不带站点逻辑。
+ *
  * @param {object} api apis 记录的 data
+ * @param {{kind?: 'java'|'python', ledger?: object}} [env] 目标语言 + 回执台账
  */
-function buildContext(api) {
+function buildContext(api, env) {
+  const kind = env && env.kind === 'python' ? 'python' : 'java';
+  const ledger = (env && env.ledger) || null;
+  const vars = Array.isArray(api.envVars) ? api.envVars : [];
+  /**
+   * 为什么 vars 为空也照样调 substituteEnvVars：它开头有 `indexOf('{{') < 0` 的快路径，
+   * 没有占位时原样返回。多写一个分支反而多一处「有的记录替换、有的不替换」的可能。
+   */
+  const subOpt = { vars, kind, ledger };
+
   const method = String(api.method || 'GET').toUpperCase();
-  const url = String(api.url || '/');
+  const urlRaw = String(api.url || '/');
+  const url = substituteEnvVars(urlRaw, subOpt);
+  /**
+   * 注释/docstring 里用「看得见的形状」：密钥变量保持 `{{token}}` 原样。
+   *
+   * 不这么做会有两处硬伤：
+   *   · Python 的 `"""GET /api/{{token}}"""` 一旦被塞进 `" + os.environ.get(...) + "`，
+   *     三个引号会提前闭合，生成的文件直接语法错误；
+   *   · 注释里出现 `System.getProperty("token", "")` 也没意义，还会让人以为是明文。
+   * 类名/方法名/path 参数也按这个形状算 —— 否则 `{{token}}` 里的花括号会被
+   * `pathParams` 当成路径参数 `{token}`。
+   */
+  const urlDisplay = substituteEnvVars(urlRaw, { vars, kind, displayMode: true });
+
   const params = parseParams(api.paramTable);
   const bodyType = String(api.bodyType || 'none');
+
+  /**
+   * IPC 层已经替换过一遍地址（必须先替换变量、再拼环境的根地址，见 ipc-codegen.js），
+   * 那些被替换掉的名字在这里已经看不见了 —— 由它把名字带过来，回执才不漏。
+   */
+  if (ledger && Array.isArray(api.envVarsUsed)) {
+    api.envVarsUsed.forEach((n) => {
+      if (ledger.used.indexOf(n) < 0) ledger.used.push(n);
+    });
+  }
 
   // body 参数
   let bodyParams = [];
@@ -210,28 +255,56 @@ function buildContext(api) {
   return {
     name: String(api.name || ''),
     method,
+    /**
+     * url 是「落进请求那一行」的地址（密钥在这里已经是读配置的表达式片段）；
+     * urlDisplay 是「落进注释/docstring」的地址。两个都用 URL 的原文算出来的，
+     * 谁也不该拿 url 去拼类名。
+     */
     url,
+    urlDisplay,
     module: String(api.module || ''),
-    className: classNameFromUrl(url),
-    methodName: methodNameFromApi(method, url),
-    // query/path/header 参数
+    className: classNameFromUrl(urlDisplay),
+    methodName: methodNameFromApi(method, urlDisplay),
+    // query/path/header 参数（示例值可能是 {{tenantId}} 这种占位）
     params: params.map((p) => ({
       name: p.name,
       in: p.in,
       type: p.type || 'string',
       required: !!p.required,
-      example: p.example || '',
+      example: substituteEnvVars(p.example || '', subOpt),
       desc: p.desc || ''
     })),
-    // body 参数
-    bodyParams: bodyParams.map((p) => ({
-      key: p.key,
-      value: typeof p.value === 'string' ? p.value : JSON.stringify(p.value)
-    })),
+    // body 参数（请求体里的 {{token}} 也在这里替换；JSON 是先解析再替换值，
+    // 所以值里带引号也不会把 JSON 解析搞坏）
+    bodyParams: bodyParams.map((p) => {
+      const raw = typeof p.value === 'string' ? p.value : JSON.stringify(p.value);
+      return { key: p.key, value: substituteEnvVars(raw === undefined ? '' : raw, subOpt) };
+    }),
     bodyType,
     hasBody: bodyParams.length > 0,
-    // path 参数（URL 里的 {xxx}）
-    pathParams: (String(url).match(/\{([^}]+)\}/g) || []).map((m) => m.slice(1, -1))
+    // path 参数（URL 里的 {xxx}）—— 按 urlDisplay 算，占位里的花括号才不会混进来
+    pathParams: (String(urlDisplay).match(/\{([^}]+)\}/g) || []).map((m) => m.slice(1, -1))
+  };
+}
+
+/**
+ * 变量替换回执（v0.82.0）—— 名字本身自解释，界面/测试直接读：
+ *   used    这次真正替换进代码的变量名（含密钥变量）
+ *   secrets 其中哪些是密钥（值没写进代码，写的是读配置的表达式）
+ *   missing 最后仍然留在代码里的占位名（原样保留，同时进 warnings）
+ *
+ * 为什么单独给一份而不塞进 warnings：界面要「一眼看到有几个没填」，
+ * 从一堆文案里数不支持。
+ *
+ * 为什么字段叫 `envVarsReceipt` 而不是 `envVars`：`envVars` 这个输入字段装的是
+ * **变量表**（`[{key,value,secret}]`，含密钥明文），回执里装的是**名字清单**。
+ * 两者同名会让人以为回执里能拿到值 —— 那就等于在返回值里给密钥开了后门。
+ */
+function envReceipt(ledger) {
+  return {
+    used: (ledger && ledger.used ? ledger.used : []).slice(),
+    secrets: (ledger && ledger.secrets ? ledger.secrets : []).slice(),
+    missing: (ledger && ledger.missing ? ledger.missing : []).slice()
   };
 }
 
@@ -255,7 +328,7 @@ import static org.testng.Assert.*;
 
 /**
  * <%= name %>
- * <%= method %> <%= url %>
+ * <%= method %> <%= urlDisplay %>
  * 模块：<%= module %>
  *
  * 由「测试工作台」生成骨架，业务逻辑和数据请自行补充。
@@ -339,14 +412,14 @@ public class <%= className %>ApiTest {
 const TPL_PYTHON_PYTEST = `# -*- coding: utf-8 -*-
 """
 <%= name %>
-<%= method %> <%= url %>
+<%= method %> <%= urlDisplay %>
 模块：<%= module %>
 
 由「测试工作台」生成骨架，业务逻辑和数据请自行补充。
 """
 import pytest
 import requests
-<% if (configFile) { -%>
+<% if (configFile || needOs) { -%>
 import os
 <% } -%>
 
@@ -376,7 +449,7 @@ class Test<%= className %>:
     """<%= name %>"""
 
     def test_<%= methodName.replace(/[A-Z]/g, function (c) { return '_' + c.toLowerCase(); }) %>(self):
-        """<%= method %> <%= url %>"""
+        """<%= method %> <%= urlDisplay %>"""
         url = BASE_URL + "<%= url %>"
 <% if (params.length) { -%>
         params = {
@@ -1561,7 +1634,7 @@ import static org.testng.Assert.*;
 
 /**
  * <%= name %>
- * <%= method %> <%= url %>
+ * <%= method %> <%= urlDisplay %>
  * 模块：<%= module %>
  *
  * 由「测试工作台」生成骨架，业务逻辑和数据请自行补充。
@@ -1649,14 +1722,14 @@ const TPL_JAVA_RESTASSURED_MULTI = TPL_JAVA_API_HEAD + `<%- methods %>}
 const TPL_PYTHON_PYTEST_HEAD = `# -*- coding: utf-8 -*-
 """
 <%= name %>
-<%= method %> <%= url %>
+<%= method %> <%= urlDisplay %>
 模块：<%= module %>
 
 由「测试工作台」生成骨架，业务逻辑和数据请自行补充。
 """
 import pytest
 import requests
-<% if (configFile) { -%>
+<% if (configFile || needOs) { -%>
 import os
 <% } -%>
 
@@ -1688,7 +1761,7 @@ class Test<%= className %>:
 `;
 
 const PART_PYTHON_PYTEST_METHOD = `    def test_<%= methodName.replace(/[A-Z]/g, function (c) { return '_' + c.toLowerCase(); }) %>(self):
-        """<%= method %> <%= url %>"""
+        """<%= method %> <%= urlDisplay %>"""
         url = BASE_URL + "<%= url %>"
 <% if (params.length) { -%>
         params = {
@@ -1954,6 +2027,18 @@ function generate(targetKey, input = {}) {
 
   let ctx;
 
+  /**
+   * v0.82.0：环境变量替换的回执台账（`{used, secrets, missing, warnings}`）。
+   *
+   * 为什么收在这里而不是各分支自己攒：单接口、多接口、以及「一条都没替换」三种情况
+   * 最后都要回给界面同一份东西，分支各攒一份就会漂。
+   * 非 api 目标（页面对象 / POJO / 配置读取器）不接环境变量，回执恒为空数组。
+   */
+  const envLedger = makeEnvLedger();
+  /** 密钥变量读配置的写法按目标语言分（java → System.getProperty，python → os.environ） */
+  const envKind = target.lang === 'python' ? 'python' : 'java';
+  const envInput = { kind: envKind, ledger: envLedger };
+
   if (target.kind === 'api') {
     /**
      * v0.63：一次勾多个接口 → 一个测试类里放 N 个 @Test 方法。
@@ -1976,7 +2061,7 @@ function generate(targetKey, input = {}) {
             : null;
       if (!spec) return { ok: false, message: '这个生成目标不支持一次生成多个接口' };
 
-      const ctxs = apiList.map((a) => buildContext(a));
+      const ctxs = apiList.map((a) => buildContext(a, envInput));
       // 方法名去重：同一路径不同 method 语种不同时也得是两个方法
       const seen = new Map();
       const methods = ctxs
@@ -2004,7 +2089,15 @@ function generate(targetKey, input = {}) {
         // 开关同理：类头模板和单接口模板各有一份 setUp，漏传就会出现
         // 「单接口读配置、多接口不读」这种最难查的不一致
         useConfig,
-        configFile
+        configFile,
+        /**
+         * v0.82.0：类头模板里也有那段 `configFile || needOs` 的 import。
+         *
+         * 单接口那条链是在主 ctx 上赋 needOs（见下面 ctx.needOs），多接口走的是另建的 headCtx，
+         * 漏传就是 ejs 直接抛 `needOs is not defined` —— 生成整个挂掉，不是样式问题。
+         * 所以这里显式算一遍：多接口时 secrets 是所有接口共用一个 ledger，任一命中就要 import os。
+         */
+        needOs: envKind === 'python' && envLedger.secrets.length > 0
       });
 
       let code;
@@ -2018,12 +2111,13 @@ function generate(targetKey, input = {}) {
         code,
         filename: `${headCtx.className || 'Api'}ApiTest${target.ext}`,
         target,
-        count: apiList.length
+        count: apiList.length,
+        envVarsReceipt: envReceipt(envLedger)
       };
     }
 
     if (!input.api) return { ok: false, message: '缺少接口数据' };
-    ctx = buildContext(input.api);
+    ctx = buildContext(input.api, envInput);
     if (input.className) ctx.className = input.className;
   } else if (target.kind === 'page') {
     const page = input.page || {};
@@ -2151,6 +2245,15 @@ function generate(targetKey, input = {}) {
   if (ctx) {
     ctx.useConfig = useConfig;
     ctx.configFile = configFile;
+    /**
+     * v0.82.0：Python 产物里只要出现过密钥变量，就必须有 `import os`
+     * （`os.environ.get(...)` 是密钥唯一的读法）。
+     *
+     * 为什么用这个标记而不是让模板自己猜：替换发生在 buildContext，
+     * 模板里只剩 `os.environ.get("TOKEN", "")` 这段文本，判断不出来它是原生的还是被塞进来的。
+     * 模板里的 import 段写的是 `configFile || needOs` —— 两条来路共用一个 import，不重复。
+     */
+    ctx.needOs = envKind === 'python' && envLedger.secrets.length > 0;
   }
 
   /**
@@ -2226,6 +2329,11 @@ function generate(targetKey, input = {}) {
   if (ctx && Array.isArray(ctx.elementNotes)) {
     ctx.elementNotes.forEach((w) => warnings.push(w));
   }
+  /**
+   * v0.82.0：环境变量没换上的（没有这个变量 / 值太大 / 语言读不了配置），
+   * 一定要进 warnings —— 代码能出，但里面留着 `{{token}}`，不说用户就当它是写好了。
+   */
+  envLedger.warnings.forEach((w) => warnings.push(w));
   if (ctx && ctx.rawCrossLang) {
     warnings.push(
       '这条页面里有 ' +
@@ -2262,7 +2370,7 @@ function generate(targetKey, input = {}) {
     );
   }
 
-  return { ok: true, code, filename, target, warnings };
+  return { ok: true, code, filename, target, warnings, envVarsReceipt: envReceipt(envLedger) };
 }
 
 /**

@@ -636,4 +636,175 @@ function parseOpenApi(doc) {
   };
 }
 
-module.exports = { parseOpenApi, apiKey, joinBase, buildUrl, diffApi, MAX_SCHEMA_CHARS, MAX_SKIP_DETAIL, MAX_RESOLVE_NODES };
+/* ==================== 文档里声明的服务地址 → 环境（sites） ==================== */
+
+/**
+ * 为什么单独开一个纯函数，而不是塞进 parseOpenApi：
+ *   parseOpenApi 的返回形状被 ipc-misc / SyncResultModal / 测试套件同时吃住了，
+ *   往里加字段等于改契约；而「服务地址」这件事跟接口条目是两条独立的线
+ *   （一个文档 3 个 servers、0 个 paths 也说得通），所以拆成独立出口。
+ *
+ * @param {object} doc  JSON.parse 之后的 OpenAPI 3 / Swagger 2.0 文档
+ * @returns {{servers: {name:string, baseUrl:string, env:string}[], stats: object}}
+ */
+function serversFromDoc(doc) {
+  const stats = { total: 0, invalid: 0, unresolved: 0, dup: 0, skipped: [] };
+  const out = { servers: [], stats };
+  if (!isObj(doc)) return out;
+  // 明细最多留 MAX_SKIP_DETAIL 条（和 parseOpenApi 的 dupList 一个口径）：界面只展示前几条
+  const skip = (url, reason) => {
+    if (stats.skipped.length < MAX_SKIP_DETAIL) stats.skipped.push({ url: String(url || ''), reason });
+  };
+
+  const raw = [];
+  if (Array.isArray(doc.servers) && doc.servers.length) {
+    for (const s of doc.servers) {
+      stats.total += 1;
+      if (!isObj(s)) {
+        stats.invalid += 1;
+        skip('', 'servers 里有一条不是对象');
+        continue;
+      }
+      const vars = isObj(s.variables) ? s.variables : {};
+      const missing = [];
+      // 占位符（如 https://{host}/{basePath}）：只认 variables[].default；
+      // 没有 default 就不猜 —— 猜出来的地址会变成一条错的环境，比不建更糟。
+      const url = String(s.url || '').replace(/\{([^}]+)\}/g, (all, name) => {
+        const v = vars[name];
+        if (isObj(v) && v.default !== undefined && v.default !== null && String(v.default).trim() !== '') {
+          return String(v.default).trim();
+        }
+        missing.push(name);
+        return all;
+      });
+      if (missing.length) {
+        stats.unresolved += 1;
+        skip(url, `占位变量 ${missing.join('、')} 没有 default，拼不出完整地址`);
+        continue;
+      }
+      raw.push({ url, name: String(s.description || '').trim() });
+    }
+  } else if (doc.swagger) {
+    /**
+     * Swagger 2.0：schemes + host + basePath。
+     *
+     * 诚实说明：`apis:sync` 在 parseOpenApi 那一步就把 Swagger 2.0 文档拒了
+     * （要求用户重新导出 OpenAPI 3），所以这条分支目前到不了同步链路里，
+     * 只有直接调用本函数（测试、以及将来「单独导入 servers」的入口）才会走到。
+     * 留着是因为解析规则本身不依赖 OpenAPI 3，删掉反而让下一个人再写一遍。
+     */
+    const host = String(doc.host || '').trim();
+    const basePath = String(doc.basePath || '').trim();
+    const schemes = Array.isArray(doc.schemes) && doc.schemes.length ? doc.schemes : ['https'];
+    if (!host) {
+      skip('', 'Swagger 2.0 文档没有 host，拼不出服务地址');
+    } else {
+      for (const sch of schemes) {
+        stats.total += 1;
+        raw.push({ url: `${String(sch).trim()}://${host}${basePath}`, name: '' });
+      }
+    }
+  }
+
+  const seen = new Set();
+  for (const r of raw) {
+    const baseUrl = normalizeBaseUrl(r.url);
+    if (!baseUrl) {
+      stats.invalid += 1;
+      skip(r.url, '不是合法的 http(s) 地址');
+      continue;
+    }
+    // 去重口径：归一化之后字符串完全相同（协议 + host + 路径）才算同一条
+    if (seen.has(baseUrl)) {
+      stats.dup += 1;
+      skip(r.url, '同一地址在文档里重复出现');
+      continue;
+    }
+    seen.add(baseUrl);
+    const host = hostOf(baseUrl);
+    out.servers.push({
+      // 名字优先用 description；没有就用 host（去掉端口）——比「服务 1」可读
+      name: r.name || host,
+      baseUrl,
+      env: inferEnv(r.name, host, baseUrl)
+    });
+  }
+  return out;
+}
+
+/** 单条地址长度上限（主进程校验和前端展示同一口径） */
+const MAX_SERVER_URL_LEN = 500;
+
+/**
+ * 归一化服务地址：只留 http(s)，丢掉 query / hash，去掉尾部斜杠。
+ * 归一化失败（缺协议、file:、javascript:、纯路径）返回 ''，调用方当「不合法」处理。
+ */
+function normalizeBaseUrl(raw) {
+  const s = String(raw === undefined || raw === null ? '' : raw).trim();
+  if (!s || s.length > MAX_SERVER_URL_LEN) return '';
+  let u;
+  try {
+    u = new URL(s);
+  } catch (e) {
+    return '';
+  }
+  if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+  if (!u.hostname) return '';
+  const pathname = u.pathname.replace(/\/+$/, '');
+  // 用 u.host（自带端口）；pathname 为空时就是 ''，最终形如 https://a.com
+  return u.protocol + '//' + u.host + pathname;
+}
+
+/** 取 host（带端口去掉端口），给「名字兜底」和 keyword 推断用 */
+function hostOf(baseUrl) {
+  try {
+    return new URL(baseUrl).hostname;
+  } catch (e) {
+    return '';
+  }
+}
+
+/**
+ * URL / 描述里的关键词 → 环境类型（值域对齐 shared/collections.js 的 ENV_OPTIONS）。
+ *
+ * 认不出返回 'other'，不硬猜：猜错成「生产」会让代码生成把生产地址当测试环境用。
+ * 顺序要紧：prod 先判，「preprod」这种名字才不会掉进 staging。
+ */
+const ENV_KEYWORDS = [
+  { env: 'prod', words: ['prod', 'production', 'preprod', '生产', '正式', 'release', 'live'] },
+  { env: 'staging', words: ['staging', 'stage', 'pre', 'uat', 'sit', '预发', '灰度'] },
+  { env: 'test', words: ['test', 'dev', 'qa', 'sandbox', 'mock', '测试', '开发', '联调'] }
+];
+
+function inferEnv(...parts) {
+  const text = parts
+    .filter((x) => x !== undefined && x !== null && String(x).trim() !== '')
+    .join(' ')
+    .toLowerCase();
+  if (!text) return 'other';
+  for (const rule of ENV_KEYWORDS) {
+    for (const w of rule.words) {
+      // 中文没法用词边界，直接包含；英文按「前后不是字母数字」判，
+      // 否则 latest.example.com 里的 test 会把一个正常地址判成测试环境
+      const hit = /^[a-z0-9]+$/.test(w) ? new RegExp(`(^|[^a-z0-9])${w}([^a-z0-9]|$)`).test(text) : text.includes(w);
+      if (hit) return rule.env;
+    }
+  }
+  return 'other';
+}
+
+module.exports = {
+  parseOpenApi,
+  apiKey,
+  joinBase,
+  buildUrl,
+  diffApi,
+  serversFromDoc,
+  normalizeBaseUrl,
+  inferEnv,
+  hostOf,
+  MAX_SERVER_URL_LEN,
+  MAX_SCHEMA_CHARS,
+  MAX_SKIP_DETAIL,
+  MAX_RESOLVE_NODES
+};

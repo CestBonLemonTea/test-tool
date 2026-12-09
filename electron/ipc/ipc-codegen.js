@@ -9,7 +9,7 @@
 const codegen = require('../../shared/codegen');
 const sqlgen = require('../../shared/sqlgen');
 /** v0.81.0：接口地址可能是相对路径，生成前按当前环境拼成完整地址（纯函数，零依赖） */
-const { resolveApiUrl } = require('../../shared/envResolve');
+const { resolveApiUrl, siteVariables, substituteEnvVars, makeEnvLedger } = require('../../shared/envResolve');
 /**
  * 扫描边界集中一处（electron/limits.js）。
  * 这三个值原先就写死在本文件的 codegen:scanJava 里，现在搬出去给知识库 / 笔记 / 用例
@@ -115,14 +115,66 @@ function guessClassFromFile(file, text) {
  * 拼不出来（没选环境 / 环境没填根地址）就**原样透传**：地址少一节时生成器照原样写出来，
  * 用户一眼能看出「这是相对路径」，比在这里偷偷塞个默认 host 强。
  */
-function withEnvUrl(data, ctx) {
+/**
+ * 把一条接口记录整理成「生成器能直接用的样子」：先替换环境变量，再拼环境根地址。
+ *
+ * v0.82.0 加变量替换时**顺序**是关键：
+ *   `{{host}}/api/refund` 必须先变成 `https://real.host/api/refund` 再去拼根地址。
+ *   反过来（先拼再替换）拿到的是 `https://test-env/{{host}}/api/refund`，
+ *   替换后变成 `https://test-env/https://real.host/api/refund` —— 一条双主机的坏地址。
+ *   而且替换后如果本身就是完整地址，resolveApiUrl 会判 absolute 直接原样用，正是想要的结果。
+ *
+ * 选变量的环境：**接口自己绑了环境就用绑定的**，否则用当前环境（这两条都在 envContext 里）。
+ *
+ * 密钥变量这里**先不替换**（keepSecrets）：它最终要变成目标语言的「读配置」表达式，
+ * 而表达式长什么样取决于目标语言 —— 那是生成器（shared/codegen.js）的事，
+ * 这一层只负责把地址拼对。占位原样留着，下一层自然会换掉。
+ *
+ * 拼不出来（没选环境 / 环境没填根地址）就**原样透传**：地址少一节时生成器照原样写出来，
+ * 用户一眼能看出「这是相对路径」，比在这里偷偷塞个默认 host 强。
+ *
+ * @param {object} data 接口记录的 data
+ * @param {{sites?: Array<object>, site?: object|null, kind?: 'java'|'python'}} ctx
+ * @returns {object} 新的 data（带 `url` 已替换/已拼好；有变量时带 `envVars` / `envVarsUsed`）
+ */
+function withEnvRecord(data, ctx) {
   if (!data || typeof data !== 'object') return data;
   const sites = (ctx && ctx.sites) || [];
   const bindId = String(data.siteId || '').trim();
   const bound = bindId ? sites.find((r) => String(r.id) === bindId) : null;
-  const resolved = resolveApiUrl(data, bound || (ctx && ctx.site) || null);
-  if (resolved.reason !== 'ok') return data;
-  return { ...data, url: resolved.url };
+  const scopeSite = bound || (ctx && ctx.site) || null;
+
+  const out = { ...data };
+  const vars = scopeSite ? siteVariables(scopeSite) : [];
+  if (vars.length) {
+    /**
+     * 记录里的地址字段有两种写法：`url`（新）和 `path`（OpenAPI 导入时留下的）。
+     * 两个都替换 —— 只替换其中一个的话，用 path 的老记录会静默漏掉变量。
+     */
+    const ledger = makeEnvLedger();
+    const opt = { vars, kind: (ctx && ctx.kind) === 'python' ? 'python' : 'java', ledger, keepSecrets: true };
+    if (typeof out.url === 'string') out.url = substituteEnvVars(out.url, opt);
+    if (typeof out.path === 'string') out.path = substituteEnvVars(out.path, opt);
+    // 变量表交给生成器：请求头 / 参数 / 请求体里的占位由它替换（那里才知道语言）
+    out.envVars = vars;
+    /**
+     * 地址里已经被替换掉的名字，生成器那边看不见了 —— 带过去，回执才完整。
+     * 没替换成功的那些不用带：占位还留在地址里，生成器自己会再报一次。
+     */
+    if (ledger.used.length) out.envVarsUsed = ledger.used;
+  }
+
+  const resolved = resolveApiUrl(out, scopeSite);
+  /**
+   * absolute：记录本身就是完整地址（也可能是变量替换后变成的完整地址），原样用；
+   * ok：相对路径 + 环境根地址 → 拼；
+   * 其余（no-site / no-base / no-path）：不动，保留相对路径。
+   *
+   * 注意 `resolveApiUrl` 在 no-path 时返回 url: ''，拿它去覆盖会把地址清空，
+   * 所以这里只认前两种 —— 这是 v0.81.0 就有的取舍，别改成 `if (resolved.url)`。
+   */
+  if (resolved.reason === 'ok' || resolved.reason === 'absolute') out.url = resolved.url;
+  return out;
 }
 
 /**
@@ -149,7 +201,7 @@ function attachApiInput(input, payload, store, ctx) {
     const list = [];
     for (const id of apiIds) {
       const rec = store.get(id);
-      if (rec && rec.data) list.push(withEnvUrl(rec.data, ctx));
+      if (rec && rec.data) list.push(withEnvRecord(rec.data, ctx));
     }
     if (list.length < 2) return { ok: false, message: '选中的接口记录不足 2 条（可能被删了），刷新后重选' };
     input.apis = list;
@@ -159,7 +211,7 @@ function attachApiInput(input, payload, store, ctx) {
   if (singleId) {
     const rec = store.get(singleId);
     if (!rec) return { ok: false, message: '接口记录不存在' };
-    input.api = withEnvUrl(rec.data, ctx);
+    input.api = withEnvRecord(rec.data, ctx);
   }
   return null;
 }
@@ -177,11 +229,20 @@ function register(deps) {
    * sites 一起给出去，是因为「接口自己绑了环境」要看绑定那条 ——
    * 只给当前环境的话，绑定 prod 的接口会生成 test 的地址。
    */
-  function envContext() {
+  function envContext(targetKey) {
     const settings = typeof getSettings === 'function' ? getSettings() : null;
     const id = String((settings && settings.currentSiteId) || '').trim();
     const sites = store.list('sites') || [];
-    return { sites, site: id ? sites.find((r) => String(r.id) === id) || null : null };
+    return {
+      sites,
+      site: id ? sites.find((r) => String(r.id) === id) || null : null,
+      /**
+       * v0.82.0：密钥变量换成「读配置」时，写法要按目标语言分
+       * （Java → System.getProperty，Python → os.environ）。
+       * 这里只看前缀就够：本仓库的目标 key 只有 java-* / python-* 两族（含 playwright-java）。
+       */
+      kind: /python/.test(String(targetKey || '')) ? 'python' : 'java'
+    };
   }
 
   /**
@@ -341,7 +402,7 @@ function register(deps) {
     };
 
     // 接口数据来源：优先 apiData（OpenAPI 文件解析结果），其次 apiIds（多接口）/ apiId（单接口，查库）
-    const apiErr = attachApiInput(input, payload, store, envContext());
+    const apiErr = attachApiInput(input, payload, store, envContext(targetKey));
     if (apiErr) return apiErr;
 
     return codegen.generate(targetKey, input);
@@ -392,7 +453,7 @@ function register(deps) {
       useConfig: payload.useConfig === true,
       configFile: String(payload.configFile || '').trim()
     };
-    const apiErr = attachApiInput(input, payload, store, envContext());
+    const apiErr = attachApiInput(input, payload, store, envContext(targetKey));
     if (apiErr) return apiErr;
 
     /**
@@ -470,7 +531,8 @@ function register(deps) {
         {
           const r = writeCodeFile(path.join(dir, gen.filename), gen.code, gen.filename);
           if (r.ok) recordGenerated(gen.code, gen.filename, targetKey);
-          return r;
+          // v0.82.0：变量替换回执跟着结果一起回（preview 有、save 没有的话界面拿不到「谁没填」）
+          return { ...r, envVarsReceipt: gen.envVarsReceipt };
         }
       }
       // response === 0：覆盖，往下走
@@ -481,7 +543,8 @@ function register(deps) {
       fs.writeFileSync(full, gen.code, 'utf8');
       // v0.74.0：记进生成台账（供 testng.xml 选用）；失败不影响本次保存
       recordGenerated(gen.code, gen.filename, targetKey);
-      return { ok: true, file: full, filename: gen.filename };
+      // v0.82.0：变量替换回执跟着结果一起回（preview 有、save 没有的话界面拿不到「谁没填」）
+      return { ok: true, file: full, filename: gen.filename, envVarsReceipt: gen.envVarsReceipt };
     } catch (err) {
       return { ok: false, message: '写文件失败：' + (err && err.message) };
     }

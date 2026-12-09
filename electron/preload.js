@@ -295,6 +295,11 @@ contextBridge.exposeInMainWorld('api', {
 
   syncOpenApi: (file) => invoke('apis:sync', { file }),
   lastSyncChanges: () => invoke('apis:lastSync'),
+  /**
+   * 把 OpenAPI 文档声明的服务地址批量建成「环境」（sites）。
+   * 语义只增不改，入参/回执见 electron/ipc/ipc-env.js 的 sites:createFromServers。
+   */
+  sitesCreateFromServers: (servers) => invoke('sites:createFromServers', { servers }),
 
   linksForApi: (apiId) => invoke('links:forApi', { apiId }),
   linksForCase: (filePath, caseTitle) => invoke('links:forCase', { filePath, caseTitle }),

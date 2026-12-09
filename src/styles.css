@@ -6084,19 +6084,55 @@ body {
   align-items: center;
   justify-content: flex-end;
   min-height: 0;
+  /*
+   * v0.81.1：这条胶囊要钉在页头（sticky）。
+   *
+   * 起因是用户截图：压测页往下滚，环境和根地址一起滚走了 ——
+   * 而「当前环境」正是决定「下面这些地址打到哪台机器」的东西，
+   * 滚到列表中间时它偏偏看不见，等于最需要它的时刻它不在。
+   *
+   * z-index 6 的理由：.main 里好几种 sticky（表格 wrapper、分组标题、动作栏），
+   * 它们默认 z-index:auto，滚动时会画在后面的定位元素之上 ——
+   * 不给这条胶囊抬层，表头滚过来会盖住它。
+   *
+   * 背景必须自己带（.main 是透明底，底色在 .app 上）：
+   * 不带的话下面滚过去的文字会从胶囊缝里穿出来。
+   */
+  position: sticky;
+  top: 0;
+  z-index: 6;
+  background: var(--bg);
+  padding: 2px 0;
+  margin: -2px 0 var(--sp-2);
 }
 
+/*
+ * 两层结构：.env-bar 是通栏的「吸顶条」（负责背景 + sticky + 右对齐），
+ * .env-bar-inner 是承内容的胶囊（负责边框/底色/间距）。
+ *
+ * 为什么拆两层：v0.81.0 把生产环境的黄底直接画在 .env-bar 上，
+ * 于是整条通栏变成一条大黄带 —— 看着像「页面级报错横幅」，
+ * 而它其实只是一个状态标签。拆开后黄色只包住内容本身。
+ */
 .env-bar {
   display: flex;
   align-items: center;
   justify-content: flex-end;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  box-sizing: border-box;
-  margin: 0 0 var(--sp-2);
   min-height: 28px;
   font-size: var(--fs-sm);
   color: var(--muted);
+}
+
+.env-bar-inner {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  max-width: 100%;
+  padding: 1px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
 }
 .env-bar-label {
   color: var(--muted);
@@ -6106,6 +6142,54 @@ body {
 .env-bar-select {
   min-width: 168px;
   max-width: 260px;
+}
+/*
+ * 弹层跟 small 触发器对齐（v0.81.1）。
+ * antd 默认弹层行高 32px、字号 14px，配 24px 的小触发框会显得「胖一圈」，
+ * 同一个页头里两种密度并存很别扭。这里压到 26px / 12px，
+ * 选中项的对勾也跟着缩，保持和列表里其它 small 控件一致的手感。
+ */
+.env-bar-popup .ant-select-item {
+  min-height: 26px;
+  padding: 2px 8px;
+  font-size: 12px;
+  line-height: 22px;
+}
+.env-bar-popup .ant-select-item-option-selected {
+  font-weight: 600;
+}
+/*
+ * 「用文档的 servers 建环境」弹窗（v0.81.1，OpenAPI 导入的后续动作）。
+ * 一行 = 勾选 / 名字 / 环境 / 只读地址：用 grid 而不是 flex，
+ * 是因为四列的宽度差别大（名字要能缩、地址要能截），flex 下谁也压不住谁。
+ * minmax(...,1fr) 让名字和地址各自吃掉多余空间，勾选框和环境下拉保持固定宽度。
+ */
+.env-import-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+  max-height: 46vh;
+  overflow-y: auto;
+}
+.env-import-row {
+  display: grid;
+  grid-template-columns: 24px minmax(120px, 1fr) 116px minmax(150px, 1.2fr);
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+  background: var(--surface);
+}
+/* 勾上的行给个主色描边：一眼能数出「我到底要建几个」 */
+.env-import-row:has(.ant-checkbox-wrapper-checked) {
+  border-color: var(--primary);
+}
+/* 地址是只读展示，长地址靠 ellipsis；min-width:0 是 grid 里省略号生效的前提 */
+.env-import-url {
+  font-size: 12px;
+  min-width: 0;
 }
 /* 根地址只是「让你确认现在打的是哪台机器」，所以弱化成灰字，不跟下拉抢注意力 */
 .env-bar-base {
@@ -6156,14 +6240,16 @@ body {
 }
 
 /*
- * 生产环境：整条变黄底。
- * 为什么整条而不是只给下拉换个红边：这套工作台的地址会被复制出去发真请求，
- * 一个 12px 的小标签在页头角落经常被无视，整条黄底是「你切错了会很尴尬」的提醒。
+ * 生产环境：只把「内容胶囊」染成黄底，不再是整条通栏。
+ *
+ * v0.81.0 原本画在 .env-bar 上，用户反馈「黄框样式不太对」——
+ * 通栏大黄带既抢眼又像报错，还挤掉了它右边本该留给页头按钮的空间。
+ * 现在的处理：胶囊收在内容周围（贴右侧），标签、根地址、说明文字全变黄，
+ * 视觉上是一枚「状态徽章」而不是一条告警条 —— 该醒目还是醒目。
  */
-.env-bar--prod {
-  padding: 4px var(--sp-3);
-  border: 1px solid var(--warning-line);
-  border-radius: var(--radius-lg);
+.env-bar--prod .env-bar-inner {
+  padding: 2px 10px;
+  border-color: var(--warning-line);
   background: var(--warning-soft);
 }
 .env-bar--prod .env-bar-label {
@@ -6172,6 +6258,9 @@ body {
 }
 .env-bar--prod .env-bar-base {
   color: var(--warning);
+}
+.env-bar--prod .env-bar-select .ant-select-selector {
+  border-color: var(--warning-line);
 }
 
 /* 环境列的计数：等宽数字，几行对下来不会跳 */

@@ -316,26 +316,39 @@ check('报告摘要 CSS 存在', /\.run-fail\s*\{/.test(cssSrc));
  * 7. 审查修复的钉子（v0.80）：列宽算法 / 高亮 / 类名 / 术语
  * ============================================================ */
 /*
- * 列宽：分栏时固定像素列（96/84/40）必须从权重池里摘出去，并且从百分比里扣掉，
- * 否则百分比之和 < 100%，浏览器会把空隙摊回各列 —— 1366 下整表溢出约 80px，
- * 「本次结果 / 操作」被压成「结…」。这两条断言分别钉住「不加权」和「按比例扣像素」。
+ * 列宽：v0.81.1 起固定像素列（更新时间 104 / 执行时间 152 / 操作 112 / 勾选 40）
+ * 在**两种布局里**都要先从可分配宽度里扣掉，再按权重分剩下的 ——
+ * 只扣分栏那种，非分栏时窄窗口就会把「时间 + 4 个图标」压成「引入…」「引用…」。
+ * 这三条分别钉：固定列有定额、固定列不进权重池、分配走带下限的 allocateWidths。
  */
 check(
-  '分栏时固定列不再占权重（totalWeight 只在非分栏时加更新时间/操作）',
-  /isSplitLayout \? 0 : UPDATED_WEIGHT \+ OP_WEIGHT/.test(pageSrc),
-  'old unconditional +1.1+1.1'
+  '固定像素列两种布局都扣（不是只在分栏时算 fixedPx）',
+  /const fixedPx =/.test(pageSrc) &&
+    /FIXED_UPDATED_W/.test(pageSrc) &&
+    /FIXED_TIME_W/.test(pageSrc) &&
+    /FIXED_OP_W/.test(pageSrc) &&
+    /FIXED_CHECK_W/.test(pageSrc) &&
+    !/const fixedPx = isSplitLayout/.test(pageSrc)
+);
+check(
+  '固定列不进权重池（执行时间在两种布局里都是 0 权重，旧的 UPDATED_WEIGHT/OP_WEIGHT 常量已删）',
+  /if \(key === 'ranAt'\) return 0/.test(pageSrc) &&
+    !/(UPDATED_WEIGHT|OP_WEIGHT)\s*=/.test(pageSrc) &&
+    !/isSplitLayout \? 0 : UPDATED_WEIGHT/.test(pageSrc)
 );
 /*
   列宽这一段钉的是「怎么算」，不是「算出来的数字」。
-  v0.80.0 实现过一次 calc(P% - 比例×fixedPx)：算法没错，但 antd 表头/表体是两张 table，
+  v0.80.0 用 calc(P% - 比例×fixedPx)，但 antd 表头/表体是两张 table，
   表头那张的 colgroup 是它自己量完写回的数字（实测 127.25px ×4，四列全被摊成等宽），
-  表体才是我们的 calc() → 表头表体错位、ellipsis 也失效。所以改成「量出表格像素宽度，
-  再换算成像素列宽」，两张表拿到同一组数字。断言跟着改成钉像素路径 + ResizeObserver。
+  表体才是我们的 calc() → 表头表体错位、ellipsis 也失效。
+  v0.81.1 进一步发现光按权重切还不够（没有下限 → 变量/引用白占 33px 还截字），
+  改成「定额列先扣 → 标题按比例但有下限 → 其余列交给 shared/columnWidths 抬下限、让亏空」。
 */
 check(
-  '列宽走 shareWidth，分栏时换算成像素（不能给 calc 百分比：表头表体会错位）',
-  /const shareWidth = \(p: number\)/.test(pageSrc) &&
-    /Math\.round\(\(tableW \* p\) \/ 100 - \(p \/ 100\) \* fixedPx\)/.test(pageSrc) &&
+  '列宽走 allocateWidths + 下限表（不能回到「只按权重切百分比」）',
+  /allocateWidths\(/.test(pageSrc) &&
+    /from '\.\.\/\.\.\/shared\/columnWidths'/.test(pageSrc) &&
+    /FIELD_MIN_PX/.test(pageSrc) &&
     !/calc\(\$\{p\.toFixed\(2\)\}% - /.test(pageSrc)
 );
 check(
@@ -346,7 +359,6 @@ check(
   'antd Table ref 不是 DOM 节点，得取 nativeElement（直接 observe 会白屏）',
   /holder\.nativeElement \|\| holder/.test(pageSrc) && /el instanceof Element/.test(pageSrc)
 );
-check('勾选列 40px 也计入 fixedPx（否则照样留空隙）', /FIXED_CHECK_W/.test(pageSrc) && /const fixedPx = isSplitLayout/.test(pageSrc));
 check('分栏时表格放开 760px 地板（否则窄栏横向溢出）', /\.collection-body--split \.collection-table\s*\{[^}]*min-width:\s*0/.test(cssSrc));
 
 check('分栏有当前行高亮（rowClassName 认 detail.id）', /rowClassName=\{\(r\) => \(detail && r\.id === detail\.id/.test(pageSrc));
@@ -375,10 +387,10 @@ check(
     /\.cell-time\s*\{[^}]*white-space:\s*nowrap/.test(cssSrc)
 );
 check(
-  '非分栏「更新时间」权重 1.35（1.1 时 94px 会折行），且 totalWeight 用的是同一组常量',
-  /const UPDATED_WEIGHT = 1\.35/.test(pageSrc) &&
-    /isSplitLayout \? 0 : UPDATED_WEIGHT \+ OP_WEIGHT/.test(pageSrc) &&
-    !/isSplitLayout \? 0 : 1\.1 \+ 1\.1/.test(pageSrc)
+  '时间列不折行 + 定额宽度（cell-time nowrap；152px 装得下「2026-12-09 12:17」）',
+  /if \(f\.type === 'datetime'\)[\s\S]{0,160}className="muted cell-time"/.test(pageSrc) &&
+    /\.cell-time\s*\{[^}]*white-space:\s*nowrap/.test(cssSrc) &&
+    /ranAt: 152/.test(pageSrc)
 );
 
 check('状态栏 Esc 文案按分栏分两套（分栏下 Esc 是清空右栏）', /Esc 关闭详情/.test(pageSrc) && /Esc 清空右侧详情/.test(pageSrc));

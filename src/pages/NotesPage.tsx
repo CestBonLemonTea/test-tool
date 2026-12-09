@@ -216,7 +216,13 @@ export default function NotesPage() {
     {
       title: '',
       key: 'op',
-      width: '4%',
+      /*
+       * 定额 72px，不用 4%（v0.81.1）：
+       * 4% 在默认窗口下算出来只有 30px，两个图标按钮（各 24px 可点区域）挤成一团，
+       * 点「打开源文件」经常点到旁边的「复制路径」。
+       * 这一排图标的可点区域是定长的，本来就不该跟着窗口比例缩。
+       */
+      width: 72,
       render: (_: any, n: any) => (
         <div className="row-actions" onClick={(e) => e.stopPropagation()}>
           <Tooltip title="打开源文件">
