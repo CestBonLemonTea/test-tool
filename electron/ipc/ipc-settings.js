@@ -31,7 +31,8 @@ function register(deps) {
 
   handle('settings:set', async (e, patch) => {
     const settings = getSettings();
-    const allowed = ['autoLockMinutes', 'clipboardClearSeconds', 'openCopyPassword', 'jmeterHideConsole', 'closeAction', 'workspaceDir', 'casesDir', 'jmxDir', 'jmeterPath', 'reportDir', 'allureDir', 'kbDir', 'notesDir', 'projectDir', 'javaHome', 'pythonPath', 'mvnPath', 'themeColor', 'bgImage', 'bgOpacity', 'bgTextMode', 'bgOverlay', 'bgOverlayColor', 'backupKeep', 'weatherFx'];
+    // currentSiteId：右上角「当前环境」选中的站点 id（v0.81.0）。漏在这里 = 永远存不进去
+    const allowed = ['autoLockMinutes', 'clipboardClearSeconds', 'openCopyPassword', 'jmeterHideConsole', 'closeAction', 'workspaceDir', 'casesDir', 'jmxDir', 'jmeterPath', 'reportDir', 'allureDir', 'kbDir', 'notesDir', 'projectDir', 'javaHome', 'pythonPath', 'mvnPath', 'themeColor', 'bgImage', 'bgOpacity', 'bgTextMode', 'bgOverlay', 'bgOverlayColor', 'backupKeep', 'weatherFx', 'currentSiteId'];
 
     /**
      * 四个「会被真的执行」的路径单独过一遍（v0.74.7 的 High）。

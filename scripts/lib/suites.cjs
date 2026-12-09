@@ -130,7 +130,11 @@ const unit = [
   // v0.81.0：历史报告目录重开软件还能解析（可信根放行，写通道不放宽）
   'test-report-path-trust.cjs',
   // v0.81.0：报告分析页（归档只准用当前目录的解析结果 + 下拉占位 + Flaky 取最近两次）
-  'test-report-page.cjs'
+  'test-report-page.cjs',
+  // v0.81.x：接口环境管理 —— 地址拼装纯函数（双斜杠 / 子路径 / query / host 匹配 / 五种 reason）
+  'test-env-resolve.cjs',
+  // v0.81.x：生成代码时按当前环境拼地址（真跑 IPC handler，验「记录 → 完整地址 → 代码」）
+  'test-codegen-env.cjs'
 ];
 
 /**

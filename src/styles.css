@@ -6058,3 +6058,153 @@ body {
   outline-offset: 2px;
   border-radius: 6px;
 }
+
+/* ================= 接口环境管理（v0.81.0） =================
+ *
+ * 三块新面：
+ *   1. 页头的全局「当前环境」胶囊 .env-bar（App.tsx 里挂在 .main 顶上，所有页面都有）
+ *   2. 列表里的环境列（根地址 / 变量数 / 引用接口数 / 完整地址）
+ *   3. 网站管理表单里的环境变量编辑器 .env-vars
+ *
+ * 颜色全部取自 01 节令牌，没有新造色值：
+ *   生产环境用 --warning 系（黄底 + 黄边），危险/失败用 --danger 系，不混用。
+ *   生产必须显眼 —— 那种状态下复制出去的地址是**真实请求**，不是一个数字算错了。
+ */
+
+/*
+ * 为什么用 `.main > .env-bar` 这种更高的选择器：
+ * 表里有一条 `.main > div { min-height:100%; display:flex; flex-direction:column }`
+ * （给列表页撑高的），它比 `.env-bar` 的优先级高 —— 只写 `.env-bar` 的话
+ * flex-direction 会从 column 生效，整条胶囊会被竖着摞起来、高 100px。
+ * 这里把方向、对齐、min-height 一次性按行内横排压回去。
+ */
+.main > .env-bar {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  justify-content: flex-end;
+  min-height: 0;
+}
+
+.env-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  box-sizing: border-box;
+  margin: 0 0 var(--sp-2);
+  min-height: 28px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.env-bar-label {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.env-bar-select {
+  min-width: 168px;
+  max-width: 260px;
+}
+/* 根地址只是「让你确认现在打的是哪台机器」，所以弱化成灰字，不跟下拉抢注意力 */
+.env-bar-base {
+  max-width: 300px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-size: 12px;
+}
+.env-bar-base--empty {
+  color: var(--warning);
+}
+.env-bar-tag {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.env-bar-tag.is-prod {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+/* 「读取失败」不能长得像一句普通提示：环境读不出来时下面的地址全是猜的 */
+.env-bar-error {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.env-bar-warn {
+  flex: 0 0 auto;
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/*
+ * 生产环境：整条变黄底。
+ * 为什么整条而不是只给下拉换个红边：这套工作台的地址会被复制出去发真请求，
+ * 一个 12px 的小标签在页头角落经常被无视，整条黄底是「你切错了会很尴尬」的提醒。
+ */
+.env-bar--prod {
+  padding: 4px var(--sp-3);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-lg);
+  background: var(--warning-soft);
+}
+.env-bar--prod .env-bar-label {
+  color: var(--warning);
+  font-weight: 600;
+}
+.env-bar--prod .env-bar-base {
+  color: var(--warning);
+}
+
+/* 环境列的计数：等宽数字，几行对下来不会跳 */
+.env-count {
+  font-variant-numeric: tabular-nums;
+}
+
+/* 「该环境暂无地址」这类说明：次要色，整格一行省略号（完整解释在 Tooltip 里） */
+.env-url-note {
+  font-size: 12px;
+}
+
+/* ---- 网站管理：环境变量编辑器 ---- */
+.env-vars {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.env-vars-table {
+  width: 100%;
+}
+/* 表里塞的是 antd 的 small Input，行高要压住，否则一张变量表比别的字段高两倍 */
+.env-vars-table td {
+  padding: 2px 4px;
+}
+.env-vars-empty {
+  font-size: 12px;
+  line-height: 1.7;
+}
+/* 详情里的「密钥」标记：说明左边那几个点是打码的，不是真值 */
+.env-var-secret {
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+

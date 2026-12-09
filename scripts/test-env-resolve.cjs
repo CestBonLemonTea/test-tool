@@ -1,0 +1,290 @@
+'use strict';
+/**
+ * 环境地址解析（shared/envResolve.js）单测 —— v0.81.0「接口环境管理」数据层。
+ *
+ * 为什么单独一个套件：
+ *   这个文件决定「完整地址 = 哪个根地址 + 哪条路径」。判错的后果比崩溃隐蔽：
+ *   · 多拼一个 / 或少拼一段 → 请求打到别的路由，接口一跑就 404，但界面看起来是对的；
+ *   · 拿不到地址时悄悄用别的环境顶上 → 测的是 A 环境，以为在测 B。
+ *   所以每条边界都钉死，尤其「不 fallback」这条。
+ *
+ * 纯 unit 档：只读仓库文件 + 内存运算，不碰磁盘、不碰 electron。
+ */
+const path = require('path');
+const { joinUrl, splitUrl, isAbsoluteUrl, apiPathOf, resolveApiUrl, matchSiteByHost } = require(
+  path.join(__dirname, '..', 'shared', 'envResolve.js')
+);
+
+const results = [];
+const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: cond ? '' : JSON.stringify(extra) });
+
+/* ============================================================
+ * 1. joinUrl：拼地址
+ * ============================================================ */
+check('双斜杠：根地址带尾斜杠 + 路径带头斜杠 → 只有一个 /', joinUrl('https://a.com/', '/api/x') === 'https://a.com/api/x', joinUrl('https://a.com/', '/api/x'));
+check('两边都没有斜杠也能拼', joinUrl('https://a.com', '/api/x') === 'https://a.com/api/x', joinUrl('https://a.com', '/api/x'));
+check('根地址没有尾斜杠 + 路径没有头斜杠', joinUrl('https://a.com', 'api/x') === 'https://a.com/api/x', joinUrl('https://a.com', 'api/x'));
+check(
+  '根地址带子路径：https://a.com/v1 + /api/x',
+  joinUrl('https://a.com/v1', '/api/x') === 'https://a.com/v1/api/x',
+  joinUrl('https://a.com/v1', '/api/x')
+);
+check(
+  '根地址带子路径 + 尾斜杠 + 路径无头斜杠',
+  joinUrl('https://a.com/v1/', 'api/x') === 'https://a.com/v1/api/x',
+  joinUrl('https://a.com/v1/', 'api/x')
+);
+check('路径里连续斜杠压成一个', joinUrl('https://a.com', '//api//x') === 'https://a.com/api/x', joinUrl('https://a.com', '//api//x'));
+check('路径带 query 原样保留', joinUrl('https://a.com', '/api/x?y=1') === 'https://a.com/api/x?y=1', joinUrl('https://a.com', '/api/x?y=1'));
+check('根地址带 query 时丢弃（根地址不该带参）', joinUrl('https://a.com/v1?x=1', '/api') === 'https://a.com/v1/api', joinUrl('https://a.com/v1?x=1', '/api'));
+
+check('path 为空 → 返回根地址（去尾斜杠）', joinUrl('https://a.com/v1/', '') === 'https://a.com/v1', joinUrl('https://a.com/v1/', ''));
+check('path 只有斜杠 → 返回根地址（去尾斜杠）', joinUrl('https://a.com/', '/') === 'https://a.com', joinUrl('https://a.com/', '/'));
+check('根地址为空 → 只给路径（不编占位符）', joinUrl('', '/api/x') === '/api/x', joinUrl('', '/api/x'));
+check('根地址没写协议 → 只给路径（拼出来必然错）', joinUrl('a.com', '/api/x') === '/api/x', joinUrl('a.com', '/api/x'));
+check('路径本身是绝对地址 → 原样返回，不叠两个域名', joinUrl('https://a.com', 'https://b.com/x') === 'https://b.com/x', joinUrl('https://a.com', 'https://b.com/x'));
+check('两边都空 → 空串', joinUrl(null, null) === '', joinUrl(null, null));
+check('空白字符被 trim', joinUrl('  https://a.com/  ', '  /api/x  ') === 'https://a.com/api/x', joinUrl('  https://a.com/  ', '  /api/x  '));
+
+/* ============================================================
+ * 2. splitUrl：拆地址（base / path）
+ * ============================================================ */
+check(
+  '规格原文样例：https://a.com/v1/api/x?y=1',
+  eq(splitUrl('https://a.com/v1/api/x?y=1'), { base: 'https://a.com/v1', path: '/api/x?y=1' }),
+  splitUrl('https://a.com/v1/api/x?y=1')
+);
+check('只有主机 → path 是 /', eq(splitUrl('https://a.com/'), { base: 'https://a.com', path: '/' }), splitUrl('https://a.com/'));
+check(
+  '普通两段路径（/api/refund）：第一段不像版本号 → base 只到主机',
+  eq(splitUrl('https://a.com/api/refund'), { base: 'https://a.com', path: '/api/refund' }),
+  splitUrl('https://a.com/api/refund')
+);
+check('只有一段（/api）：同上', eq(splitUrl('https://a.com/api'), { base: 'https://a.com', path: '/api' }), splitUrl('https://a.com/api'));
+check(
+  '版本前缀 + 只剩一段（/v1/api）：版本归 base',
+  eq(splitUrl('https://a.com/v1/api'), { base: 'https://a.com/v1', path: '/api' }),
+  splitUrl('https://a.com/v1/api')
+);
+check(
+  '非版本前缀的中间段（/beta/api/x）→ base 只到主机，不吞 /beta',
+  eq(splitUrl('https://a.com/beta/api/x'), { base: 'https://a.com', path: '/beta/api/x' }),
+  splitUrl('https://a.com/beta/api/x')
+);
+check(
+  '带小版本的版本前缀（/v2.1/api/x）',
+  eq(splitUrl('https://a.com/v2.1/api/x'), { base: 'https://a.com/v2.1', path: '/api/x' }),
+  splitUrl('https://a.com/v2.1/api/x')
+);
+check(
+  '带端口 + 版本前缀',
+  eq(splitUrl('http://a.com:8080/v1/x'), { base: 'http://a.com:8080/v1', path: '/x' }),
+  splitUrl('http://a.com:8080/v1/x')
+);
+check('hash 留在 path 里（joinUrl 能还原）', eq(splitUrl('https://a.com/v1/api#top'), { base: 'https://a.com/v1', path: '/api#top' }), splitUrl('https://a.com/v1/api#top'));
+check('splitUrl + joinUrl 往返一致', joinUrl(splitUrl('https://a.com/v1/api/x?y=1').base, splitUrl('https://a.com/v1/api/x?y=1').path) === 'https://a.com/v1/api/x?y=1');
+check('非 http/https 不认（返回空）', eq(splitUrl('ftp://a.com/x'), { base: '', path: '' }), splitUrl('ftp://a.com/x'));
+check('相对路径不认（返回空）', eq(splitUrl('/api/x'), { base: '', path: '' }), splitUrl('/api/x'));
+check('非法地址不抛异常', eq(splitUrl('http://'), { base: '', path: '' }), splitUrl('http://'));
+check('空值不抛异常', eq(splitUrl(null), { base: '', path: '' }), splitUrl(null));
+
+/* ============================================================
+ * 3. isAbsoluteUrl
+ * ============================================================ */
+check('https 是绝对地址', isAbsoluteUrl('https://a.com/x') === true);
+check('http 是绝对地址', isAbsoluteUrl('http://a.com') === true);
+check('相对路径不是', isAbsoluteUrl('/api/x') === false);
+check('裸域名不是', isAbsoluteUrl('a.com') === false);
+check('空串不是', isAbsoluteUrl('') === false);
+check('null 不是', isAbsoluteUrl(null) === false);
+check('其它协议也算「一整条地址」（不该再拿环境去拼）', isAbsoluteUrl('ftp://a.com/x') === true);
+
+/* ============================================================
+ * 4. apiPathOf：接口记录里的路径
+ * ============================================================ */
+check('优先 path 字段', apiPathOf({ path: '/a/b', url: 'https://x.com/z' }) === '/a/b', apiPathOf({ path: '/a/b', url: 'https://x.com/z' }));
+check(
+  '没有 path 时用 url（相对路径原样）',
+  apiPathOf({ path: '', url: '/api/x' }) === '/api/x',
+  apiPathOf({ path: '', url: '/api/x' })
+);
+check('没有 path 时用 url（无前导斜杠也不动）', apiPathOf({ url: 'api/x' }) === 'api/x', apiPathOf({ url: 'api/x' }));
+check(
+  'url 是绝对地址 → 剥成完整 pathname（保留 query，便于身份判定）',
+  apiPathOf({ url: 'https://a.com/v1/api/x?y=1' }) === '/v1/api/x?y=1',
+  apiPathOf({ url: 'https://a.com/v1/api/x?y=1' })
+);
+check('绝对地址带 hash 也保留', apiPathOf({ url: 'https://a.com/api/x#h' }) === '/api/x#h', apiPathOf({ url: 'https://a.com/api/x#h' }));
+check('只有主机 → /', apiPathOf({ url: 'https://a.com' }) === '/', apiPathOf({ url: 'https://a.com' }));
+check('记录包装对象（{data}）也认', apiPathOf({ id: 'r1', data: { path: '/api/x' } }) === '/api/x', apiPathOf({ id: 'r1', data: { path: '/api/x' } }));
+check('空对象 → 空串', apiPathOf({}) === '', apiPathOf({}));
+check('null → 空串', apiPathOf(null) === '', apiPathOf(null));
+
+/* ============================================================
+ * 5. resolveApiUrl：五种 reason
+ * ============================================================ */
+check(
+  'ok：路径 + 当前环境根地址',
+  eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: 'https://test.com/v1' }), {
+    url: 'https://test.com/v1/api/x',
+    reason: 'ok'
+  }),
+  resolveApiUrl({ url: '/api/x' }, { baseUrl: 'https://test.com/v1' })
+);
+check(
+  'ok：带 query 的路径',
+  eq(resolveApiUrl({ url: '/api/x?y=1' }, { baseUrl: 'https://test.com/v1' }), {
+    url: 'https://test.com/v1/api/x?y=1',
+    reason: 'ok'
+  }),
+  resolveApiUrl({ url: '/api/x?y=1' }, { baseUrl: 'https://test.com/v1' })
+);
+check(
+  'absolute：接口自己就是完整地址，不被当前环境改写',
+  eq(resolveApiUrl({ url: 'https://prod.com/api/x' }, { baseUrl: 'https://test.com' }), {
+    url: 'https://prod.com/api/x',
+    reason: 'absolute'
+  }),
+  resolveApiUrl({ url: 'https://prod.com/api/x' }, { baseUrl: 'https://test.com' })
+);
+check(
+  'absolute：没有当前环境也照样给地址（这条不依赖环境）',
+  eq(resolveApiUrl({ url: 'https://prod.com/api/x' }, null), { url: 'https://prod.com/api/x', reason: 'absolute' }),
+  resolveApiUrl({ url: 'https://prod.com/api/x' }, null)
+);
+check(
+  'absolute：path 字段被填成整条地址也认',
+  eq(resolveApiUrl({ path: 'https://prod.com/a' }, { baseUrl: 'https://test.com' }), {
+    url: 'https://prod.com/a',
+    reason: 'absolute'
+  }),
+  resolveApiUrl({ path: 'https://prod.com/a' }, { baseUrl: 'https://test.com' })
+);
+check(
+  'no-site：没有当前环境 → 不给地址（不 fallback）',
+  eq(resolveApiUrl({ url: '/api/x' }, null), { url: '', reason: 'no-site' }),
+  resolveApiUrl({ url: '/api/x' }, null)
+);
+check(
+  'no-base：环境没填根地址 → 不给地址（不借别的环境）',
+  eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: '' }), { url: '', reason: 'no-base' }),
+  resolveApiUrl({ url: '/api/x' }, { baseUrl: '' })
+);
+check(
+  'no-base：根地址没写协议也算没有（拼出来必然错）',
+  eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: 'test.com' }), { url: '', reason: 'no-base' }),
+  resolveApiUrl({ url: '/api/x' }, { baseUrl: 'test.com' })
+);
+check(
+  'no-path：接口没路径',
+  eq(resolveApiUrl({}, { baseUrl: 'https://test.com' }), { url: '', reason: 'no-path' }),
+  resolveApiUrl({}, { baseUrl: 'https://test.com' })
+);
+check(
+  'no-path：路径只有空白',
+  eq(resolveApiUrl({ url: '   ' }, { baseUrl: 'https://test.com' }), { url: '', reason: 'no-path' }),
+  resolveApiUrl({ url: '   ' }, { baseUrl: 'https://test.com' })
+);
+check(
+  '站点记录包装对象（{id,data:{baseUrl}}）也认',
+  eq(resolveApiUrl({ data: { url: '/api/x' } }, { id: 's1', data: { baseUrl: 'https://t.com' } }), {
+    url: 'https://t.com/api/x',
+    reason: 'ok'
+  }),
+  resolveApiUrl({ data: { url: '/api/x' } }, { id: 's1', data: { baseUrl: 'https://t.com' } })
+);
+{
+  const reasons = new Set([
+    resolveApiUrl({ url: '/x' }, { baseUrl: 'https://a.com' }).reason,
+    resolveApiUrl({ url: 'https://b.com/x' }, null).reason,
+    resolveApiUrl({ url: '/x' }, null).reason,
+    resolveApiUrl({ url: '/x' }, { baseUrl: '' }).reason,
+    resolveApiUrl({}, { baseUrl: 'https://a.com' }).reason
+  ]);
+  check('reason 只可能是这五个值', eq([...reasons].sort(), ['absolute', 'no-base', 'no-path', 'no-site', 'ok']), [...reasons]);
+}
+
+/* ============================================================
+ * 6. matchSiteByHost：按 host（+端口）归环境
+ * ============================================================ */
+const siteA = { id: 'a', data: { baseUrl: 'https://test.example.com' } };
+const siteB = { id: 'b', data: { baseUrl: 'https://test.example.com:8443' } };
+const siteC = { id: 'c', data: { baseUrl: 'https://staging.example.com/' } };
+const siteNoBase = { id: 'd', data: {} };
+const siteNoScheme = { id: 'e', data: { baseUrl: 'test.example.com' } };
+const allSites = [siteA, siteB, siteC, siteNoBase, siteNoScheme];
+
+check('http 访问 https 环境也算命中（协议不参与）', matchSiteByHost(allSites, 'http://test.example.com/api/x') === siteA);
+check('host 大小写不敏感', matchSiteByHost(allSites, 'https://TEST.example.com/api') === siteA);
+check('尾部斜杠不影响', matchSiteByHost(allSites, 'https://test.example.com/') === siteA);
+check('路径随便写都只看 host', matchSiteByHost(allSites, 'https://test.example.com/a/b/c?x=1') === siteA);
+check('端口精确相等的优先（目标 8443 命中带 8443 的那条）', matchSiteByHost(allSites, 'https://test.example.com:8443/api') === siteB);
+check('目标没写端口时命中没写端口的那条', matchSiteByHost([siteB, siteA], 'https://test.example.com/api') === siteA);
+check('另一台主机', matchSiteByHost(allSites, 'https://staging.example.com/x') === siteC);
+check('没有匹配 → null（绝不自动新建站点）', matchSiteByHost(allSites, 'https://other.com/api') === null);
+check('相对地址不参与匹配', matchSiteByHost(allSites, '/api/x') === null);
+check('非 http(s) 不参与匹配', matchSiteByHost(allSites, 'ftp://test.example.com/x') === null);
+check('sites 不是数组 → null', matchSiteByHost(null, 'https://test.example.com/x') === null);
+check('站点没填 baseUrl 被跳过', matchSiteByHost([siteNoBase], 'https://test.example.com/x') === null);
+check('baseUrl 没写协议被跳过（拼不出可信 host）', matchSiteByHost([siteNoScheme], 'https://test.example.com/x') === null);
+check('裸字段对象（{baseUrl}）也能匹配', matchSiteByHost([{ baseUrl: 'https://n.example.com' }], 'https://n.example.com/api') !== null);
+check('返回的是原对象（调用方还能拿到 id/title）', matchSiteByHost([siteC], 'https://staging.example.com/').id === 'c');
+
+/* ============================================================
+ * 7. 与身份判定对齐（host 不进身份，但路径必须完整）
+ * ============================================================ */
+{
+  const { apiIdentityOf } = require(path.join(__dirname, '..', 'shared', 'apiIdentity.js'));
+  const rel = apiIdentityOf('apis', { method: 'POST', url: '/api/refund' });
+  const abs = apiIdentityOf('apis', { method: 'POST', url: 'https://test.example.com/v1/api/refund' });
+  check('同一接口不同环境 → 身份相同（路径说了算）', rel === 'POST /api/refund', rel);
+  check('老记录绝对地址的身份里 host 不算', abs === 'POST /v1/api/refund', abs);
+  check('apiPathOf 给出的完整路径能直接用于身份判定', apiIdentityOf('apis', { method: 'POST', url: apiPathOf({ url: 'https://x.com/v1/api/refund' }) }) === 'POST /v1/api/refund');
+}
+
+/* ============================================================
+ * 8. 四处接线（源码断言）
+ *
+ * 为什么查源码：这一组防的是「函数写对了，但没人调用」。
+ * 地址拼装错会打到 404，可「压根没接上」更安静 —— 界面上还是那条老地址，
+ * 谁都不会发现环境白存了。纯函数测不到调用点，只能对源码下断言。
+ * 断言写成「关键行必须出现」，不锁格式细节（换行/顺序可变）。
+ * ============================================================ */
+{
+  const fs = require('fs');
+  const read = (rel) => fs.readFileSync(path.join(__dirname, '..', rel), 'utf8');
+
+  const utilsSrc = read('src/utils.ts');
+  check(
+    '① buildCurl 收第二个参数（复制时能用环境地址覆盖记录里的地址）',
+    /export function buildCurl\(\s*rec:\s*[^,)]+,\s*urlOverride/.test(utilsSrc)
+  );
+
+  const cpSrc = read('src/components/CollectionPage.tsx');
+  check('② 列表复制走 buildCurl(r, envUrlOf(r))', /buildCurl\(r,\s*envUrlOf\(r\)\)/.test(cpSrc));
+  check('③ 列表字段剔掉 url 列（避免和「完整地址」列重复）', /listFieldsWithEnv\(conf\)/.test(cpSrc));
+
+  const rdSrc = read('src/components/RecordDetail.tsx');
+  check('④ 详情复制也传环境地址', /buildCurl\(record,\s*envUrlOf\(record\)\)/.test(rdSrc));
+
+  const bricksSrc = read('src/components/api-bricks/ApiBricksPanel.tsx');
+  check('⑤ 接口积木的 BaseUrl 空着才自动填（用户填过就不动）', /baseUrlTouched/.test(bricksSrc) && /envBaseUrl/.test(bricksSrc));
+  check('⑥ 接口积木的 placeholder 说清「留空跟随当前环境」', /留空就跟随当前环境/.test(bricksSrc));
+
+  const storeSrc = read('src/features/env/store.ts');
+  check('⑦ 渲染层只有一份取址入口 envUrlOf', /export function envUrlOf/.test(storeSrc));
+
+  const resolveSrc = read('src/features/env/resolve.ts');
+  check(
+    '⑧ 渲染层的 resolve.ts 是 shared 的薄壳（不许自己再实现一遍拼地址）',
+    /from '\.\.\/\.\.\/\.\.\/shared\/envResolve'/.test(resolveSrc) && !/function joinUrl/.test(resolveSrc)
+  );
+}
+
+/* ---------- 汇总 ---------- */
+const failed = results.filter((r) => !r.ok);
+console.log('===== 环境地址解析测试 =====');
+for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
+console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');
+process.exit(failed.length ? 1 : 0);

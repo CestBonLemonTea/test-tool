@@ -6,6 +6,7 @@ import api from '../api';
 import { toast } from '../msg';
 import { COLLECTION_MAP } from '../../shared/collections';
 import VarsEditor, { parseVars, serializeVars } from './VarsEditor';
+import { EnvVarsEditor, ENV_VARS_FIELD } from '../features/env/siteFields';
 import ScenePicker from './ScenePicker';
 import AccountsEditor, { dropEmptyAccounts } from './AccountsEditor';
 import PageElementsEditor, { dropEmptyElements } from './PageElementsEditor';
@@ -620,6 +621,13 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         return <ScenePicker value={v} onChange={(next) => set(f.key, next)} placeholder={f.placeholder} />;
       case 'vars':
         return <VarsEditor value={v} onChange={(next) => set(f.key, next)} sqlText={String(data.sql || '')} />;
+      /**
+       * 环境变量（v0.81.0，网站管理的 variables）。
+       * 和上面的 vars 不是一回事：那个是 SQL 占位符说明，这个是「跟环境走的键值 + 密钥标记」，
+       * 值可以留空、密钥要打码，所以单独一个编辑器，别把 secret 混进 SQL 变量表。
+       */
+      case ENV_VARS_FIELD:
+        return <EnvVarsEditor value={v} onChange={(next) => set(f.key, next)} />;
       case 'code':
       case 'markdown':
         return (

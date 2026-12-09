@@ -25,6 +25,8 @@ import {
 import ApiActionParamModal from './ApiActionParamModal';
 import SaveApiFlowModal from './SaveApiFlowModal';
 import { moveAcross, type BrickPhase } from '../../features/api-bricks/moveStep';
+import { useEnv, currentSiteOf } from '../../features/env/store';
+import { siteBaseUrl } from '../../features/env/resolve';
 
 /**
  * 统一的代码块（高亮 + 行号），同 BricksPanel 的做法：
@@ -160,6 +162,22 @@ export default function ApiBricksPanel(props: Props) {
     Array.isArray(boot.after) ? boot.after : []
   );
   const [baseUrl, setBaseUrl] = useState(() => String(boot.baseUrl || ''));
+  /**
+   * 用户有没有自己动过 BaseUrl（v0.81.0）。
+   *
+   * 只有没动过才用「当前环境根地址」预填：他清空想自己写的时候，
+   * 每次环境一刷新又被塞回去，是很烦的那种「输入框自己长字」。
+   */
+  const [baseUrlTouched, setBaseUrlTouched] = useState(!!boot.baseUrl);
+  /**
+   * 当前环境的根地址（v0.81.0）。
+   *
+   * 接口记录只存 /api/refund，生成代码里的 BASE 必须由环境补上 —— 页头切了环境，
+   * 这个值跟着变；面板自己带了 BaseUrl（从接口记录/已存流程继承）就一律以它为准，
+   * 所以这里只做「空着才填」，绝不去覆盖已经填好或手改过的值。
+   */
+  const envState = useEnv();
+  const envBaseUrl = siteBaseUrl(currentSiteOf(envState));
   const [testName, setTestName] = useState(() => String(boot.testName || ''));
   const [draft, setDraft] = useState<Draft | null>(null);
   /**
@@ -231,6 +249,17 @@ export default function ApiBricksPanel(props: Props) {
       }),
     [steps, beforeSteps, afterSteps, lang, baseUrl, testName, packageName]
   );
+
+  /**
+   * 空着就跟随当前环境（v0.81.0）。
+   *
+   * 只填一次：用户手改过（baseUrlTouched）或已有值就永远不动 —— 自动覆盖输入框是最招人烦的交互。
+   * 依赖 envBaseUrl 而不是 envState：环境列表刷新但根地址没变时不该再跑一遍。
+   */
+  useEffect(() => {
+    if (baseUrlTouched || baseUrl) return;
+    if (envBaseUrl) setBaseUrl(envBaseUrl);
+  }, [baseUrl, baseUrlTouched, envBaseUrl]);
 
   // 代码变了就把手改的内容交还给生成器（否则用户改一次，后面所有步骤都停在旧文本上）
   useEffect(() => {
@@ -325,6 +354,8 @@ export default function ApiBricksPanel(props: Props) {
     setManual(null);
     setDraft(null);
     setBaseUrl(String(data.baseUrl || ''));
+    // 载入流程等于「换成另一份内容」：存的那份没有 BaseUrl 时，应该重新跟随当前环境
+    setBaseUrlTouched(!!data.baseUrl);
     setTestName(String(data.testName || ''));
     setFlowWarn(false);
     setFlowHint('已载入「' + name + '」：' + restored.length + ' 步');
@@ -725,10 +756,26 @@ export default function ApiBricksPanel(props: Props) {
           size="small"
           style={{ width: 260 }}
           value={baseUrl}
-          placeholder="http://localhost:8080（留空就写相对路径）"
+          placeholder={
+            envBaseUrl
+              ? '留空就跟随当前环境：' + envBaseUrl
+              : 'http://localhost:8080（留空就写相对路径）'
+          }
           allowClear
-          onChange={(e) => setBaseUrl(e.target.value)}
+          onChange={(e) => {
+            setBaseUrlTouched(true);
+            setBaseUrl(e.target.value);
+          }}
         />
+        {/*
+          当前环境（v0.81.0）：接口记录只存路径，代码里的 BASE 得靠环境拼出来。
+          一键填进来 —— 但只在用户还没自己写过的时候才自动填，不覆盖手填。
+        */}
+        {envBaseUrl && baseUrl !== envBaseUrl ? (
+          <Button size="small" type="link" onClick={() => setBaseUrl(envBaseUrl)}>
+            用当前环境
+          </Button>
+        ) : null}
         <span className="muted">方法名</span>
         <Input
           size="small"

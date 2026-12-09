@@ -278,6 +278,13 @@ const loadHandoff = realModule(path.join(ROOT, 'src', 'features', 'codegen', 'ha
 realModule(path.join(ROOT, 'src', 'features', 'handoff', 'createSlot.ts'));
 const codegenHandoff = loadHandoff();
 
+/**
+ * v0.81.0：详情页多了「环境变量」只读视图（type=envvars），渲染走 features/env/siteFields。
+ * 登记真模块 —— 那里是 parseEnvVars / serializeEnvVars 的纯逻辑（含 KEY=VALUE 文本、
+ * {name,value} 老形状、数组三种形态），桩成空壳的话「密钥打码 / 空值显示 —」这类断言就没意义了。
+ */
+const envSiteFields = realModule(path.join(ROOT, 'src', 'features', 'env', 'siteFields.tsx'));
+
 /** PageElementsEditor：要它真的 parseElements / normalizeMode，不自己再写一份解析 */
 let editor;
 try {
@@ -431,7 +438,15 @@ const detail = loadTsxModule(DETAIL, {
    * 登记**真模块**而不是 {}：槽是真状态（写入 → 目标页 take 一次就清空），
    * 桩成空对象的话，「点了按钮到底有没有写交接」就再也验不出来。
    */
-  '../features/codegen/handoff': () => codegenHandoff
+  '../features/codegen/handoff': () => codegenHandoff,
+  /*
+   * v0.81.0：详情页复制 cURL 时按当前环境拼地址（envUrlOf），视图里是环境变量那一块。
+   * store 只桩 enUrlOf 一个函数：它读的是模块级快照（sites + currentSiteId），
+   * 本套件不验环境，返回空串等于「拼不出来 → 退回记录原有 url」，正是老记录的行为。
+   * siteFields 要真模块（理由见上面 realModule 那段的注释）。
+   */
+  '../features/env/store': () => ({ __esModule: true, envUrlOf: () => '' }),
+  '../features/env/siteFields': () => envSiteFields
 });
 
 /* ============================================================

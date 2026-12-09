@@ -21,6 +21,8 @@ import { toast } from '../msg';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import JsonTableToggle from './JsonTableToggle';
 import VarsEditor from './VarsEditor';
+import { EnvVarsView, ENV_VARS_FIELD } from '../features/env/siteFields';
+import { envUrlOf } from '../features/env/store';
 import MetricsTable from './MetricsTable';
 import ScenePicker from './ScenePicker';
 import AccountsEditor from './AccountsEditor';
@@ -485,7 +487,8 @@ export default function RecordDetail({
       return;
     }
     if (copyFormat === 'curl') {
-      await copy(buildCurl(record), false, 'cURL 已复制');
+      // 和列表页同一个口径：按当前环境拼完整地址再复制（拼不出来退回记录里的 url）
+      await copy(buildCurl(record, envUrlOf(record)), false, 'cURL 已复制');
       return;
     }
     await copy(recordToText(record, conf, links), true, '整条已复制');
@@ -883,6 +886,12 @@ export default function RecordDetail({
         return <MetricsTable data={data} />;
       case 'vars':
         return <VarsEditor value={String(raw)} onChange={() => {}} readOnly />;
+      /*
+        环境变量（v0.81.0）：和 vars 分开渲染 —— 密钥要打码，
+        值可以留空，硬塞进 SQL 变量表会让人以为那是占位符说明。
+      */
+      case ENV_VARS_FIELD:
+        return <EnvVarsView value={raw} />;
       case 'textarea':
         return <div className="multiline">{String(raw)}</div>;
       default:

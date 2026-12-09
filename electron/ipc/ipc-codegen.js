@@ -8,6 +8,8 @@
  */
 const codegen = require('../../shared/codegen');
 const sqlgen = require('../../shared/sqlgen');
+/** v0.81.0：接口地址可能是相对路径，生成前按当前环境拼成完整地址（纯函数，零依赖） */
+const { resolveApiUrl } = require('../../shared/envResolve');
 /**
  * 扫描边界集中一处（electron/limits.js）。
  * 这三个值原先就写死在本文件的 codegen:scanJava 里，现在搬出去给知识库 / 笔记 / 用例
@@ -98,6 +100,32 @@ function guessClassFromFile(file, text) {
 }
 
 /**
+ * v0.81.0：接口记录里的 `url` 现在是「路径或完整地址」（`/api/refund` 也算合法）。
+ *
+ * 生成的代码必须拿到**完整地址**（REST Assured 的 `.get("/api/refund")` 少个 host 就跑不通），
+ * 所以查库取记录之后、交给生成器之前，在这里按当前环境拼一次。
+ *
+ * 为什么不放渲染层：
+ *   勾多条接口时数据是这里从库里查出来的，渲染层根本没见过那些记录 —— 它想拼也没有料。
+ *
+ * 选哪个环境：**接口自己绑了环境就用绑定的**，否则用当前环境。
+ * 这条和列表里「完整地址」列必须一致 —— 界面上显示 prod 地址、生成的代码打 test，
+ * 是最难查的一类错。
+ *
+ * 拼不出来（没选环境 / 环境没填根地址）就**原样透传**：地址少一节时生成器照原样写出来，
+ * 用户一眼能看出「这是相对路径」，比在这里偷偷塞个默认 host 强。
+ */
+function withEnvUrl(data, ctx) {
+  if (!data || typeof data !== 'object') return data;
+  const sites = (ctx && ctx.sites) || [];
+  const bindId = String(data.siteId || '').trim();
+  const bound = bindId ? sites.find((r) => String(r.id) === bindId) : null;
+  const resolved = resolveApiUrl(data, bound || (ctx && ctx.site) || null);
+  if (resolved.reason !== 'ok') return data;
+  return { ...data, url: resolved.url };
+}
+
+/**
  * 按 payload 把「接口数据」塞进 codegen 的 input（v0.63）。
  *
  * 三种来源，优先级从高到低：
@@ -105,9 +133,11 @@ function guessClassFromFile(file, text) {
  *   2. apiIds  —— 勾了多条接口记录：查库后放进 `input.apis`（多接口生成）
  *   3. apiId   —— 单条接口记录：查库后放进 `input.api`
  *
+ * v0.81.0：从库里查出来的记录要先过 `withEnvUrl`（OpenAPI 解析出来的本来就是完整地址，不动）。
+ *
  * @returns 出错时返回 { ok:false, message }，正常返回 null
  */
-function attachApiInput(input, payload, store) {
+function attachApiInput(input, payload, store, ctx) {
   if (payload.apiData) {
     input.api = payload.apiData;
     return null;
@@ -119,7 +149,7 @@ function attachApiInput(input, payload, store) {
     const list = [];
     for (const id of apiIds) {
       const rec = store.get(id);
-      if (rec && rec.data) list.push(rec.data);
+      if (rec && rec.data) list.push(withEnvUrl(rec.data, ctx));
     }
     if (list.length < 2) return { ok: false, message: '选中的接口记录不足 2 条（可能被删了），刷新后重选' };
     input.apis = list;
@@ -129,13 +159,30 @@ function attachApiInput(input, payload, store) {
   if (singleId) {
     const rec = store.get(singleId);
     if (!rec) return { ok: false, message: '接口记录不存在' };
-    input.api = rec.data;
+    input.api = withEnvUrl(rec.data, ctx);
   }
   return null;
 }
 
 function register(deps) {
-  const { handle, dialog, store, fs, path, getWindow, assertUnlocked, assertPathIn, rememberPicked } = deps;
+  const { handle, dialog, store, fs, path, getWindow, getSettings, assertUnlocked, assertPathIn, rememberPicked } = deps;
+
+  /**
+   * v0.81.0：生成接口相关目标时需要的环境上下文。
+   *
+   * 只在生成接口相关目标时才用它（拿根地址拼完整 URL）。
+   * 没选、或者选的那条已经被删了 → site 为 null，交给 resolveApiUrl 判 no-site；
+   * 这里不兜、也不拿别的环境顶（静默换环境是最坏的错法）。
+   *
+   * sites 一起给出去，是因为「接口自己绑了环境」要看绑定那条 ——
+   * 只给当前环境的话，绑定 prod 的接口会生成 test 的地址。
+   */
+  function envContext() {
+    const settings = typeof getSettings === 'function' ? getSettings() : null;
+    const id = String((settings && settings.currentSiteId) || '').trim();
+    const sites = store.list('sites') || [];
+    return { sites, site: id ? sites.find((r) => String(r.id) === id) || null : null };
+  }
 
   /**
    * v0.65：每个生成目标上次保存到哪个目录（会话级）。
@@ -294,7 +341,7 @@ function register(deps) {
     };
 
     // 接口数据来源：优先 apiData（OpenAPI 文件解析结果），其次 apiIds（多接口）/ apiId（单接口，查库）
-    const apiErr = attachApiInput(input, payload, store);
+    const apiErr = attachApiInput(input, payload, store, envContext());
     if (apiErr) return apiErr;
 
     return codegen.generate(targetKey, input);
@@ -345,7 +392,7 @@ function register(deps) {
       useConfig: payload.useConfig === true,
       configFile: String(payload.configFile || '').trim()
     };
-    const apiErr = attachApiInput(input, payload, store);
+    const apiErr = attachApiInput(input, payload, store, envContext());
     if (apiErr) return apiErr;
 
     /**

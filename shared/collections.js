@@ -130,6 +130,20 @@ const COLLECTIONS = [
     fields: [
       { key: 'name', label: '名称', type: 'text', required: true, placeholder: '如：资产管理系统-管理后台' },
       { key: 'url', label: '地址', type: 'url', placeholder: 'https://test.example.com/admin' },
+      /**
+       * 根地址（v0.81.0）：这套环境的**接口根**。
+       *
+       * 和上面的 url 是两回事，别合并：
+       *   · url      = 人点开就能进的后台地址（可能带 /admin 这类入口路径）；
+       *   · baseUrl  = 接口的地址前缀，接口记录只存路径，完整地址 = baseUrl + 路径。
+       * 两者经常一样，但也经常不一样（后台在 /admin，接口在 /api），所以保留两个字段。
+       */
+      {
+        key: 'baseUrl',
+        label: '根地址',
+        type: 'url',
+        placeholder: 'https://test.example.com（完整地址 = 根地址 + 接口路径，如 https://test.example.com/api/refund）'
+      },
       { key: 'env', label: '环境', type: 'multiselect', optionsKey: 'env', default: ['test'] },
       // 账号列表：一个站点可以有多个账号（管理员 / 普通用户 / 只读…）
       // 密码是嵌套字段，靠 secretPaths 声明加密
@@ -139,6 +153,18 @@ const COLLECTIONS = [
         type: 'accounts',
         secretPaths: ['accounts[].password'],
         placeholder: '一个站点可以有多个账号'
+      },
+      /**
+       * 环境变量（v0.81.0）：这套环境下的 KEY=VALUE 集合（token、租户号…）。
+       * 值标了 secret 的会在界面上打码，靠 secretPaths 声明加密（同 accounts 的写法）。
+       * 存储形状见 src/features/env/siteFields.tsx（数组 / 字符串都认，写回保持原形状）。
+       */
+      {
+        key: 'variables',
+        label: '环境变量',
+        type: 'envvars',
+        secretPaths: ['variables[].value'],
+        placeholder: 'KEY=VALUE，一行一条；标了密钥的会加密保存'
       },
       { key: 'note', label: '备注', type: 'textarea', placeholder: '入口路径、注意事项…' }
     ]
@@ -321,7 +347,23 @@ const COLLECTIONS = [
     fields: [
       { key: 'name', label: '名称', type: 'text', required: true, placeholder: '如：创建退款单' },
       { key: 'method', label: '方法', type: 'select', options: METHOD_OPTIONS, default: 'POST' },
-      { key: 'url', label: 'URL', type: 'url', required: true, placeholder: 'https://test.example.com/api/refund' },
+      /**
+       * 路径或完整地址（v0.81.0 两种都合法）：
+       *   · `/api/refund`                  → 推荐写法，完整地址 = 当前环境根地址 + 路径，
+       *                                     换环境只换「当前环境」，接口记录一条就够；
+       *   · `https://x.com/api/refund`     → 老记录 / 外部接口，原样使用，不吃环境。
+       * 身份判定（shared/apiIdentity.js）取的是 pathname，两种写法都能判对。
+       */
+      { key: 'url', label: '路径或完整地址', type: 'url', required: true, placeholder: '/api/refund' },
+      // 绑定环境（v0.81.0）：留空 = 跟随右上角「当前环境」。
+      // 填了就是「这条接口固定在这套环境上」，切全局环境不该改它的地址。
+      {
+        key: 'siteId',
+        label: '绑定环境',
+        type: 'link',
+        linkTo: 'sites',
+        placeholder: '留空 = 跟随当前环境'
+      },
       // 模块 / 目录：Apifox 同步会写，用户也可以自己选或直接输入新名字（选项集 module）
       {
         key: 'module',

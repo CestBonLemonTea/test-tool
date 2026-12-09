@@ -27,6 +27,7 @@ import JmxPage from './pages/JmxPage';
 import KnowledgePage from './pages/KnowledgePage';
 import NotesPage from './pages/NotesPage';
 import TrashPage from './pages/TrashPage';
+import EnvSwitcher from './features/env/EnvSwitcher';
 import { COLLECTIONS, TOOLS } from '../shared/collections';
 
 /* ============================================================================
@@ -599,6 +600,12 @@ function AppBody({
         其他页面继续用 .main 自身滚动，CSS 里按 .main--collection 作用域区分。
       */}
       <main className={'main' + (conf ? ' main--collection' : '')}>
+        {/*
+          全局「当前环境」切换器（v0.81.0）：挂在 main 顶上而不是各页面自己的 .pg-actions ——
+          设置页、用例页这些没走 PageShell 的页面也得看得见。
+          它留在文档流里（不是浮层）：下面紧跟着各页自己的标题，做成浮层会压住页头按钮。
+        */}
+        <EnvSwitcher />
         {/*
           路由表对账失败时给一条可见的提示：console.error 只有开发者看得到，
           而「加了个工具页没加分支」恰恰是使用者会先撞上的（点开一片空白）。

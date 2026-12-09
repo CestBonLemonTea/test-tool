@@ -42,6 +42,8 @@ function publicSettings(settings) {
     kbDir: settings.kbDir || '',
     notesDir: settings.notesDir || '',
     jmeterPath: settings.jmeterPath || '',
+    // 全局当前环境（sites 记录 id，v0.81.0）。空串 = 还没选；界面照实显示「未选环境」
+    currentSiteId: settings.currentSiteId || '',
     // 启动 JMeter GUI 时不弹控制台窗口（Windows 换 jmeterw.cmd）。默认开，老配置里没这个键也算开
     jmeterHideConsole: settings.jmeterHideConsole !== false,
     // 背景天气特效：none / snow / rain / sakura。

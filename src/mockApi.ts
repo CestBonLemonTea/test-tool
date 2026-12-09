@@ -79,6 +79,15 @@ const SEED: Record<string, any[]> = {
       data: {
         name: '资产管理系统-管理后台',
         url: 'https://test.asset.local/admin',
+        /*
+         * v0.81.0：一条站点记录 = 一套环境。baseUrl 是这套环境的根地址，
+         * 接口记录只存路径（/api/...），完整地址 = 这里 + 路径。
+         */
+        baseUrl: 'https://test.asset.local',
+        variables: [
+          { key: 'token', value: 'eyJhbGciOiJIUzI1NiJ9.mock', secret: true },
+          { key: 'tenant', value: 'asset-test' }
+        ],
         env: ['test'],
         accounts: [
           { label: '管理员', account: 'admin', password: 'Admin@123', role: ['admin'], isDefault: true, note: '能改配置' },
@@ -125,6 +134,8 @@ const SEED: Record<string, any[]> = {
       data: {
         name: '退款服务-运营端',
         url: 'https://test.refund.local',
+        baseUrl: 'https://staging.refund.local',
+        variables: [{ key: 'token', value: 'stg-9f2c1a', secret: true }],
         env: ['staging'],
         accounts: [
           { label: '测试账号', account: 'qa_refund', password: 'Refund#2026', role: ['user'], isDefault: true, note: '预发环境专用' }
@@ -143,6 +154,9 @@ const SEED: Record<string, any[]> = {
       data: {
         name: '支付网关-沙箱',
         url: 'https://sandbox.pay.local',
+        baseUrl: 'https://sandbox.pay.local',
+        // 故意不填变量：预览里能看到「变量数 0」和「根地址有、变量空」的样子
+        variables: [],
         env: ['other'],
         accounts: [
           { label: '沙箱账号', account: 'sandbox', password: 'pay123456', role: ['user'], isDefault: true, note: '只用于联调' }
@@ -153,6 +167,52 @@ const SEED: Record<string, any[]> = {
       favorite: false,
       created_at: now() - 86400000 * 6,
       updated_at: now() - 86400000
+    },
+    /*
+     * v0.81.0 的两个造数据点（预览必须能复现两种边角）：
+     *   s4 = 生产环境 —— 切到它时页头整条变黄，接口地址是真的；
+     *   s5 = 新建了但**还没填根地址** —— 绑在它上面的接口要显示「该环境暂无地址」，
+     *        而不是拿当前环境的地址顶上（那是最严重的一种撒谎）。
+     */
+    {
+      id: 's4',
+      collection: 'sites',
+      title: '支付网关-生产',
+      data: {
+        name: '支付网关-生产',
+        url: 'https://pay.example.com',
+        baseUrl: 'https://pay.example.com',
+        variables: [
+          { key: 'appKey', value: 'k_live_8823', secret: true },
+          { key: 'region', value: 'cn-east' }
+        ],
+        env: ['prod'],
+        accounts: [{ label: '生产只读', account: 'pay_ro', password: 'Prod#2026', role: ['只读'], isDefault: true, note: '只读账号' }],
+        note: '生产环境：地址是真的，别拿它跑压测'
+      },
+      tags: ['支付'],
+      favorite: false,
+      created_at: now() - 86400000 * 4,
+      updated_at: now() - 1800000
+    },
+    {
+      id: 's5',
+      collection: 'sites',
+      title: '优惠券服务-待配置',
+      data: {
+        name: '优惠券服务-待配置',
+        url: '',
+        // 有记录、没根地址：接口列会显示「该环境暂无地址」
+        baseUrl: '',
+        variables: [],
+        env: ['test'],
+        accounts: [],
+        note: '新加的，根地址还没问到'
+      },
+      tags: [],
+      favorite: false,
+      created_at: now() - 3600000,
+      updated_at: now() - 3600000
     }
   ],
   sqls: [
@@ -199,6 +259,13 @@ const SEED: Record<string, any[]> = {
         name: '创建退款单',
         method: 'POST',
         url: 'https://test.refund.local/api/v1/refund',
+        /*
+         * v0.81.0：接口只存路径，地址由「当前环境根地址 + 路径」拼。
+         * 这一条故意**绑到 s2（预发）**：预览里能看到「绑定环境和当前环境不是同一套」时，
+         * 列里给的是它自己那套的地址 + 一句说明，而不是悄悄换成当前环境的地址。
+         */
+        path: '/api/v1/refund',
+        siteId: 's2',
         headers: 'Content-Type: application/json\nAuthorization: Bearer {{token}}',
         body: '{\n  "orderNo": "{{orderNo}}",\n  "amount": 99.9,\n  "reason": "用户申请"\n}',
         note: '幂等键放 header: X-Request-Id',
@@ -236,6 +303,9 @@ const SEED: Record<string, any[]> = {
         name: '查询订单详情',
         method: 'GET',
         url: 'https://test.order.local/api/v1/order/{{orderNo}}',
+        // 绑到 s5（还没填根地址的环境）→ 列里显示「该环境暂无地址」，绝不拿当前环境顶上
+        path: '/api/v1/order/{{orderNo}}',
+        siteId: 's5',
         headers: 'Authorization: Bearer {{token}}',
         body: '',
         note: '',
@@ -254,6 +324,34 @@ const SEED: Record<string, any[]> = {
       favorite: false,
       created_at: now() - 86400000 * 8,
       updated_at: now() - 86400000 * 3
+    },
+    {
+      /*
+       * v0.81.0：**没绑定环境**的接口 —— 跟着页头「当前环境」走。
+       * 预览里刻意留这一条，才能看出三种情况（绑本环境 / 绑别的环境 / 不绑）的区别。
+       */
+      id: 'p3',
+      collection: 'apis',
+      title: '查询库存',
+      data: {
+        name: '查询库存',
+        method: 'GET',
+        path: '/api/v1/stock',
+        url: '/api/v1/stock',
+        headers: '',
+        body: '',
+        note: '不绑环境，用右上角当前环境的根地址拼',
+        module: '库存',
+        summary: '按 SKU 查可用库存。',
+        params: 'query: sku* (string) 商品编码',
+        completeness: 'ok',
+        source: 'manual',
+        myNote: ''
+      },
+      tags: [],
+      favorite: false,
+      created_at: now() - 3600000,
+      updated_at: now() - 3600000
     }
   ],
   runs: [
@@ -560,6 +658,12 @@ export function installMockIfNeeded() {
   const db = seedData();
   const options = seedOptions();
   let settings = {
+    /**
+     * v0.81.0：全局「当前环境」= 网站管理里某条记录的 id。
+     * 接口只存路径，完整地址靠它拼；空串 = 未选环境。
+     * 预览默认指向 s1（资产管理系统-测试），切到 s4 能看到生产黄条。
+     */
+    currentSiteId: 's1',
     autoLockMinutes: 10,
     clipboardClearSeconds: 30,
     openCopyPassword: true,
@@ -871,6 +975,8 @@ const isTrashed = (id: string) => {
       dataDir: '(浏览器预览，无数据目录)',
       encryptionAvailable: false,
       settings: {
+        // v0.81.0：这份 init 回执是手抄白名单（见下面踩坑 #100 的注释），新键必须补进来
+        currentSiteId: settings.currentSiteId,
         autoLockMinutes: settings.autoLockMinutes,
         clipboardClearSeconds: settings.clipboardClearSeconds,
         openCopyPassword: settings.openCopyPassword, closeAction: settings.closeAction,

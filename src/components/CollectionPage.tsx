@@ -43,6 +43,9 @@ import { rowTipOf } from './rowTips';
 import { ROLE_OPTIONS } from '../../shared/collections';
 import { asArray, fieldOptions, getOptionsSync, loadOptions, OptionsMap } from '../options';
 import { capabilitiesOf, hasHeaderAction, HeaderAction } from '../features/collections/capabilities';
+import { listFieldsWithEnv } from '../features/env/siteFields';
+import { useEnvColumns } from '../features/env/listColumns';
+import { refreshEnv, envUrlOf } from '../features/env/store';
 import { setAllureHandoff } from '../features/allure/handoff';
 import { setFlowHandoff } from '../features/flows/handoff';
 import StateEmpty from './states/StateEmpty';
@@ -320,6 +323,12 @@ export default function CollectionPage({
   const caps = useMemo(() => capabilitiesOf(conf), [conf]);
 
   /**
+   * 列表列：sites / apis 的环境列由 features/env/listColumns 出，
+   * 已经在 putFields 里配过的同名字段要剔掉，否则两列说同一件事。
+   */
+  const envListFields = useMemo(() => listFieldsWithEnv(conf), [conf]);
+
+  /**
    * 本页有没有「模块 / 项目」这一套选项集？
    *
    * 只看字段声明，不写 `conf.key === 'apis'`：接口记录挂 module、页面元素挂 project，
@@ -509,6 +518,13 @@ export default function CollectionPage({
       setSlot({ data: cached.items, error: '', detail: '', at: cached.at, total: cached.total, truncated: cached.truncated });
     }
     loadAll();
+    /**
+     * 环境列表也顺手刷一次（v0.81.0）：页头的「当前环境」和接口记录的完整地址都读它。
+     * 挂在进集合这条路径上是因为「网站管理」里刚改完根地址、切到接口页就该看到新地址 ——
+     * 只靠页头自己 mount 时读一次，改完不刷新会显示旧地址，那种「刚改完没生效」最容易被当成 bug。
+     * refreshEnv 内部有并发合并，多个页面同时打进来只发一次请求。
+     */
+    refreshEnv();
     api
       .settings()
       .then((s: any) => setOpenCopy(!s || s.openCopyPassword !== false))
@@ -1097,7 +1113,14 @@ export default function CollectionPage({
       setVarTarget(r);
       return;
     }
-    if (kind === 'curl') return copy(buildCurl(r), false, 'cURL 已复制');
+    if (kind === 'curl') {
+      /**
+       * 复制 cURL 要拼上当前环境（v0.81.0）：接口记录只存 /api/refund，
+       * 直接复制出去的是半截地址，粘到终端必然 404。envUrlOf 拿不到地址时返回空串，
+       * 这时退回记录里原有的 url —— 也就是老记录存整条地址的情况，行为不变。
+       */
+      return copy(buildCurl(r, envUrlOf(r)), false, 'cURL 已复制');
+    }
     return copy(recordToText(r, conf, linkMap), false, '整条已复制');
   };
 
@@ -1385,7 +1408,7 @@ export default function CollectionPage({
     if (key === 'kind') return 1.2;
     return FIELD_WEIGHT[key] || 1;
   };
-  const listMeta = conf.listFields
+  const listMeta = envListFields
     .map((key: string) => ({
       key,
       f: conf.fields.find((x: any) => x.key === key),
@@ -1402,7 +1425,20 @@ export default function CollectionPage({
       阈值 1440：1920 全宽时左栏 1238px，全留着也不挤。
     */
     .filter((x: any) => !(isSplitLayout && winW < 1440 && (x.key === 'apiRef' || x.key === 'ranAt')));
-  const hasList = listMeta.length > 0;
+  /**
+   * 环境相关的列（v0.81.0）。
+   *
+   * 这三列（网站管理的 根地址 / 变量数 / 引用接口数，接口记录的 完整地址）的值都是
+   * **算出来的**：引用接口数要跨集合现数，完整地址要跟右上角当前环境联动 ——
+   * 塞不进上面 listFields → 字段定义那套映射里，所以走独立的一列描述，
+   * 这里只把权重并进 totalWeight、把列拼进 columns。
+   *
+   * 权重必须计入 totalWeight：列宽是按权重重新分配百分比算的，
+   * 少算一份就会出现「百分比总和 < 100%、浏览器摊空隙」那个老 bug。
+   */
+  const envCols = useEnvColumns(conf.key, all);
+  const envWeight = envCols.reduce((s: number, c: any) => s + c.weight, 0);
+  const hasList = listMeta.length > 0 || envCols.length > 0;
   // 名称列宽度来自 capabilities.titleWidthPct。
   // 迁移注脚：旧实现写的是 conf.key === 'sites' ? 32 : 50；
   // 现在站点（账号列内容长）在 shared/collections.js 里配 32，组件不再认识集合名。
@@ -1487,6 +1523,7 @@ export default function CollectionPage({
     : 0;
   // 分栏时固定列已经摘出权重池；非分栏时它们仍按 1.1 / 1.1 的权重走百分比
   const totalWeight = listMeta.reduce((s: number, x: any) => s + x.weight, 0) +
+    envWeight +
     metricsWeight +
     (isSplitLayout ? 0 : UPDATED_WEIGHT + OP_WEIGHT);
   /**
@@ -1653,6 +1690,14 @@ export default function CollectionPage({
       width: isSplitLayout && key === 'ranAt' ? FIXED_TIME_W : pct(weight),
       ellipsis: true,
       render: (value: any) => renderListField(f, value)
+    })),
+    // 环境列（根地址 / 变量数 / 引用接口数，或接口的完整地址）—— 只对 sites / apis 有内容
+    ...envCols.map((c: any) => ({
+      title: c.title,
+      key: c.key,
+      width: pct(c.weight),
+      ellipsis: true,
+      render: (_: any, r: any) => c.render(r)
     })),
     // 指标列：只在集合配了 rowMetrics 时出现，其余集合的列结构一字不变
     ...(conf.rowMetrics && conf.rowMetrics.length
@@ -2356,6 +2401,8 @@ export default function CollectionPage({
         onSaved={(saved: any) => {
           loadAll();
           onCounts();
+          // 网站信息改了（根地址 / 环境标签）→ 页头的当前环境胶囊也要跟着变
+          if (conf.key === 'sites') refreshEnv();
           if (detail && saved && detail.id === saved.id) setDetail(saved);
         }}
       />

@@ -27,11 +27,17 @@ export function riskTone(risk: string) {
   return '';
 }
 
-/** 把接口记录拼成可直接粘贴执行的 cURL */
-export function buildCurl(rec: any): string {
+/**
+ * 把接口记录拼成可直接粘贴执行的 cURL。
+ *
+ * urlOverride（v0.81.0）：接口记录可能只存路径 `/api/refund`，完整地址要按当前环境
+ * 拼出来再复制 —— 拼装规则在 shared/envResolve.js，调用方算好传进来。
+ * 不传就退回记录里原本的 url（老记录存整条地址时行为不变）。
+ */
+export function buildCurl(rec: any, urlOverride?: string): string {
   const d = rec.data || {};
   const method = String(d.method || 'GET').toUpperCase();
-  const url = String(d.url || '');
+  const url = String(urlOverride == null ? d.url || '' : urlOverride || '');
   if (!url) return '';
   const parts = [`curl -X ${method} '${url}'`];
   const headers = String(d.headers || '')

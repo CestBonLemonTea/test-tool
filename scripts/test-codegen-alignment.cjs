@@ -404,7 +404,8 @@ async function linkChecks() {
       showMessageBox: async () => ({ response: 2 })
     },
     // 本节的 payload 都自带 apiData / page，不走查库那条路
-    store: { get: () => null },
+    // （v0.81.0：生成前会问一次 sites 列表，所以 list 也得给，虽然本节用不到）
+    store: { get: () => null, list: () => [] },
     fs,
     path,
     getWindow: () => null,
