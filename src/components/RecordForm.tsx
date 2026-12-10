@@ -6,7 +6,8 @@ import api from '../api';
 import { toast } from '../msg';
 import { COLLECTION_MAP } from '../../shared/collections';
 import VarsEditor, { parseVars, serializeVars } from './VarsEditor';
-import { EnvVarsEditor, ENV_VARS_FIELD } from '../features/env/siteFields';
+import { EnvVarsEditor, ENV_VARS_FIELD, dropEmptyEnvVars } from '../features/env/siteFields';
+import { siteIsEnv } from '../../shared/envResolve';
 import SiteBaseUrlField from './SiteBaseUrlField';
 import { siteFieldHint, siteFormBlockers } from '../features/env/siteBaseUrl';
 import ScenePicker from './ScenePicker';
@@ -127,6 +128,15 @@ type Props = {
 /**
  * 关联下拉：平铺按环境排序，每条都带「· 环境」后缀，避免同名站点分不清。
  * 目标集合没有 env 字段时就只显示名称。
+ *
+ * 站点（f.linkTo === 'sites'）还有一层：站点被取消「环境」标记后，
+ * 它已经不在右上角环境下拉里了，但表单下拉必须让人看得出来 —— 否则用户
+ * 会以为「绑了它 = 跟着右上角走」，其实地址照样按这个站点拼。
+ * 处理方式与列表列（features/env/listColumns.tsx 的 envBound 分支）对齐：
+ *   - 用 shared/envResolve.js 的 siteIsEnv 判（唯一口径，别自己写 asEnv !== false）；
+ *   - label 前面加「非环境 · 」，后面环境段仍然拼上；
+ *   - **不过滤**，仍然可选：已有记录可能正绑着一个取消环境的站点，
+ *     直接把它从下拉里删掉 = 这条绑定变成「静默失效」，用户连改都改不回来。
  */
 function buildLinkOptions(
   f: any,
@@ -138,6 +148,8 @@ function buildLinkOptions(
     targetConf && targetConf.fields ? targetConf.fields.find((x: any) => x.key === 'env' && x.optionsKey) : null;
   const envList = envField ? fieldOptions(envField, opts) : [];
   const titleOf = (r: any) => r.title || (targetConf && (r.data || {})[targetConf.titleField]) || r.id;
+  /** 只有「绑站点」的下拉才需要标「非环境」，其它集合的行为一字不变 */
+  const markNonEnv = f.linkTo === 'sites';
 
   const items = rows.map((r: any) => {
     const envValue = (r.data || {}).env;
@@ -149,6 +161,8 @@ function buildLinkOptions(
       name: titleOf(r),
       envValue,
       envLabel,
+      // 记录行是 {id, data} 形状，siteIsEnv 两种形状都认（见 shared/envResolve.js）
+      nonEnv: markNonEnv ? !siteIsEnv(r) : false,
       order: idx >= 0 ? idx : envList.length
     };
   });
@@ -161,7 +175,12 @@ function buildLinkOptions(
   });
 
   return {
-    options: items.map((it) => ({ value: it.value, label: it.envLabel ? `${it.name} · ${it.envLabel}` : it.name })),
+    options: items.map((it) => {
+      // 环境段为空时别拼出「 · · 」这种空段
+      const parts = it.envLabel ? [it.name, it.envLabel] : [it.name];
+      if (it.nonEnv) parts.unshift('非环境');
+      return { value: it.value, label: parts.join(' · ') };
+    }),
     envById
   };
 }
@@ -473,6 +492,21 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         // 页面元素：丢掉空行 + 序列化成 JSON
         if (f.type === 'elements' && payload[f.key]) {
           payload[f.key] = dropEmptyElements(payload[f.key]);
+        }
+        /**
+         * 环境变量（variables）：保存时丢掉「变量名空着」的行。
+         *
+         * 为什么不放在输入时清：用户点「+ 添加变量」正要敲名字，此时 key 还是空的，
+         * 输入时清会把**正在输入的那一行**当场删掉；点保存才是「填完了」的信号。
+         * 变量名有、值空的行会保留（先占位后填值是正常用法），判定口径见
+         * siteFields.tsx 的 dropEmptyEnvVars。
+         *
+         * 本机解不开的密钥（unreadable / isSecretUnreadable）走的是 type=secret 的键，
+         * 正常不会落到这里；条件里仍显式排除一次，避免以后有人把 variables 也标成
+         * secret 时，这条清理把「留空 = 保持不变」的语义吃掉。
+         */
+        if (f.type === ENV_VARS_FIELD && payload[f.key] != null && !isSecretUnreadable(f.key)) {
+          payload[f.key] = dropEmptyEnvVars(payload[f.key]);
         }
       }
       /**

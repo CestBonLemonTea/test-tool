@@ -5083,6 +5083,36 @@ body {
   max-width: calc(100vw - 2 * var(--sp-6));
 }
 
+/**
+ * 弹窗正文限高（v0.82.1）：让正文自己滚，footer 常驻在弹窗底部。
+ *
+ * 病根：全项目的「新增 / 编辑」都走 antd Modal 默认布局，正文没有高度上限 ——
+ * 字段一多弹窗就跟着长高，长到超过窗口后整页开始滚，footer 里的「取消 / 保存」
+ * 就被推到内容最下面，用户得先翻到底才点得到（站点编辑里变量表一多就能复现）。
+ *
+ * 为什么不逐个弹窗配 styles.body：全项目 20 多个弹窗都是同一套默认布局，
+ * 一条全局规则一次收敛；逐个配等于把「正文要限高」这条约定抄 20 份，
+ * 以后新加的弹窗漏抄一个，症状就回来一半。真有弹窗需要例外（见下），
+ * 在它自己那一处覆盖即可，别反过来把全局规则撤了。
+ *
+ * 220 这个数 = 表头（modal-header，含标题与右上角关闭按钮）+ 底部按钮区（modal-footer）
+ * + 弹窗上下边距（垂直居中留白 + 内部 padding），按本项目默认字号实测约占 200px 出头，
+ * 取 220 留一点余量。于是正文最多占满「100vh - 220px」，剩下的部分由 body 自己滚。
+ *
+ * overscroll-behavior: contain —— 正文滚到尽头时别把滚动传给页面：
+ * 否则弹窗里的长表单还在滚，背后的列表也跟着动，手感像是「弹窗在漂」。
+ *
+ * 边界（只限高，不改内部行为）：
+ *   · footer={null} 的弹窗：没有 footer 可保，限高只是让正文内滚，不影响其它；
+ *   · 自带内层滚动的弹窗（代码块、IoIntroModal 等）：它们的内层滚动容器
+ *     与外层是两套，这条只在外层兜底，不会把内层滚区压扁 —— 所以别去动它们的样式。
+ */
+.ant-modal-body {
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
 /* 注：原来这里还有一段「页头压缩」的后置覆盖块
  *   （.page-head { margin-bottom: 12px } + .page-title { font-size: 18px }），
  *   它的存在本身就是两套页头没有合并的证据：主规则写 16px/19px，末尾再改一遍。
@@ -6230,6 +6260,37 @@ body {
 }
 .env-bar-base--empty {
   color: var(--warning);
+}
+/**
+ * 页头胶囊里的根地址：点一下就复制（v0.82.1，逻辑见 EnvSwitcher.tsx 的 copyBaseUrl）。
+ *
+ * 用户的原话是「只复制环境，目的是为了方便新增/编辑」—— 新增接口时要拿根地址去拼，
+ * 手动选中一段灰字很别扭。所以给它一个「能点」的外观：hover 淡底 + 下划线。
+ *
+ * 🔴 别给它加 padding：胶囊宽度是按这段字本身的宽度排的，加了 padding 一点下去
+ * 整条环境条会跳一下。border-radius 只是让 hover 底色的四个角不扎眼，不改变尺寸。
+ */
+.env-bar-base--copy {
+  cursor: pointer;
+  border-radius: 4px;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+.env-bar-base--copy:hover {
+  background: rgba(0, 0, 0, 0.06);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.env-bar-base--copy:active {
+  background: rgba(0, 0, 0, 0.1);
+}
+/* 键盘走到这里要看得出焦点（它现在是个 role=button 的可交互元素） */
+.env-bar-base--copy:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+/* 生产环境整条是黄底，hover 底色要比普通态深一档才看得出来 */
+.env-bar--prod .env-bar-base--copy:hover {
+  background: rgba(0, 0, 0, 0.1);
 }
 .env-bar-tag {
   flex: 0 0 auto;

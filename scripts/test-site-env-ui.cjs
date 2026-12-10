@@ -422,6 +422,101 @@ function runRest() {
   check('根地址来源：手填 → manual', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: 'https://b.com' } }) === 'manual', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: 'https://b.com' } }));
   check('根地址来源：留空 + 地址有域名 → auto', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: '' } }) === 'auto', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: '' } }));
   check('根地址来源：地址是纯路径 → none（派生不出来，别谎称自动）', siteBaseUrlSourceOf({ data: { url: '/admin', baseUrl: '' } }) === 'none', siteBaseUrlSourceOf({ data: { url: '/admin', baseUrl: '' } }));
+
+  /*
+   * v0.82.1 用户报的四件事（另外两件在 test-detail-placeholder.cjs 的 8.10）：
+   *   · 列表一长，弹窗里的「保存」被推到最底下，得先翻到底才点得到；
+   *   · 「可切换」列夹在两个字段列中间，读起来断句；
+   *   · 环境条上那条地址是灰字，想复制得手动选中；
+   *   · 接口「环境」格的提示一出来就盖住表头，还只能悬停在文字那一小段。
+   *
+   * 全是「布局问题」——不会报错、不会白屏，只有真点真量才看得见。
+   * 所以这里按「约定」断：
+   *   · 限高必须收在全局 `.ant-modal-body` 一处（逐个弹窗配就等于把约定抄 20 份）；
+   *   · 「可切换」必须由列自述 tail，不许让 CollectionPage 按 key 特判；
+   *   · 宽度计算仍要用完整 envCols —— 只按两段之一算，百分比总和就不到 100%（v0.81.3 踩过）。
+   */
+  const cssSrc = read('src/styles.css');
+  check(
+    '弹窗：正文限高收在全局 .ant-modal-body（一条规则管所有弹窗）',
+    /\.ant-modal-body\s*\{[^}]*max-height:\s*calc\(100vh - 220px\)[^}]*overflow-y:\s*auto/.test(cssSrc),
+    'no global modal body limit'
+  );
+  check(
+    '弹窗：滚到尽头不把滚动传给背后的页面（overscroll-behavior: contain）',
+    /\.ant-modal-body\s*\{[^}]*overscroll-behavior:\s*contain/.test(cssSrc),
+    'no overscroll containment'
+  );
+  check(
+    '弹窗：220 这个数写清了来路（表头 + 按钮区 + 边距），不是拍脑袋',
+    /220[^\n]*\n?[\s\S]{0,400}?表头/.test(cssSrc) || /表头[\s\S]{0,200}?220/.test(cssSrc),
+    'magic number undocumented'
+  );
+  check(
+    '环境条：地址可点复制要有可点的外观（cursor: pointer）',
+    /\.env-bar-base--copy\s*\{[^}]*cursor:\s*pointer/.test(cssSrc),
+    'no copy affordance'
+  );
+  check(
+    '环境条：生产黄底也要有单独的 hover 底色（普通底色在黄底上看不出来）',
+    /\.env-bar--prod\s+\.env-bar-base--copy:hover/.test(cssSrc),
+    'no prod hover variant'
+  );
+  check(
+    '环境条：可复制的那段不许加 padding（会撑跳整条环境条的宽度）',
+    !/\.env-bar-base--copy\s*\{[^}]*padding/.test(cssSrc),
+    'padding added to copy span'
+  );
+  check(
+    '环境条：键盘走到这里要看得见焦点环',
+    /\.env-bar-base--copy:focus-visible/.test(cssSrc),
+    'no focus ring'
+  );
+
+  const switcherSrc = read('src/features/env/EnvSwitcher.tsx');
+  const switcherCode = code(switcherSrc); // 注释里会提到 navigator.clipboard 反例，断言只看代码
+  check(
+    '环境条：复制走 api.copy（file:// 下 navigator.clipboard 静默失败，v0.76.1 踩过）',
+    /api\.copy\(\s*baseUrl/.test(switcherCode) && !/navigator\.clipboard/.test(switcherCode),
+    'wrong clipboard path'
+  );
+  check(
+    '环境条：复制那段有 role + aria-label（键盘 / 读屏可用）',
+    /role="button"/.test(switcherCode) && /复制当前环境根地址/.test(switcherCode),
+    'not accessible'
+  );
+  check(
+    '环境条：没地址时不给可点外观（空态分支不能被一起改成可点）',
+    /baseUrl\s*\?\s*\(/.test(switcherCode) && /env-bar-base--empty/.test(switcherCode),
+    'empty branch not guarded'
+  );
+
+  check(
+    '列序：「可切换」由列自述 tail（CollectionPage 不按 key 特判）',
+    /tail:\s*true/.test(listColumnsSrc) && /envColsTail/.test(collSrc),
+    'tail flag missing'
+  );
+  check(
+    '列序：tail 列插在「更新时间」之后、「操作」之前',
+    /envColsMid\s*=\s*[\s\S]{0,200}?envColsTail\s*=/.test(collSrc) &&
+      /showUpdatedCol[\s\S]{0,400}?envColsTail\.map[\s\S]{0,400}?key:\s*'op'/.test(collSrc),
+    'tail inserted at wrong place'
+  );
+  check(
+    '列序：宽度计算仍用完整 envCols（只算两段之一会让百分比总和 < 100%）',
+    /const envCols\b/.test(collSrc) && /totalWeight[\s\S]{0,160}envCols/.test(collSrc),
+    'width allocator switched to a subset'
+  );
+  check(
+    '接口「环境」格：hover 锚点是满宽块级（否则只有文字那一小段能悬停）',
+    /CELL_ANCHOR_STYLE/.test(listColumnsSrc) && /display:\s*'block'/.test(listColumnsSrc),
+    'no block anchor'
+  );
+  check(
+    '接口「环境」格：提示朝下左开，别盖住表头',
+    /placement="bottomLeft"/.test(listColumnsSrc),
+    'tooltip still opens upward'
+  );
 }
 
 /* ---------- 汇总 ---------- */

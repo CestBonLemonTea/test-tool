@@ -49,6 +49,20 @@ export type EnvCol = {
   minTableW?: number;
   /** 该列的最小宽度（px），参与 shared/columnWidths 的下限抬升；不填用默认 120 */
   min?: number;
+  /**
+   * 排在「尾部」的列（v0.82.1）。
+   *
+   * 默认（不填）：跟其余环境列一起，紧跟在名称列之后、字段列之前 —— 这几列
+   * （根地址 / 变量 / 引用）是「这条记录是什么」的一部分，挨着名称读才顺。
+   *
+   * tail: true：**不跟**上面这组排，由 CollectionPage 把它插到「更新时间」之后、
+   * 操作列之前。「可切换」这种列说的是「这条记录能怎么操作」，不是身份信息，
+   * 挤在名称旁边只会把要读的列挤窄；放尾部等于「结论在前、开关在后」。
+   *
+   * 注意：只是**排列位置**的标记，权重照旧进 totalWeight / allocateWidths
+   * 的完整 envCols —— 少算一份就是「百分比总和 < 100%、浏览器摊空隙」那个老 bug。
+   */
+  tail?: boolean;
   render: (row: any) => React.ReactNode;
 };
 
@@ -62,6 +76,22 @@ export type EnvColOpts = {
 function monoTip(text: string, className: string, maxWidth = 520) {
   return <OverflowTip text={text} className={className} maxWidth={maxWidth} />;
 }
+
+/**
+ * 「环境」列的 Tooltip 锚点样式（v0.82.1）：撑满整格，而不是缩在文字上。
+ *
+ * 病根：Tooltip 原来直接包在文字 span 上，锚点只有「跟随」两个字那么宽 ——
+ * 一是悬停到格子空白处不出提示（用户以为这列没说明）；二是 antd 默认把提示弹在
+ * 锚点**正上方**，窄锚点算出来的横坐标贴着文字，提示框就往左偏、直接糊住表头，
+ * 看着像「提示漂了」。
+ *
+ * 现在：锚点 display:block 撑满单元格宽度（minWidth:0 是必须的 —— 表格把列压窄时
+ * 块级元素默认不肯收缩，没有它长文本会顶破单元格、省略号永远不出现）；
+ * 方向统一交给 placement="bottomLeft"，往行下方弹，不压表头。
+ *
+ * 做成模块级常量而不是每行现造对象：这列一次渲染几十行，样式对象没必要逐行 new。
+ */
+const CELL_ANCHOR_STYLE: React.CSSProperties = { display: 'block', minWidth: 0 };
 
 /** 站点显示名（标题优先，其次 data.name） */
 export function siteNameOf(site: any): string {
@@ -238,6 +268,21 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
           // 0.9：里面最多是一个两字标签或四个字的文字按钮，不需要宽
           weight: 0.9,
           min: 76,
+          /*
+           * 位置后移（用户 2026-12-10 的要求）：列序从
+           *   名称 / 环境 / 账号列表 / 可切换 / 根地址 / 变量 / 引用 / 更新时间 / 操作
+           * 改成
+           *   名称 / 环境 / 账号列表 / 根地址 / 变量 / 引用 / 更新时间 / 可切换 / 操作
+           *
+           * 理由：「可切换」是个开关，不是这行记录的身份信息。它夹在「账号列表」和
+           * 「根地址」中间时，把要读的两列从 190px 档挤到 120px 档；挪到「更新时间」
+           * 之后、操作之前，读表的顺序变成「它是什么 → 什么时候改的 → 能对它做什么」，
+           * 开关正好落在操作列旁边。
+           *
+           * 实现走 tail 标记而不是在 CollectionPage 里按 key 特判：列自己声明自己
+           * 排哪儿，页面只按标记分组，下次别的列要后移改一行就行。
+           */
+          tail: true,
           render: (row: any) => (
             <SiteEnvToggle site={row} busy={String(row && row.id) === busyEnvId} onToggle={toggleEnv} />
           )
@@ -373,41 +418,52 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
               const cur = (env.sites || []).find((s: any) => String(s && s.id) === String(env.currentId || ''));
               return (
                 <Tooltip
+                  placement="bottomLeft"
                   title={
                     cur
                       ? '没绑定站点，跟着右上角「当前环境」走（现在是「' + siteNameOf(cur) + '」）'
                       : '没绑定站点，跟着右上角「当前环境」走；现在还没选环境'
                   }
                 >
-                  <span className="muted">跟随</span>
+                  <span className="muted" style={CELL_ANCHOR_STYLE}>
+                    跟随
+                  </span>
                 </Tooltip>
               );
             }
             const bound = sitesById.get(String(boundId));
             if (!bound) {
               return (
-                <Tooltip title="绑定的是一个已经不存在的站点，去编辑里重新选一个环境">
-                  <span className="muted">已失效</span>
+                <Tooltip placement="bottomLeft" title="绑定的是一个已经不存在的站点，去编辑里重新选一个环境">
+                  <span className="muted" style={CELL_ANCHOR_STYLE}>
+                    已失效
+                  </span>
                 </Tooltip>
               );
             }
             const name = siteNameOf(bound);
             if (siteIsEnv(bound)) {
               return (
-                <Tooltip title={'按「' + name + '」拼地址'}>
-                  <span className="ellipsis">{name}</span>
+                <Tooltip placement="bottomLeft" title={'按「' + name + '」拼地址'}>
+                  {/* 长环境名仍走 .ellipsis：锚点满宽，但文字该省略还得省略，不然会顶破列边界 */}
+                  <span className="ellipsis" style={CELL_ANCHOR_STYLE}>
+                    {name}
+                  </span>
                 </Tooltip>
               );
             }
             return (
               <Tooltip
+                placement="bottomLeft"
                 title={
                   '「' +
                   name +
                   '」已经取消环境了（不在右上角下拉里），但这条接口仍绑着它 —— 地址照样按它拼'
                 }
               >
-                <span className="muted ellipsis">非环境 · {name}</span>
+                <span className="muted ellipsis" style={CELL_ANCHOR_STYLE}>
+                  非环境 · {name}
+                </span>
               </Tooltip>
             );
           }

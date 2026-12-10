@@ -1153,6 +1153,84 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
     envNow.current = null;
   }
 
+  /*
+   * 8.10 v0.82.1：站点表单「环境变量」保存时清掉没填名字的空行。
+   *
+   * 病根：账号列表早就做了 dropEmptyAccounts，变量表一直没有 —— 点一下「添加变量」
+   * 不填就保存，空行原样落库，列表里「变量」计数虚高，详情里也多一行空表格。
+   * 清得早也不行：输入时清会把用户正在敲的那一行删掉，所以只能在保存路径上清。
+   */
+  {
+    const sf = envSiteFields();
+    const rowsOf = (raw) => {
+      const out = sf.dropEmptyEnvVars(raw);
+      try {
+        return JSON.parse(out || '[]');
+      } catch (e) {
+        return null; // 纯文本老记录：不是 JSON，按「原样返回」判
+      }
+    };
+
+    check('v0.82.1：siteFields 导出 dropEmptyEnvVars', typeof sf.dropEmptyEnvVars === 'function', typeof sf.dropEmptyEnvVars);
+    check(
+      'v0.82.1：变量名空的行被丢掉',
+      (rowsOf(JSON.stringify([{ name: '', value: '' }, { name: 'token', value: '1' }])) || []).length === 1,
+      sf.dropEmptyEnvVars(JSON.stringify([{ name: '', value: '' }, { name: 'token', value: 'this-is-a-test-token' }]))
+    );
+    check(
+      'v0.82.1：只有空白字符的名字也算空',
+      (rowsOf(JSON.stringify([{ name: '   ', value: 'x' }])) || []).length === 0,
+      sf.dropEmptyEnvVars(JSON.stringify([{ name: '   ', value: 'x' }]))
+    );
+    check(
+      'v0.82.1：名字有值、值空的行保留（那是「先占位后填值」）',
+      (rowsOf(JSON.stringify([{ name: 'region', value: '' }])) || []).length === 1,
+      sf.dropEmptyEnvVars(JSON.stringify([{ name: 'region', value: '' }]))
+    );
+    check(
+      'v0.82.1：全空 → 空字符串，不落 []',
+      sf.dropEmptyEnvVars(JSON.stringify([{ name: '', value: '' }])) === '',
+      sf.dropEmptyEnvVars(JSON.stringify([{ name: '', value: '' }]))
+    );
+    check(
+      'v0.82.1：标了 secret 但没名字的也丢（只剩个密钥标记没有意义）',
+      (rowsOf(JSON.stringify([{ name: '', value: 'x', secret: true }])) || []).length === 0,
+      sf.dropEmptyEnvVars(JSON.stringify([{ name: '', value: 'x', secret: true }]))
+    );
+    check(
+      'v0.82.1：解析不出行的老格式原样返回，不许顺手清空用户的变量表',
+      sf.dropEmptyEnvVars('a=1\nb=2') === 'a=1\nb=2',
+      sf.dropEmptyEnvVars('a=1\nb=2')
+    );
+    check('v0.82.1：传 undefined / null 不抛', (() => {
+      try {
+        sf.dropEmptyEnvVars(undefined);
+        sf.dropEmptyEnvVars(null);
+        return true;
+      } catch (e) {
+        return false;
+      }
+    })(), 'throws on empty');
+
+    const formSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'RecordForm.tsx'), 'utf8');
+    check('v0.82.1：保存路径确实套用了 dropEmptyEnvVars', /dropEmptyEnvVars\(/.test(formSrc), 'not wired into save');
+    check(
+      'v0.82.1：不可读的密钥字段不参与清理（否则会把没动的密钥一并清掉）',
+      /dropEmptyEnvVars[\s\S]{0,200}!isSecretUnreadable|!isSecretUnreadable[\s\S]{0,200}dropEmptyEnvVars/.test(formSrc),
+      'guard missing'
+    );
+    check(
+      'v0.82.1：绑定环境下拉用 shared 的 siteIsEnv 判非环境（不自己写 asEnv !== false）',
+      /siteIsEnv/.test(formSrc),
+      'no siteIsEnv'
+    );
+    check(
+      'v0.82.1：非环境站点在选项里写明「非环境 ·」（否则用户不知道它为什么不参与环境切换）',
+      /非环境/.test(formSrc),
+      'no non-env label'
+    );
+  }
+
   report();
 })().catch((e) => {
   console.error('异步段炸了：', (e && e.stack) || e);

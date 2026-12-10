@@ -1512,6 +1512,19 @@ export default function CollectionPage({
    * tableW 还没量到时先全留，量到后的下一帧再按真实宽度收敛。
    */
   const envCols = envColsAll.filter((c: any) => !c.minTableW || !tableW || tableW >= c.minTableW);
+  /**
+   * 环境列按「排哪儿」拆两段（v0.82.1）。
+   *
+   * 用户要求把站点列表的「可切换」从「账号列表」之后挪到「更新时间」之后、「操作」之前
+   * （见 features/env/listColumns.tsx 里 envAsEnv 的 tail 注释）。
+   * 这里只拆**排列顺序**，不拆权重与宽度：
+   *   · envColsMid  —— 紧跟名称列之后（身份类信息：根地址 / 变量 / 引用）
+   *   · envColsTail —— 插到更新时间之后、操作列之前（操作类：可切换）
+   * 下面 envWeight / othersMinPx / totalWeight / allocateWidths 用的仍然是完整的
+   * envCols —— 少算一份就会「百分比总和 < 100%、浏览器摊空隙」（见下方 totalWeight 注释）。
+   */
+  const envColsMid = envCols.filter((c: any) => !c.tail);
+  const envColsTail = envCols.filter((c: any) => c.tail);
   const envWeight = envCols.reduce((s: number, c: any) => s + c.weight, 0);
   const hasList = listMeta.length > 0 || envCols.length > 0;
   // 名称列宽度来自 capabilities.titleWidthPct。
@@ -1713,6 +1726,19 @@ export default function CollectionPage({
    */
   const hasApiMethod = (conf.fields || []).some((f: any) => f.key === 'method');
 
+  /**
+   * 环境列 → antd 列。两段（envColsMid / envColsTail）共用同一份渲染：
+   * 复制两份写法迟早分叉（改了一处忘了另一处，症状是同一列在两段里长得不一样）。
+   * 宽度仍走 pct(c.key, c.weight)，与 allocateWidths 里用的是同一套权重。
+   */
+  const envColToAntd = (c: any) => ({
+    title: c.title,
+    key: c.key,
+    width: pct(c.key, c.weight),
+    ellipsis: true,
+    render: (_: any, r: any) => c.render(r)
+  });
+
   const columns: any[] = [
     {
       title: titleLabel,
@@ -1860,13 +1886,7 @@ export default function CollectionPage({
       render: (value: any) => renderListField(f, value)
     })),
     // 环境列（根地址 / 变量数 / 引用接口数，或接口的完整地址）—— 只对 sites / apis 有内容
-    ...envCols.map((c: any) => ({
-      title: c.title,
-      key: c.key,
-      width: pct(c.key, c.weight),
-      ellipsis: true,
-      render: (_: any, r: any) => c.render(r)
-    })),
+    ...envColsMid.map(envColToAntd),
     // 指标列：只在集合配了 rowMetrics 时出现，其余集合的列结构一字不变
     ...(conf.rowMetrics && conf.rowMetrics.length
       ? [
@@ -1909,6 +1929,14 @@ export default function CollectionPage({
           }
         ]
       : []),
+    /*
+      尾部环境列（v0.82.1）：被 tail 标记的列（现在的「可切换」）不跟名称列后面那组走，
+      而是插在「更新时间」之后、「操作」之前 —— 读表顺序变成
+      「它是什么 → 什么时候改的 → 能对它做什么」，开关紧挨操作。
+      「更新时间」列在窄分栏下会被整列去掉（showUpdatedCol=false），那时这列自然
+      接在指标列后面，仍在操作列之前，不会夹到身份列中间去。
+    */
+    ...envColsTail.map(envColToAntd),
     {
       title: '',
       key: 'op',

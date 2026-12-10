@@ -101,6 +101,45 @@ export function serializeEnvVars(rows: EnvVarRow[], asString: boolean): any {
   return clean;
 }
 
+/**
+ * 保存前清理：丢掉「没有变量名」的行。
+ *
+ * 病根：编辑器里点「+ 添加变量」会先插一行 `{key:'',value:'',secret:false}`，
+ * 用户没填就直接保存，这一行就被原样写进记录 —— 详情里只剩三个 placeholder
+ * 的残影，列表「变量数」也不会算它（countEnvVars 只数有 key 的），数据自相矛盾。
+ * 账号那边早就有同一手 `dropEmptyAccounts`，变量这层一直漏着。
+ *
+ * 口径（和 parseEnvVars / serializeEnvVars 同一套）：
+ *   - 变量名是这行的唯一身份，**名字空 → 丢掉**（有 secret 标记也救不回来，
+ *     没有名字的密钥谁也认不出是哪个）；
+ *   - 名字有、值空 → **保留**。用户可能先占位、回头再填值，删掉就是吃掉用户输入；
+ *   - 解析得出来的行全被丢光 → 返回空字符串（不是 `[]`），和 dropEmptyAccounts 一致，
+ *     免得库里多一个「有值但为空」的字段形状；
+ *   - 原来存的是字符串（JSON 文本）就继续返回字符串；解析不出任何行的纯文本
+ *     原样保留（见下面那个兜底，别在保存时把人家的老数据清空）。
+ *
+ * 为什么在保存时清、不在输入时清：用户点完「添加变量」正要敲名字，此时 key 还是空的，
+ * 输入时清会把**正在输入的那一行**当场删掉（光标和焦点一起没了）。点保存才是
+ * 「我填完了」的信号，这时候再收口最稳。
+ */
+export function dropEmptyEnvVars(raw: any): any {
+  const { rows, asString } = parseEnvVars(raw);
+  const clean = rows.filter((r) => String(r.key || '').trim());
+  if (!clean.length) {
+    /**
+     * 兜底：一行都没解析出来、但原值是一段非空字符串时**原样保留**。
+     *
+     * 为什么不一概返回 ''：parseEnvVars 目前对「手填 KEY=VALUE 纯文本」这条
+     * 老形状解析不出行（它里面那个分支实际上走不到，见 parseEnvVars），
+     * 如果这里直接清空，用户一条老的纯文本变量表就会在保存时被静默抹掉。
+     * 清理只对**解析得出来的、确实没有名字**的行负责；看不懂的形状不归它管。
+     */
+    if (!rows.length && typeof raw === 'string' && raw.trim()) return raw;
+    return '';
+  }
+  return serializeEnvVars(clean, asString);
+}
+
 /** 变量条数（列表页「变量数」列用） */
 export function countEnvVars(raw: any): number {
   return parseEnvVars(raw).rows.filter((r) => r.key).length;

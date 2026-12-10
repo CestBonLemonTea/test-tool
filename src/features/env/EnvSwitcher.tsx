@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Select, Tooltip } from 'antd';
 import { toast } from '../../msg';
+import api from '../../platform/api';
 import { siteIsEnv } from '../../../shared/envResolve';
 import { useEnv, currentSiteOf, setCurrentEnv, isProdSite, toSiteEnv } from './store';
 
@@ -29,6 +30,21 @@ const ENV_LABEL: Record<string, string> = {
   prod: '生产',
   other: '其他'
 };
+
+/**
+ * 键盘通道：Enter / Space 等同点击（和 Sidebar 的 nav-item 同一个最小配方）。
+ *
+ * 说明：这个 6 行函数在仓库里已经是「每文件各一份」的既有做法（CasePage / JmxPage /
+ * KnowledgePage / NotesPage / CollectionPage / ScriptTemplatesDrawer / ChangeImpactModal
+ * 共 7 处），**没有任何一个共享导出**，所以没有可 import 的单一来源；
+ * 这里沿用同一份实现，避免为了省 6 行去新建 util 文件（本任务只允许改本文件）。
+ */
+function activateOnEnterSpace(e: React.KeyboardEvent, run: () => void) {
+  if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+    e.preventDefault();
+    run();
+  }
+}
 
 export default function EnvSwitcher() {
   const env = useEnv();
@@ -105,6 +121,33 @@ export default function EnvSwitcher() {
   const baseUrl = curEnv ? curEnv.baseUrl : '';
   const envTag = curEnv && curEnv.env.length ? ENV_LABEL[curEnv.env[0]] || curEnv.env[0] : '';
 
+  /**
+   * v0.82.1：点这条根地址就复制。
+   *
+   * 为什么要做：用户原话是「只复制环境，方便新增/编辑接口」—— 每次去接口记录里新增
+   * 一条，都要先把环境根地址复制出来拼完整 URL；以前得用鼠标在 168px 的小胶囊里
+   * 拖选（地址一长就拖不干净、还容易只选中一半），点一下能省掉这一整套手工动作。
+   *
+   * 为什么不做在「网站管理」列表里：列表里点行是**打开详情**，再往行上挂「复制地址」
+   * 就是两个点击意图抢同一块区域（用户想打开详情却复制了地址，或者反过来）。
+   * 页头这条胶囊本来就只有「看一眼当前环境」一个用途，把点击给它不会歧义。
+   *
+   * 为什么用 api.copy 而不是 navigator.clipboard：应用跑在 file:// 下，
+   * 那不是安全上下文，navigator.clipboard 在 v0.76.1 里静默失败过一次（点完没反应、
+   * 控制台也不报错）。api.copy 走主进程的 Electron clipboard，file:// 下照常可用。
+   */
+  const copyBaseUrl = async () => {
+    if (!baseUrl) return; // 空态下面根本没有这个 span，这里再兜一层
+    try {
+      // secret=false：根地址不是密码字段，不进加密那条轨
+      await api.copy(baseUrl, false);
+      toast('已复制根地址');
+    } catch {
+      // 复制失败大多是剪贴板被别的程序独占，与其说原因不如告诉用户还能怎么办
+      toast('复制失败，请手动选中', 'error');
+    }
+  };
+
   return (
     <div className={'env-bar' + (prod ? ' env-bar--prod' : '')}>
       {/*
@@ -145,8 +188,25 @@ export default function EnvSwitcher() {
         />
 
         {baseUrl ? (
+          /*
+           * 可点：悬停看全文（Tooltip 保留，title 就是完整地址），点击/Enter/Space 复制。
+           * 两件事不冲突 —— Tooltip 只是加了 mouseenter/focus 监听，没有吃掉 click。
+           *
+           * 只用类名 `env-bar-base--copy` 表达「这个能点」，交互反馈全交给 styles.css：
+           * 需要 `cursor: pointer`，以及 hover 下的下划线或底色（不要行内 style —— 行内
+           * 优先级永远赢过 `.env-bar-base:hover`，样式侧就没法统一调了）。
+           */
           <Tooltip title={baseUrl}>
-            <span className="env-bar-base mono">{baseUrl}</span>
+            <span
+              className="env-bar-base mono env-bar-base--copy"
+              role="button"
+              tabIndex={0}
+              aria-label={'复制当前环境根地址 ' + baseUrl}
+              onClick={copyBaseUrl}
+              onKeyDown={(e) => activateOnEnterSpace(e, copyBaseUrl)}
+            >
+              {baseUrl}
+            </span>
           </Tooltip>
         ) : curIsEnv && !env.loading ? (
           /*
