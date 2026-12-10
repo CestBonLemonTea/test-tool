@@ -131,6 +131,47 @@ const near = (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 2 : tol);
   check('计数类列在窄表时整列退场（minTableW: 980）', /minTableW:\s*980/.test(colSrc));
 }
 
+/* ---------- 9. 窄窗口「两行单元格」的折行契约（v0.82.0） ----------
+ *
+ * 接口记录的名称格是「第一行：方法徽标 + 名称 / 第二行：路径 · 参数 · 头 · body」。
+ * 这里三处 CSS 一改错，界面上就只剩「字被截了 / 格子忽高忽低」，评审看不出来：
+ *   ① .t 的 flex-basis 写回 auto → 换行判定用整段名称宽度，名称先被折下去，
+ *      meta 被挤到第三行（实测 200px 宽时三行 79.5px）；
+ *   ② .t 漏 min-width: 0 → flex 子项的最小尺寸是内容宽度，省略号永远不出现；
+ *   ③ .title-meta 不再 flex-basis:100% → 它跟着第一行挤，第二行就不存在了。
+ * 所以按「契约」断言这三个属性，而不是按像素断言。
+ */
+{
+  const fs = require('fs');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  /** 取某个选择器的规则体；同名规则可能写多处（后写的赢），返回最后一次 */
+  const rule = (sel) => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp('(?:^|\\n)\\s*' + esc + '\\s*\\{([^}]*)\\}', 'g');
+    let body = '';
+    let m;
+    while ((m = re.exec(css))) body = m[1];
+    return String(body).replace(/\/\*[\s\S]*?\*\//g, '');
+  };
+
+  const t = rule('.title-cell .t');
+  const tBlock = rule('.title-cell-block .t');
+  check('名称格：能省略（min-width 0 + nowrap + ellipsis）', /min-width:\s*0\s*;/.test(t) && /white-space:\s*nowrap/.test(t) && /text-overflow:\s*ellipsis/.test(t) && /overflow:\s*hidden/.test(t), t.trim());
+  check('名称格：单行格不生长（标签别被推到格子右边缘）', /flex:\s*0\s+1\s+auto/.test(t), t.trim());
+  check('名称格：两行格里基准为 0（1 1 0），不能是 auto', /flex:\s*1\s+1\s+0(px)?\s*;/.test(tBlock) && !/flex:\s*1\s+1\s+auto/.test(tBlock), tBlock.trim());
+
+  const meta = rule('.title-meta');
+  check('第二行：独占整行（flex-basis 100%）', /flex:\s*1\s+0\s+100%/.test(meta), meta.trim());
+  check('第二行：自己也是单行省略', /white-space:\s*nowrap/.test(meta) && /text-overflow:\s*ellipsis/.test(meta) && /min-width:\s*0/.test(meta), meta.trim());
+
+  const tag = rule('.api-method-tag');
+  check('方法徽标：不参与收缩（flex 0 0 auto，窄列也整块留住）', /flex:\s*0\s+0\s+auto/.test(tag), tag.trim());
+
+  const block = rule('.title-cell-block');
+  check('名称格容器：允许换行（两行的前提）', /flex-wrap:\s*wrap/.test(block), block.trim());
+  check('名称格容器：行间距收紧到 2px（两行不散开）', /row-gap:\s*2px/.test(block), block.trim());
+}
+
 /* ---------- 汇总 ---------- */
 const failed = results.filter((r) => !r.ok);
 console.log('===== 列表列宽分配测试 =====');

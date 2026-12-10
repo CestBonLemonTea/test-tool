@@ -1021,10 +1021,29 @@ body {
 }
 
 .title-cell .t {
+  /*
+    名称这一格永远是「第一行剩下的宽度」（v0.82.0）。
+    换行判定用的是**未收缩**的基准尺寸：basis:auto 时它等于名称的整段宽度（如 128px），
+    窄列里「方法徽标 + 名称」一算超宽，整块名称就先被折到第二行、第二行 meta 再被
+    挤到第三行（实测 200px 宽时三行）。真正要基 0 的是两行格里的名称，见下面
+    `.title-cell-block .t`；这里只负责「能省略」。
+    min-width:0 是省略号生效的前提（flex 子项的自动最小尺寸默认不会小于内容）。
+  */
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 500;
+}
+
+/*
+  只有「两行名称格」（.title-cell-block）里的名称才按剩余宽度生长、基准归零。
+  单行 .title-cell（废纸篓列表那种「名称 + 标签」）保持原样：加了 grow 会把标签
+  一路推到格子右边缘，跟名称之间拉出一道空档。
+*/
+.title-cell-block .t {
+  flex: 1 1 0;
 }
 
 .muted {
@@ -6355,6 +6374,14 @@ body {
 
 /* 接口记录「一眼看完」：第一行方法徽标 + 名称，第二行路径 · 参数 · 头 · body */
 .title-cell-block {
+  /*
+    最多两行（v0.82.0）：
+      · 第一行 = 方法徽标（flex:0 0 auto，永不缩）+ 名称（.t，flex:1 1 0 → 吃掉剩余宽度并省略）；
+        名称的基准宽度是 0，所以换行判定永远不会把它单独折下去。
+      · 第二行 = .title-meta（flex-basis:100% → 永远独占一行）。
+    徽标和 .title-meta 的左边缘都落在容器内容框的起点，所以第二行天然与方法徽标左对齐；
+    下面那条 margin-inline-start:0 是给将来加内边距的人留的护栏。
+  */
   flex-wrap: wrap;
   row-gap: 2px;
 }
@@ -6367,6 +6394,7 @@ body {
 }
 .title-meta {
   flex: 1 0 100%;
+  margin-inline-start: 0;
   min-width: 0;
   font-size: var(--fs-xs);
   line-height: 1.5;

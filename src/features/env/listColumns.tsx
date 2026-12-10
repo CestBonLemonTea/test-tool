@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Tag, Tooltip } from 'antd';
 import api from '../../platform/api';
 import { OverflowTip } from '../../components/OverflowTip';
-import { siteIsEnv } from '../../../shared/envResolve';
+import { siteBaseUrlSourceOf, siteIsEnv } from '../../../shared/envResolve';
 import { useEnv } from './store';
 import { apiUrlView, apiSiteIdOf, siteBaseUrl } from './resolve';
 import { countEnvVars, parseEnvVars } from './siteFields';
@@ -21,14 +21,24 @@ import { countEnvVars, parseEnvVars } from './siteFields';
  * 不缓存、不写死。
  *
  * v0.81.3 的两条新规矩：
- *   · 站点行多一列「环境开关」—— 它就是「这条算不算环境」的唯一入口，
+ *   · 站点行多一列（现在的「可切换」）—— 它就是「这条算不算环境」的唯一入口，
  *     列标题**不能**叫「环境」：站点自己的 `env` 字段（测试/预发/生产）已经占了那个表头。
  *   · 接口行多「环境」「用例」两列，「完整地址」降权（它和环境列信息重叠）。
+ *
+ * v0.82.0 去撞：
+ *   · 「环境开关」→「可切换」。原名里带着「环境」两个字，紧挨着「环境」列
+ *     （测试/预发/生产）造成的歧义靠 tooltip 是救不回来的：用户扫表头时读到的
+ *     是两个都含「环境」的标题，谁也说不清哪个才是「这条站点属于哪个环境」。
+ *   · 站点那两列的表头都挂 Tooltip，把「哪一列管什么」写在悬停里。
  */
 
 export type EnvCol = {
   key: string;
-  title: string;
+  /**
+   * 表头。既可以是纯文字，也可以是 ReactNode —— 需要给表头挂 Tooltip 时传
+   * <Tooltip><span>文案</span></Tooltip>（antd 的列 title 接受 ReactNode）。
+   */
+  title: React.ReactNode;
   /** 与 FIELD_WEIGHT 同一套权重口径，参与百分比分摊 */
   weight: number;
   /**
@@ -214,11 +224,17 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
       return [
         {
           /*
-           * 标题叫「环境开关」而不是「环境」：站点自己的 env 字段（测试/预发/生产）
-           * 已经占了「环境」这个表头，两列同名会让人以为在说同一件事。
+           * 标题叫「可切换」而不是「环境开关」（v0.82.0）：
+           * 站点自己的 env 字段（测试/预发/生产）表头是「环境」，两列挨着，
+           * 标题里只要还有「环境」两个字，用户就得靠猜才知道点哪个。
+           * 这一列回答的是「能不能在右上角环境下拉里出现」，所以叫「可切换」。
            */
           key: 'envAsEnv',
-          title: '环境开关',
+          title: (
+            <Tooltip title="会不会出现在右上角「当前环境」下拉里；点标签可取消、点「设为环境」可加入">
+              <span>可切换</span>
+            </Tooltip>
+          ),
           // 0.9：里面最多是一个两字标签或四个字的文字按钮，不需要宽
           weight: 0.9,
           min: 76,
@@ -228,7 +244,11 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
         },
         {
           key: 'envBaseUrl',
-          title: '根地址',
+          title: (
+            <Tooltip title="站点根地址（拼接口地址用的那一段）；留空 = 按地址域名自动补">
+              <span>根地址</span>
+            </Tooltip>
+          ),
           // 2.0（v0.81.1）：这列是本页最主要的识别信息，1.7 时只剩 94px，
           // 「https://t-cloud.chehaiyang…」连域名都看不全
           weight: 2.0,
@@ -236,11 +256,42 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
           // 「名称」身上抢的（名称是这一行的身份列）。露到域名够认机器就行，全地址悬停看。
           min: 120,
           render: (row: any) => {
-            // 留空的根地址会自动从「地址」的域名派生（shared/envResolve.js 的 siteBaseUrlOf），
-            // 所以这里显示的往往是自动值 —— 列表上看不出「手填 vs 自动」，
-            // 那一层在编辑抽屉里说（SiteBaseUrlField）。
+            /*
+             * v0.82.0：「自动 vs 手填」要分得出来。
+             *
+             * 留空的根地址会自动从「地址」的域名派生（shared/envResolve.js 的
+             * siteBaseUrlOf），所以列表上显示的往往是**算出来的值**。以前两种值一个样，
+             * 用户改完地址发现根地址跟着变了 / 没变，都不知道是哪个字段在起作用。
+             *
+             * 判定只认 shared 里的 siteBaseUrlSourceOf（它内部就是 siteBaseUrlOf +
+             * originOf），前端不再自己拼 origin —— 两套拼法迟早分叉。
+             */
             const base = siteBaseUrl(row);
-            if (!base) return <span className="muted">未填</span>;
+            const source = siteBaseUrlSourceOf(row);
+            if (!base) {
+              return (
+                <Tooltip title="留空 = 按地址域名自动补；这条站点的「地址」里还没有域名，所以现在没有根地址">
+                  <span className="muted">未填</span>
+                </Tooltip>
+              );
+            }
+            if (source === 'auto') {
+              return (
+                <Tooltip
+                  title={
+                    <span>
+                      自动派生：{base}
+                      <br />
+                      留空 = 按地址域名自动补；编辑里填了根地址就以手填的为准
+                    </span>
+                  }
+                >
+                  <span className="ellipsis mono muted site-baseurl-auto">
+                    {base} <span className="muted">自动</span>
+                  </span>
+                </Tooltip>
+              );
+            }
             return monoTip(base, 'ellipsis mono');
           }
         },
@@ -309,7 +360,11 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
            * 这里**不过滤**非环境站点：绑定是「属于哪个站点」，与它算不算环境无关。
            */
           key: 'envBound',
-          title: '环境',
+          title: (
+            <Tooltip title="这条接口绑定了哪个站点；留空=跟随右上角当前环境">
+              <span>环境</span>
+            </Tooltip>
+          ),
           weight: 1.1,
           min: 88,
           render: (row: any) => {

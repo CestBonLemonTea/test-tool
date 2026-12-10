@@ -202,6 +202,51 @@ check('编辑器：不再有 setCell(i, \'role\')', !/setCell\(i, 'role'/.test(e
 check('编辑器：不再有 RoleTags 组件', !/function RoleTags/.test(editorSrc), 'RoleTags still exists');
 check('编辑器：灰字摘要拼的是标签（不再是「角色：」）', !/角色：/.test(editorSrc) && /标签：/.test(editorSrc), 'summary text not migrated');
 
+/* ---------- 3.5 账号行：密码按钮的读屏名字 + 备注/标签都要显示（v0.81.x） ----------
+ *
+ * 两个都是用户报的真问题：
+ *   · 只读视图密码按钮的 aria-label 读的是 r.username / r.name —— AccountRow 里根本没有
+ *     这两个字段，读屏永远念「复制「这个账号」的密码」，一行多个账号时分不清是哪一个；
+ *   · 「备注 / 标签」列写成 `r.note ? note : tags ? tags : '—'`，两样都填时标签被吞。
+ *
+ * 断言按**真实代码**（剥注释）比对，钉住最终形状：名字取 label / account、
+ * 备注单行省略 + title、标签最多 2 个 + 「+N」，两者同排不换行。
+ */
+const editorCode = stripComments(editorSrc);
+
+check(
+  '密码按钮：aria-label 从 label / account 取名（不再是 r.username / r.name）',
+  editorCode.indexOf("'复制「' + (r.label || r.account || '这个账号') + '」的密码'") >= 0,
+  (editorCode.match(/aria-label=\{[^}]*\}/g) || []).slice(0, 6)
+);
+check(
+  '密码按钮：代码里不再出现 r.username / r.name（那两个字段不存在，读屏只会念兜底）',
+  !/r\.username/.test(editorCode) && !/r\.name\b/.test(editorCode),
+  (editorCode.match(/r\.username|r\.name\b/g) || []).slice(0, 4)
+);
+
+check(
+  '备注/标签：两样都可能显示（不再是 note ? note : tags 的二选一）',
+  /r\.note \|\| \(r\.tags && r\.tags\.length\) \?/.test(editorCode) && !/r\.note\s*\?\s*\(\s*r\.note\s*\)\s*:\s*r\.tags/.test(editorCode),
+  'still either-or'
+);
+check(
+  '备注：单行省略（className="muted ellipsis"）+ title 给全文',
+  /className="muted ellipsis"\s+title=\{r\.note\}/.test(editorCode),
+  (editorCode.match(/className="[^"]*ellipsis"[^>]{0,40}/g) || []).slice(0, 4)
+);
+check(
+  '标签：最多 2 个，多的折成「+N」',
+  /r\.tags\.slice\(0, 2\)/.test(editorCode) && /\+{r\.tags\.length - 2}/.test(editorCode),
+  (editorCode.match(/slice\(0, 2\)|\+\{r\.tags/g) || [])
+);
+check(
+  '备注 + 标签同排不换行（flex + nowrap，文本自己省略）',
+  /flexWrap: 'nowrap'/.test(editorCode) && /whiteSpace: 'nowrap'/.test(editorCode),
+  'wrap style missing'
+);
+check('备注/标签：两样都没有时仍是破折号', /'—'/.test(editorCode), 'no dash fallback');
+
 /* ---------- 4. ConfigPage：账号选项文案「用途 · 账号」 ---------- */
 const optionTextOf = loadPure(extractFn(configSrc, 'accountOptionTextOf', '): string {'), ['accountOptionTextOf']).accountOptionTextOf;
 

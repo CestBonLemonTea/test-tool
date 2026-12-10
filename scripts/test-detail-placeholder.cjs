@@ -373,6 +373,13 @@ const detailApi = {
   sniffStop: async () => ({ ok: true, running: false, message: '浏览器已关闭' })
 };
 
+/**
+ * v0.81.x：「绑定环境」留空时不再只念「跟随当前环境」，而是「跟随当前环境（站点名）」。
+ * 所以 store 桩除了 envUrlOf 还要给 useEnv / currentSiteOf / toSiteEnv；
+ * currentSiteOf 读这个可变槽，测试就能分别演「有当前环境」和「还没选环境」两种状态。
+ */
+const envNow = { current: null };
+
 const detail = loadTsxModule(DETAIL, {
   react: () => hooks,
   'react/jsx-runtime': () => jsxRuntime,
@@ -441,11 +448,19 @@ const detail = loadTsxModule(DETAIL, {
   '../features/codegen/handoff': () => codegenHandoff,
   /*
    * v0.81.0：详情页复制 cURL 时按当前环境拼地址（envUrlOf），视图里是环境变量那一块。
-   * store 只桩 enUrlOf 一个函数：它读的是模块级快照（sites + currentSiteId），
-   * 本套件不验环境，返回空串等于「拼不出来 → 退回记录原有 url」，正是老记录的行为。
-   * siteFields 要真模块（理由见上面 realModule 那段的注释）。
+   * v0.81.x：还要 useEnv / currentSiteOf / toSiteEnv —— 「绑定环境」留空时的提示要说出
+   * 此刻解析到哪个站点。三个函数都读 envNow 这一个槽：
+   *   · currentSiteOf 返回当前站点记录（null = 还没选环境）；
+   *   · toSiteEnv 只把标题当名字 —— 断言关心的是「念出来的名字对不对」，
+   *     真实实现里 name 还带域名等回退，那一层由 test-site-env*.cjs 覆盖。
    */
-  '../features/env/store': () => ({ __esModule: true, envUrlOf: () => '' }),
+  '../features/env/store': () => ({
+    __esModule: true,
+    envUrlOf: () => '',
+    useEnv: () => ({ sites: [], currentId: '', loading: false, error: '', loaded: true }),
+    currentSiteOf: () => envNow.current,
+    toSiteEnv: (rec) => ({ name: rec && rec.title ? String(rec.title) : '未命名' })
+  }),
   '../features/env/siteFields': () => envSiteFields
 });
 
@@ -1028,12 +1043,20 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
   }
 
   /* ============================================================
-   * 8.9 v0.81.2：关联字段空着要说「留空是什么意思」
+   * 8.9 v0.81.2 / v0.81.x：关联字段空着要说「留空是什么意思」
    *
    * 病：接口记录的「绑定环境」没填时，详情里只有一个破折号，
    * 而那个空位其实有含义（跟随右上角「当前环境」）。用户原话是
    * 「添加类似 placeholder 的提示」。所以：有 placeholder 就显示它，
    * 空值和「关联对象被删」必须走两个分支，不能都显示「已删除」。
+   *
+   * v0.81.x 再进一步：「留空 = 跟随当前环境」等于让用户自己抬头去页头看
+   * 切到哪套环境了，所以这句要**把此刻解析到的站点名念出来**；没选环境就说
+   * 「还没选环境」。四条边界一起钉死：
+   *   ① 只有「绑定环境」(siteId) 走这句 —— 别的关联字段哪怕带 placeholder 也照旧；
+   *   ② 单行省略 + title 全文（站点名再长也不撑破那一行）；
+   *   ③ 空值和「关联对象被删」仍是两个分支；
+   *   ④ 站点名来自 store 快照（currentSiteOf），不自己读 localStorage。
    * ============================================================ */
   {
     const LINK_CONF = {
@@ -1043,6 +1066,8 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
       fields: [
         { key: 'name', label: '接口名', type: 'text' },
         { key: 'siteId', label: '绑定环境', type: 'link', linkTo: 'sites', placeholder: '留空 = 跟随当前环境' },
+        // 同样有 placeholder、但不是「跟随」语义的关联字段：提示必须是它自己那句
+        { key: 'caseId', label: '关联用例', type: 'link', linkTo: 'cases', placeholder: '留空 = 不关联用例' },
         // 没有 placeholder 的关联字段：空着时仍该给破折号，不能冒出一句莫名其妙的说明
         { key: 'ownerId', label: '负责人', type: 'link', linkTo: 'accounts' }
       ]
@@ -1056,18 +1081,55 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
       const record = { id: 9, title: '查库存', favorite: 0, tags: [], updated_at: 1700000000000, data };
       return runRenderLoop({ record, conf: LINK_CONF, linkMap: linkMap || {}, onClose: () => {}, onEdit: () => {}, onDeleted: () => {} });
     };
-    const rowText = (tree, label) => {
-      const row = collect(tree, []).find(
+    const rowOf = (tree, label) =>
+      collect(tree, []).find(
         (n) => n.type === 'div' && n.props && String(n.props.className || '') === 'field-row' && textOf(n).startsWith(label)
-      );
+      ) || null;
+    const rowText = (tree, label) => {
+      const row = rowOf(tree, label);
       return row ? textOf(row).slice(label.length) : null;
     };
 
+    /* ① 有当前环境：念出站点名（这是本轮用户要的「具体」） */
+    envNow.current = { id: 's1', title: '资产管理系统-测试' };
     check(
-      'v0.81.2：绑定环境留空 → 显示 placeholder（留空 = 跟随当前环境）',
-      rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境') === '留空 = 跟随当前环境',
+      'v0.81.x：绑定环境留空 + 有当前环境 → 「跟随当前环境（站点名）」',
+      rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境') === '跟随当前环境（资产管理系统-测试）',
       rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境')
     );
+
+    /* ② 没选环境：不能空着，也不能谎称跟随了谁 */
+    envNow.current = null;
+    check(
+      'v0.81.x：绑定环境留空 + 还没选环境 → 「跟随当前环境（还没选环境）」',
+      rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境') === '跟随当前环境（还没选环境）',
+      rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境')
+    );
+
+    /* ③ 单行省略 + title 全文：长站点名不撑破那一行，悬停仍能看到全句 */
+    envNow.current = { id: 's2', title: '一个特别特别特别长的站点名字用来验证省略号不会把这一行撑开' };
+    {
+      const tree = mountLink({ name: '查库存', siteId: '' });
+      const row = rowOf(tree, '绑定环境');
+      const span = row ? collect(row, []).find((n) => /ellipsis/.test(String(n.props && n.props.className || ''))) : null;
+      check(
+        'v0.81.x：跟随提示是单行省略（.ellipsis）+ title 给全句',
+        !!span &&
+          /muted/.test(String(span.props.className)) &&
+          span.props.title === '跟随当前环境（一个特别特别特别长的站点名字用来验证省略号不会把这一行撑开）' &&
+          textOf(span) === String(span.props.title),
+        span ? { cls: span.props.className, title: span.props.title, text: textOf(span) } : 'no ellipsis span'
+      );
+    }
+
+    /* ④ 只有「绑定环境」这么干：别的关联字段照旧用自己那句（不能一律替换成「跟随」） */
+    envNow.current = { id: 's1', title: '资产管理系统-测试' };
+    check(
+      'v0.81.x：其它关联字段留空仍用自己的 placeholder（不套「跟随当前环境」）',
+      rowText(mountLink({ name: '查库存', caseId: '' }), '关联用例') === '留空 = 不关联用例',
+      rowText(mountLink({ name: '查库存', caseId: '' }), '关联用例')
+    );
+
     check(
       'v0.81.2：留空不再显示「关联记录已删除」（两个分支不能混）',
       String(rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境') || '').indexOf('已删除') < 0,
@@ -1088,6 +1150,7 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
       String(rowText(mountLink({ name: '查库存', ownerId: '' }), '负责人') || '').trim() === '—',
       rowText(mountLink({ name: '查库存', ownerId: '' }), '负责人')
     );
+    envNow.current = null;
   }
 
   report();

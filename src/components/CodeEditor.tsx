@@ -39,6 +39,21 @@ import { highlight, detectLang, normalizeLang } from '../../shared/codeHighlight
  *    后半屏全是错位的。留的是空白，所以内容一行没多。
  *
  * ============================================================
+ * 中文输入法（IME）组字
+ * ============================================================
+ * 浏览器的原生 IME 组字串（拼音字母、候选框下面那条下划线）是画在**真实文字**上的：
+ * textarea 的文字是 color:transparent，组字串就跟着一起透明 —— 用户敲拼音时屏幕上
+ * 什么都不显示，只剩候选框在飘。这不是「样式不好看」，是「看不见自己在敲什么」。
+ *
+ * 所以组字期间（compositionstart → compositionend）把 textarea 的文字临时改成实色、
+ * 底色改成不透明，交给浏览器原生 IME 正常画。但高亮层的彩色文字还在原地，
+ * 实色文字和彩色文字叠在一起就是重影 —— 因此：
+ *   · **组字期间高亮层必须隐藏（visibility:hidden）**，组字结束再恢复可见；
+ *   · 占位文案组字期间不渲染（否则提示文字会和组字串叠在一起）；
+ *   · 组字结束把 textarea 立刻改回 color:transparent / background:transparent，
+ *     高亮层重新接管颜色。caret-color 全程不变。
+ *
+ * ============================================================
  * 主题
  * ============================================================
  * 颜色只取 styles.css 的 CSS 变量（--bg-subtle / --surface / --line-soft / --primary /
@@ -120,6 +135,8 @@ export default function CodeEditor({
   const preRef = useRef<HTMLPreElement | null>(null);
   const ownTaRef = useRef<HTMLTextAreaElement | null>(null);
   const [focused, setFocused] = useState(false);
+  /** 中文输入法组字中：见文件头「中文输入法（IME）组字」 */
+  const [composing, setComposing] = useState(false);
 
   /** 把内层 ref 和外部传入的 textareaRef 串起来（插入模板要从外面读 selectionStart） */
   const setTaRef = useCallback(
@@ -196,7 +213,9 @@ export default function CodeEditor({
     whiteSpace: FOX.whiteSpace,
     overflowWrap: 'normal',
     wordBreak: 'normal',
-    tabSize: 4
+    tabSize: 4,
+    /* 组字期间隐藏：实色组字串和彩色高亮文字叠一起会重影，见文件头 IME 那段 */
+    visibility: composing ? 'hidden' : 'visible'
   };
 
   const codeStyle: React.CSSProperties = {
@@ -224,6 +243,11 @@ export default function CodeEditor({
     /* 文字透明、光标和选区保留 —— 颜色由下面的 pre 负责 */
     color: 'transparent',
     caretColor: 'var(--text)',
+    /*
+      组字期间例外：文字变实色 + 底色不透明，正好盖住被隐藏的高亮层，
+      原生 IME 的拼音和下划线才看得见（见文件头 IME 那段）。
+    */
+    ...(composing ? { color: 'var(--text)', background: 'var(--surface)' } : {}),
     fontSize: FOX.fontSize,
     lineHeight: FOX.lineHeight,
     whiteSpace: FOX.whiteSpace,
@@ -267,7 +291,7 @@ export default function CodeEditor({
           {renderTokens(tokens)}
         </code>
       </pre>
-      {!value && placeholder ? (
+      {!value && placeholder && !composing ? (
         <div aria-hidden="true" style={hintStyle}>
           {placeholder}
         </div>
@@ -279,6 +303,8 @@ export default function CodeEditor({
         value={value}
         onChange={(e) => onChange(e.target.value)}
         onScroll={syncScroll}
+        onCompositionStart={() => setComposing(true)}
+        onCompositionEnd={() => setComposing(false)}
         onFocus={() => setFocused(true)}
         onBlur={() => setFocused(false)}
         spellCheck={false}

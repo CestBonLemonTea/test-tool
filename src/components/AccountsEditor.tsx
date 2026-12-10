@@ -18,7 +18,13 @@ export type AccountRow = {
   password: string;
   isDefault: boolean;
   note: string;
-  /** 标签（和 note 二选一：填了标签就不填备注，反之亦然） */
+  /**
+   * 标签。
+   *
+   * 注意：编辑表单里备注和标签仍是**二选一**（填了备注就禁用标签下拉，反之亦然），
+   * 但只读视图必须两样都显示 —— 老数据 / 导入的数据完全可能两样都有，
+   * 而「二选一」的显示逻辑会把标签整列吞掉（2026-12 修，见只读表格「备注 / 标签」列）。
+   */
   tags: string[];
   /**
    * @deprecated 旧的「角色」字段（v0.81.x 起并入 tags，行数据不再写它）。
@@ -343,8 +349,13 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
                     size="small"
                     icon={<CopyOutlined />}
                     title="复制密码"
-                    /* title 只是鼠标悬停提示，读屏拿不到，必须另给中文 aria-label */
-                    aria-label={'复制「' + (r.username || r.name || '这个账号') + '」的密码'}
+                    /*
+                     * title 只是鼠标悬停提示，读屏拿不到，必须另给中文 aria-label。
+                     * 名字取 row 上真有的字段：用途（label）优先，没有就用账号本身。
+                     * 以前这里读的是 r.username / r.name —— AccountRow 里根本没有这两个字段，
+                     * 读屏永远念成「复制「这个账号」的密码」，一行有多个账号时分不清是哪一个。
+                     */
+                    aria-label={'复制「' + (r.label || r.account || '这个账号') + '」的密码'}
                     onClick={() => copyPassword(r.password)}
                   />
                 ) : (
@@ -352,15 +363,36 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
                 )}
               </td>
               <td className="muted">
-                {r.note ? (
-                  r.note
-                ) : r.tags && r.tags.length ? (
-                  <span className="role-tags">
-                    {r.tags.map((t) => (
-                      <Tag key={t} style={{ margin: '0 4px 0 0' }}>
-                        {t}
-                      </Tag>
-                    ))}
+                {/*
+                  备注和标签是**并列**的两项信息（v0.81.x 修）：以前写成 `r.note ? note : tags ? tags`，
+                  两个都填时标签被整列吞掉，用户以为标签没存上。
+                  现在同一行里：备注占剩余宽度、单行省略（title 给全文），后面跟最多 2 个标签，
+                  多出来的折成「+N」（悬停能看到漏掉的那几个）。只有其中一样时就只显示那一样。
+                */}
+                {r.note || (r.tags && r.tags.length) ? (
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 4, minWidth: 0, flexWrap: 'nowrap' }}>
+                    {r.note ? (
+                      <span className="muted ellipsis" title={r.note} style={{ flex: '1 1 auto', minWidth: 0 }}>
+                        {r.note}
+                      </span>
+                    ) : null}
+                    {r.tags && r.tags.length ? (
+                      <span
+                        className="role-tags"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: 4, flex: 'none', whiteSpace: 'nowrap' }}
+                      >
+                        {r.tags.slice(0, 2).map((t) => (
+                          <Tag key={t} style={{ margin: 0 }}>
+                            {t}
+                          </Tag>
+                        ))}
+                        {r.tags.length > 2 ? (
+                          <Tag style={{ margin: 0 }} title={'还有：' + r.tags.slice(2).join('、')}>
+                            +{r.tags.length - 2}
+                          </Tag>
+                        ) : null}
+                      </span>
+                    ) : null}
                   </span>
                 ) : (
                   '—'

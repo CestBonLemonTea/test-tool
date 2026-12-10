@@ -21,6 +21,9 @@
  * 6. **Ctrl+Enter 还在**：页面走 useHotkeys（不是 textarea.onKeyDown，避免触发两次），
  *    并且 CodeEditor 不自己再挂一份 keydown。
  * 7. **placeholder 两句文案都还在**（groovy / 非 groovy），且是渲染出来的、不是丢了。
+ * 8. **中文输入法组字能看见拼音**：组字期间 textarea 文字变实色、底色不透明、
+ *    高亮层隐藏、placeholder 不渲染；组字结束恢复透明文字。默认文字必须仍是透明的
+ *    （改成不透明会和高亮层重影）。源级断言，因为 scripts 里没有 DOM 环境。
  *
  * 跑法：npm run test:one -- test-runner-editor.cjs
  */
@@ -160,6 +163,66 @@ check('页面保留 groovy 那句 placeholder', pageSrc.indexOf('右上角「导
 check('页面保留非 groovy 那句 placeholder', /'在这里写代码，Ctrl\+Enter 运行'/.test(pageSrc), 'plain hint lost');
 check('placeholder 真的传进编辑器并渲染', /placeholder=\{/.test(pageSrc) && /!value && placeholder/.test(editorSrc), 'placeholder dropped');
 check('空内容提示用主题色 var(--muted)', /color:\s*'var\(--muted\)'/.test(editorSrc), 'hint color hardcoded');
+
+/* ============================================================
+ * 8. 中文输入法（IME）组字：组字期间要能看见拼音
+ *
+ * 这些是**源级**断言：scripts 里没有 DOM 环境（不跑 jsdom / 不 mount 组件），
+ * 所以只能从源码里读「条件挂在谁身上」。别把它改成运行时断言 —— 那需要新依赖。
+ * ============================================================ */
+{
+  // 三段源码切片：pre 的样式、textarea 的样式、placeholder 的渲染
+  const preBlock = editorSrc.slice(editorSrc.indexOf('const preStyle'), editorSrc.indexOf('const codeStyle'));
+  const taBlock = editorSrc.slice(editorSrc.indexOf('const taStyle'), editorSrc.indexOf('const hintStyle'));
+  const placeholderLine = (editorSrc.match(/\{[^{}]*placeholder[^{}]*\}/g) || []).join(' ');
+
+  check(
+    'codeEditor 有 composing 状态（useState(false) + setComposing）',
+    /const \[composing,\s*setComposing\]\s*=\s*useState\(false\)/.test(editorSrc),
+    'no composing state'
+  );
+  check(
+    'onCompositionStart 指向 setComposing(true)',
+    /onCompositionStart=\{\(\)\s*=>\s*setComposing\(true\)\}/.test(editorSrc),
+    'compositionstart not wired'
+  );
+  check(
+    'onCompositionEnd 指向 setComposing(false)',
+    /onCompositionEnd=\{\(\)\s*=>\s*setComposing\(false\)\}/.test(editorSrc),
+    'compositionend not wired'
+  );
+  check(
+    '组字时 pre 高亮层 visibility 隐藏、结束恢复',
+    /visibility:\s*composing\s*\?\s*'hidden'\s*:\s*'visible'/.test(preBlock),
+    preBlock.slice(0, 160)
+  );
+  check(
+    '组字时 textarea 文字改实色 + 底色不透明（盖住 pre）',
+    /composing\s*\?\s*\{[^}]*color:\s*'var\(--text\)'[^}]*background:\s*'var\(--surface\)'[^}]*\}|composing\s*\?\s*\{[^}]*background:\s*'var\(--surface\)'[^}]*color:\s*'var\(--text\)'[^}]*\}/.test(taBlock),
+    taBlock.slice(0, 200)
+  );
+  check(
+    '组字时不渲染 placeholder（否则和组字串叠一起）',
+    /!\s*value\s*&&\s*placeholder\s*&&\s*!\s*composing/.test(editorSrc),
+    placeholderLine || 'placeholder condition not found'
+  );
+  // 防退化：有人图省事把默认文字改成不透明，就会和高亮层重影
+  check(
+    'textarea 默认仍是 color: transparent',
+    /color:\s*'transparent'/.test(taBlock),
+    'default text no longer transparent'
+  );
+  check(
+    'caretColor 保持 var(--text)（组字逻辑没顺手改掉光标色）',
+    /caretColor:\s*'var\(--text\)'/.test(taBlock),
+    'caret color changed'
+  );
+  check(
+    '注释里写了「组字」或「IME」（防止后人删掉这段理由）',
+    /(?:\/\/+|\*)[^\n]*(?:组字|IME)/.test(editorSrc),
+    'IME rationale comment removed'
+  );
+}
 
 /* ============================================================
  * 收尾

@@ -22,7 +22,7 @@ import { buildCurl, fmtTime, recordToText } from '../utils';
 import JsonTableToggle from './JsonTableToggle';
 import VarsEditor from './VarsEditor';
 import { EnvVarsView, ENV_VARS_FIELD } from '../features/env/siteFields';
-import { envUrlOf } from '../features/env/store';
+import { envUrlOf, useEnv, currentSiteOf, toSiteEnv } from '../features/env/store';
 import MetricsTable from './MetricsTable';
 import ScenePicker from './ScenePicker';
 import AccountsEditor from './AccountsEditor';
@@ -464,6 +464,35 @@ export default function RecordDetail({
   const isSite = conf.key === 'sites';
 
   /**
+   * 当前环境（只给「绑定环境」留空时的那句提示用）。
+   *
+   * 以前留空只显示「留空 = 跟随当前环境」—— 用户还得抬头去右上角确认切到哪套环境了。
+   * 这里订阅全局 store（页头切换器写的也是这份状态），把**此刻解析到的站点名**说出来；
+   * 走 store 的官方入口（useEnv / currentSiteOf / toSiteEnv），不自己读 localStorage ——
+   * 环境快照只该有一个事实源，否则切了环境这里还念旧名字。
+   */
+  const envState = useEnv();
+  const envSite = currentSiteOf(envState);
+  /** 当前站点名；没选环境时是空串 */
+  const currentSiteName = envSite ? toSiteEnv(envSite).name : '';
+
+  /**
+   * 「绑定环境」留空时的说明：说出此刻解析到谁，而不是干巴巴一句「跟随当前环境」。
+   *
+   * 只认 siteId 这一个字段：其它关联字段留空就是真的没填，没有「跟随」语义，
+   * 照旧用各自字段自带的 placeholder（见 renderValue 的空值分支）。
+   */
+  const envFollowHint = (f: any): string =>
+    f && f.key === 'siteId' ? '跟随当前环境（' + (currentSiteName || '还没选环境') + '）' : '';
+
+  /** 单行灰字 + 悬停看全文（站点名太长时按 .ellipsis 截断，不把整行撑开） */
+  const mutedEllipsis = (text: string) => (
+    <span className="muted ellipsis" title={text}>
+      {text}
+    </span>
+  );
+
+  /**
    * 「用这条接口生成代码」→ 代码生成页（S3 / 评审 §4.6）。
    *
    * 两步顺序不能反：先写交接槽、再切页。目标页是「挂载时 take」，
@@ -800,8 +829,14 @@ export default function RecordDetail({
        * 关联类字段空着不是「缺数据」，而是「留空有含义」（v0.81.2）。
        * 「绑定环境」留空 = 跟随当前环境，显示一个破折号等于让人去猜；
        * 所以有 placeholder 就用它当说明 —— 那句本来就是写给用户看的。
+       *
+       * v0.81.x：「跟随当前环境」还不够具体，用户还得抬头看页头切到哪套了 ——
+       * 这里换成「跟随当前环境（生产站）」，把此刻解析到的站点名直接说出来。
+       * 只有「绑定环境」(siteId) 有这个语义，别的关联字段照旧用它自己的 placeholder。
        */
       if (f.type === 'link' && f.placeholder) {
+        const follow = envFollowHint(f);
+        if (follow) return mutedEllipsis(follow);
         return <span className="muted">{String(f.placeholder)}</span>;
       }
       return <span className="muted">—</span>;
@@ -863,6 +898,9 @@ export default function RecordDetail({
          */
         const id = raw === undefined || raw === null ? '' : String(raw).trim();
         if (!id) {
+          // 空白串（只剩空格）也按「没填」处理；提示跟上面那条空值分支保持同一句
+          const follow = envFollowHint(f);
+          if (follow) return mutedEllipsis(follow);
           return <span className="muted">{f.placeholder ? String(f.placeholder) : '—'}</span>;
         }
         return links[id] ? <span>{links[id]}</span> : <span className="muted">（关联记录已删除）</span>;

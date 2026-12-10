@@ -192,12 +192,12 @@ function runRest() {
   check('派生：placeholder 就是这个自动值（用户看得到「不填会是什么」）', withDomain.placeholder === 'https://test.example.com', withDomain.placeholder);
   check('派生：灰字写明「自动：…」', /自动：https:\/\/test\.example\.com/.test(withDomain.derivedNote), withDomain.derivedNote);
   check('派生：留空是否合格 —— 不拦（needsManual=false）', withDomain.needsManual === false, withDomain.needsManual);
-  check('派生：常驻说明是那句「留空 = 按地址的域名自动补」', withDomain.hint === BASE_URL_HINT && /留空 = 按地址的域名自动补/.test(BASE_URL_HINT), withDomain.hint);
-  check('派生：常驻说明提到「只有接口不在同一个域名下才需要手填」', /同一个域名下才需要手填/.test(BASE_URL_HINT), BASE_URL_HINT);
+  check('派生：常驻说明是那句「留空自动补域名」', withDomain.hint === BASE_URL_HINT && /留空自动补域名/.test(BASE_URL_HINT), withDomain.hint);
+  check('派生：常驻说明提到「接口不在同一域名下才需手填」', /接口不在同一域名下才需手填/.test(BASE_URL_HINT), BASE_URL_HINT);
 
   const manual = siteBaseUrlState('https://test.example.com/admin', 'https://api.example.com');
   check('手填：手填优先（source=manual，值取手填）', manual.source === 'manual' && manual.effective === 'https://api.example.com', manual);
-  check('手填：灰字说明清空就回到自动', /清空就回到自动/.test(manual.derivedNote), manual.derivedNote);
+  check('手填：灰字说明清空回到自动', /清空回到自动/.test(manual.derivedNote), manual.derivedNote);
 
   const purePath = siteBaseUrlState('/admin', '');
   check('纯路径：算不出域名（noDomain）', purePath.noDomain === true && purePath.auto === '', purePath);
@@ -218,7 +218,7 @@ function runRest() {
    */
   const emptyUrl = siteBaseUrlState('', '');
   check('空地址：不转必填（那只是还没填，不是填错）', emptyUrl.needsManual === false, emptyUrl);
-  check('空地址：灰字说「地址填好之后自动补」，不是红字说缺域名', /地址填好之后[\s\S]*自动补/.test(emptyUrl.derivedNote), emptyUrl.derivedNote);
+  check('空地址：灰字说「填了地址，这里留空会自动补」，不是红字说缺域名', /填了地址[\s\S]*留空会自动补/.test(emptyUrl.derivedNote), emptyUrl.derivedNote);
   check('空地址：保存不拦（只填名字的站点照样能存）', siteFormBlockers('sites', { url: '', baseUrl: '' }).length === 0, siteFormBlockers('sites', { url: '', baseUrl: '' }));
   check('纯路径仍然必填（规则没被放宽）', siteBaseUrlState('/admin', '').needsManual === true, siteBaseUrlState('/admin', ''));
 
@@ -229,6 +229,29 @@ function runRest() {
   check('表单：根地址字段换成派生行组件（不再是普通输入框）', /conf\.key === 'sites' && f\.key === 'baseUrl'/.test(formSrc) && /SiteBaseUrlField/.test(formSrc), 'not replaced');
   check('表单：地址字段那行灰字已挂上', /siteFieldHint\(conf\.key, f\.key\)/.test(formSrc), 'hint not wired');
   check('表单：保存前跑 siteFormBlockers（纯路径不写空根地址）', /siteFormBlockers\(conf\.key, data\)/.test(formSrc), 'no blocker');
+
+  /*
+   * v0.81.3 评审：警告行 + 常驻说明原来各占一行，加上派生说明就是三行灰字。
+   * 现在必须合并成同一个节点里的两段（警告用内联 span 上色）。
+   * 源级断言：scripts 里没有 DOM 渲染能力，只能钉住结构契约。
+   */
+  const baseUrlSrc = read('src/components/SiteBaseUrlField.tsx');
+  check(
+    '说明行：警告与常驻说明合并成一个节点（不许再各占一行）',
+    (baseUrlSrc.match(/className="site-baseurl-hint"/g) || []).length === 1,
+    'hint node count'
+  );
+  check('说明行：警告以内联 span 出现（不是独立一行）', /<span className="site-baseurl-warn">/.test(baseUrlSrc), 'warn not inline');
+  check(
+    '说明行：不用「；」去接一个已经以句号结尾的警告（会拼出「。；」）',
+    !/st\.warn \+ '；' \+ st\.hint/.test(baseUrlSrc),
+    'bad separator'
+  );
+  check(
+    '说明行：还没填地址时不渲染常驻说明（它与派生说明完全重复）',
+    /st\.source === 'none' \? null/.test(baseUrlSrc),
+    'hint still rendered on empty url'
+  );
 }
 
 /* ============================================================
@@ -329,6 +352,76 @@ function runRest() {
     /hasApiMethod/.test(collCode) && !/conf\.key === 'apis'/.test(collCode),
     'collection key hardcoded again'
   );
+}
+
+/* ============================================================
+ * 6. 两个「环境」列不再撞名 + 根地址分得出「自动 / 手填」（v0.82.0）
+ *
+ * 撞名的代价不是报错，是**用户扫表头时读不懂**：站点列表上「环境开关」
+ * （算不算当前环境）和字段列「环境」（测试/预发/生产）挨着，两边都含「环境」，
+ * 于是「这条站点属于哪个环境」这件事谁也没说清。所以这里守两件事：
+ *   ① 两个表头的可见文字不能再都含「环境」；
+ *   ② 表头必须挂 Tooltip 把「这一列管什么」写下来（文字短了，解释不能少）。
+ * 另外守住「只改列表表头」：shared/collections.js 里字段的 label 还得是「环境」，
+ * 表单/详情/导入导出都还靠它。
+ * ============================================================ */
+{
+  const seg = (key, len) => {
+    const i = listColumnsSrc.indexOf("key: '" + key + "'");
+    return i < 0 ? '' : listColumnsSrc.slice(i, i + (len || 1400));
+  };
+
+  check('表头：站点「算不算环境」那列不再叫「环境开关」', !/环境开关/.test(code(listColumnsSrc)), 'old title came back');
+  const asEnvSeg = seg('envAsEnv');
+  check('表头：改叫「可切换」且不含「环境」两字（与「环境类型」去撞）', /可切换/.test(asEnvSeg) && !/<span>环境/.test(asEnvSeg), asEnvSeg.slice(0, 220));
+  check(
+    '表头：可切换挂 Tooltip，说清「进不进右上角环境下拉」+ 怎么取消/加入',
+    /会不会出现在右上角「当前环境」下拉里/.test(asEnvSeg) && /点「设为环境」可加入/.test(asEnvSeg) && /点标签可取消/.test(asEnvSeg),
+    asEnvSeg.slice(0, 320)
+  );
+  check('表头：Tooltip 包在列 title 的 ReactNode 里（antd 列 title 吃 ReactNode）', /key: 'envAsEnv',[\s\S]{0,160}?title: \(\s*[\s\S]{0,120}?<Tooltip/.test(listColumnsSrc), 'title is not a ReactNode tooltip');
+
+  /*
+   * v0.82.0 复评：一开始把字段列表头改成「环境类型」，1000px 窗口实测那列只有约 60px，
+   * 四字表头直接被截成「环境...」—— 比原来的问题更难看。
+   * 现在改成：字段表头保持「环境」，靠「可切换」这个名字 + 两处 Tooltip 区分语义。
+   * 断言方向也随之改成「不许再出现环境类型这个更长的名字」。
+   */
+  check(
+    '表头：字段列表头保持「环境」（不再改成被截断的「环境类型」）',
+    !/环境类型/.test(code(collSrc)),
+    'list header override came back'
+  );
+  check(
+    '表头：两列去撞靠「可切换」+ Tooltip，不靠加长字段表头',
+    /可切换/.test(listColumnsSrc) && /会不会出现在右上角「当前环境」下拉里/.test(listColumnsSrc),
+    'semantics not disambiguated'
+  );
+  const collDefSrc = read('shared/collections.js');
+  check(
+    '表头：只改列表表头，shared/collections.js 的字段 label 仍是「环境」',
+    /\{\s*key:\s*'env',\s*label:\s*'环境'/.test(collDefSrc),
+    'form label was renamed too'
+  );
+
+  /* 接口记录页的「环境」（绑定站点）列：文字不变，但要有 Tooltip */
+  const boundSeg = seg('envBound');
+  check('接口记录「环境」列：可见文字仍是「环境」（绑定站点，不是环境类型）', /<span>环境<\/span>/.test(boundSeg), boundSeg.slice(0, 220));
+  check('接口记录「环境」列：Tooltip 说清「绑定哪个站点；留空=跟随当前环境」', /留空=跟随右上角当前环境/.test(boundSeg), boundSeg.slice(0, 320));
+
+  /* 根地址列：手填 vs 派生 */
+  const baseSeg = seg('envBaseUrl', 3000);
+  const baseCode = code(baseSeg);
+  check('根地址：派生判定只认 shared 的 siteBaseUrlSourceOf', /siteBaseUrlSourceOf\(row\)/.test(baseCode), 'not using shared judge');
+  check('根地址：前端不再自己拼 origin（mod 就分叉两套拼法）', !/originOf|new URL\(/.test(baseCode), 'own origin parsing came back');
+  check('根地址：派生的值弱化为灰字并加「自动」后缀', /className="muted"/.test(baseSeg) && /<span className="muted">自动<\/span>/.test(baseSeg), 'no auto suffix');
+  check('根地址：Tooltip 写清「留空 = 按地址域名自动补」', /留空 = 按地址域名自动补/.test(baseSeg), 'no hint');
+
+  /* 判定函数本身（行为级，不只盯字符串） */
+  const { siteBaseUrlSourceOf } = require(path.join(ROOT, 'shared', 'envResolve.js'));
+  check('根地址来源：手填 → manual', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: 'https://b.com' } }) === 'manual', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: 'https://b.com' } }));
+  check('根地址来源：留空 + 地址有域名 → auto', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: '' } }) === 'auto', siteBaseUrlSourceOf({ data: { url: 'https://a.com/x', baseUrl: '' } }));
+  check('根地址来源：地址是纯路径 → none（派生不出来，别谎称自动）', siteBaseUrlSourceOf({ data: { url: '/admin', baseUrl: '' } }) === 'none', siteBaseUrlSourceOf({ data: { url: '/admin', baseUrl: '' } }));
 }
 
 /* ---------- 汇总 ---------- */

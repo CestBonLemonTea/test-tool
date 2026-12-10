@@ -1458,6 +1458,24 @@ export default function CollectionPage({
     if (key === 'kind') return 1.2;
     return FIELD_WEIGHT[key] || 1;
   };
+  /**
+   * 列表表头文案（v0.82.0）。
+   *
+   * 站点列表上「环境」这个字段（测试/预发/生产）紧挨着「可切换」（算不算当前环境），
+   * 两个表头都带「环境」两个字，扫一眼分不清谁是谁，所以这里把字段列表头改叫
+   * 「环境类型」并挂一句 Tooltip。
+   *
+   * 只改**列表表头**：shared/collections.js 里字段的 label 不动 ——
+   * 表单、详情、导入导出的提示都还叫「环境」，改一处会把整套文案拖下水。
+   */
+  /*
+    列表表头文案（v0.82.0）。
+    站点列表里「环境」字段（测试/预发/生产）和「可切换」（算不算当前环境）曾经都带
+    「环境」两个字，扫一眼分不清 —— 已把开关那列改叫「可切换」（见 features/env/listColumns.tsx）。
+    这里**不再**把字段列表头改成「环境类型」：1000px 窗口下那列只有约 60px，
+    四字表头会被截成「环境...」，比原来的问题更难看。字段表头保持「环境」，
+    语义靠「可切换 + Tooltip」区分。
+  */
   const listMeta = envListFields
     .map((key: string) => ({
       key,
@@ -1804,7 +1822,12 @@ export default function CollectionPage({
                 fontSize: 11,
                 marginInlineEnd: 0,
                 maxWidth: 120,
-                flex: '0 1 auto',
+                /*
+                  不收缩（v0.82.0）：这里原来是 0 1 auto，名称一长标签就被压成「支…」——
+                  一个只剩首字的标签既读不出内容，也不比直接省略信息量多。
+                  现在标签保住完整宽度（最长 120px，超出自己省略），让名称 `.t` 去让位。
+                */
+                flex: '0 0 auto',
                 overflow: 'hidden',
                 textOverflow: 'ellipsis',
                 whiteSpace: 'nowrap'
@@ -2632,14 +2655,13 @@ export default function CollectionPage({
         ) : ioIntro === 'export' ? (
           <div>
             <div>
-              把「{conf.name}」的 <b>{slot.total} 条</b>记录导出成 JSON 文件。
+              把「{conf.name}」的 <b>{slot.total} 条</b>记录导出成 JSON 文件 —— 只读，不改任何记录。
             </div>
             <ul className="io-intro-list">
-              <li>含数据、标签、收藏状态</li>
+              <li>含数据、标签、收藏状态；走主进程全量导出，和界面只载入了多少无关</li>
               <li>
                 <b>不含密码明文</b>；要带密码请去「设置 → 数据与备份 → 导出含密码」（那里有二次确认）
               </li>
-              <li>导出走主进程全量，和「界面只载入了一部分」无关</li>
               <li>存到桌面，文件名带集合名和日期</li>
             </ul>
           </div>

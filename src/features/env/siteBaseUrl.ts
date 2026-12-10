@@ -12,8 +12,11 @@
  */
 import { originOf, siteBaseUrlOf } from '../../../shared/envResolve';
 
+/** 只有「接口不在同一域名下」这条例外需要一直摆在界面上 */
+export const BASE_URL_EXCEPTION_HINT = '接口不在同一域名下才需手填。';
+
 /** 根地址框下方那条常驻说明（只有接口不在同一个域名下才需要手填） */
-export const BASE_URL_HINT = '留空 = 按地址的域名自动补；只有接口不在同一个域名下才需要手填。';
+export const BASE_URL_HINT = '留空自动补域名；' + BASE_URL_EXCEPTION_HINT;
 
 /** 「地址」框下方的说明：这个框既收完整 URL 又收纯路径，不说清就是混乱源 */
 export const URL_FIELD_HINT = '填完整地址或路径，例如 https://test.example.com/admin 或 /admin';
@@ -22,7 +25,7 @@ export const URL_FIELD_HINT = '填完整地址或路径，例如 https://test.ex
 export const NO_DOMAIN_HINT = '地址里没有域名，根地址得自己填。';
 
 /** 手填了不带协议的值（`test.com`）—— 它不会自动补协议，会原样拼进接口地址 */
-export const LOOKS_WRONG_HINT = '看着不像完整地址（少了 http:// 或 https://），会原样拼进接口地址。';
+export const LOOKS_WRONG_HINT = '少了 http:// 或 https://，会原样拼进接口地址。';
 
 const ABSOLUTE_RE = /^https?:\/\//i;
 
@@ -65,17 +68,18 @@ export function siteBaseUrlState(url: string, baseUrl: string): SiteBaseUrlState
   let derivedNote = '';
   if (manual) {
     derivedNote = noDomain
-      ? '已手填，就按这个拼接口地址（地址里没有域名，所以不会自动补）'
-      : '已手填，以这里为准；清空就回到自动（' + auto + '）';
+      ? '按你填的拼；地址里没域名，不会自动补'
+      : '以你填的为准；清空回到自动（' + auto + '）';
   } else if (auto) {
-    derivedNote = '自动：' + auto + '（留空就用它，改了地址这里会跟着变）';
+    /* 「留空就用它、改了会跟着变」这层意思已经并进常驻说明（BASE_URL_HINT），这里只报值 */
+    derivedNote = '自动：' + auto;
   } else if (urlEmpty) {
     /*
      * 地址一个字都还没填 —— 这不是「填错了」，是「还没开始」。
      * 这种中间态不能判红：新建站点先填名字、地址稍后补是正常流程
      * （只填名字就点保存的冒烟用例一直是这么走的），弹红只会让人觉得表单在无理取闹。
      */
-    derivedNote = '地址填好之后，这里留空就会自动补上域名';
+    derivedNote = '填了地址，这里留空会自动补';
   } else {
     derivedNote = NO_DOMAIN_HINT;
   }
