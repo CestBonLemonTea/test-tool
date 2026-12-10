@@ -1198,9 +1198,19 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
       sf.dropEmptyEnvVars(JSON.stringify([{ name: '', value: 'x', secret: true }]))
     );
     check(
-      'v0.82.1：解析不出行的老格式原样返回，不许顺手清空用户的变量表',
-      sf.dropEmptyEnvVars('a=1\nb=2') === 'a=1\nb=2',
+      'v0.82.2：KEY=VALUE 文本现在读得出来了（v0.82.1 之前那个分支是死的）',
+      JSON.stringify(rowsOf('a=1\nb=2')) === JSON.stringify([{ key: 'a', value: '1' }, { key: 'b', value: '2' }]),
       sf.dropEmptyEnvVars('a=1\nb=2')
+    );
+    check(
+      'v0.82.2：文本保存时归一成 JSON（形状统一，不再把文本原样回写）',
+      sf.dropEmptyEnvVars('a=1\nb=2') === JSON.stringify([{ key: 'a', value: '1' }, { key: 'b', value: '2' }]),
+      sf.dropEmptyEnvVars('a=1\nb=2')
+    );
+    check(
+      'v0.82.2：一段根本不含 = 的字符串仍然原样保留（谁也认不出，不能替人清空）',
+      sf.dropEmptyEnvVars('这是一段谁也看不懂的备注') === '这是一段谁也看不懂的备注',
+      sf.dropEmptyEnvVars('这是一段谁也看不懂的备注')
     );
     check('v0.82.1：传 undefined / null 不抛', (() => {
       try {
@@ -1211,6 +1221,42 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
         return false;
       }
     })(), 'throws on empty');
+
+    /* v0.82.2 探针：文本形状的边界（规则在 shared/envResolve.parseKeyValueText，这里验界面读出来的样子） */
+    const rowsOfRaw = (raw) => sf.parseEnvVars(raw).rows;
+    check(
+      'v0.82.2：# 注释行与空行跳过，值里再有 = 保留',
+      JSON.stringify(rowsOfRaw('# 说明\n\ntoken=a=b\n\n')) === JSON.stringify([{ key: 'token', value: 'a=b', secret: false }]),
+      JSON.stringify(rowsOfRaw('# 说明\n\ntoken=a=b\n\n'))
+    );
+    check(
+      'v0.82.2：= 在行首（名字为空）的行丢掉',
+      rowsOfRaw('=v\nk=1').length === 1,
+      JSON.stringify(rowsOfRaw('=v\nk=1'))
+    );
+    check(
+      'v0.82.2：文本形状 asString=true —— 存回去还是字符串，不会突然变成数组',
+      sf.parseEnvVars('k=1').asString === true,
+      String(sf.parseEnvVars('k=1').asString)
+    );
+    check(
+      'v0.82.2：JSON 数组文本仍走结构化分支（secret 标记不能丢）',
+      JSON.stringify(rowsOfRaw('[{"key":"t","value":"1","secret":true}]')) ===
+        JSON.stringify([{ key: 't', value: '1', secret: true }]),
+      JSON.stringify(rowsOfRaw('[{"key":"t","value":"1","secret":true}]'))
+    );
+
+    const sfSrc = fs.readFileSync(path.join(ROOT, 'src', 'features', 'env', 'siteFields.tsx'), 'utf8');
+    check(
+      'v0.82.2：编辑器有「粘贴导入」入口，且解析用的是 shared 那一份（不自己再写一遍）',
+      /粘贴导入/.test(sfSrc) && /import\s*\{[^}]*parseKeyValueText[^}]*\}\s*from\s*'\.\.\/\.\.\/\.\.\/shared\/envResolve'/.test(sfSrc),
+      'paste entry or shared parser missing'
+    );
+    check(
+      'v0.82.2：导入重名跳过、不静默覆盖已有值',
+      /taken\.has\(p\.key\)/.test(sfSrc) && /跳过/.test(sfSrc),
+      'no duplicate skip'
+    );
 
     const formSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'RecordForm.tsx'), 'utf8');
     check('v0.82.1：保存路径确实套用了 dropEmptyEnvVars', /dropEmptyEnvVars\(/.test(formSrc), 'not wired into save');

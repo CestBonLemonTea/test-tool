@@ -386,6 +386,39 @@ const VAR_MAX_COUNT = 200;
 const VAR_KEY_RE = /^[A-Za-z_][A-Za-z0-9_.\-]*$/;
 
 /**
+ * 「KEY=VALUE」纯文本 → `[{key, value}]`（一行一条）。
+ *
+ * 为什么单拎出来一份：这条形状**两处都要认** —— 界面的环境变量编辑器
+ * （src/features/env/siteFields.tsx 的 parseEnvVars）和生成器（下面的 parseEnvVariables）。
+ * 各写一份必然分叉：v0.81.0 交付时界面那份的文本分支就写坏了（`list` 永远不为 null，
+ * `if (list == null)` 走不进去），于是「手填 KEY=VALUE」的老记录在界面上显示成 0 行、
+ * 生成时替换成 0 个变量。
+ *
+ * 规则（两侧同一套）：
+ *   - 一行一条，第一个 `=` 之前是名字、之后**整段**是值（值里再有 `=` 也保留）；
+ *   - 空行、`#` 开头的行跳过；
+ *   - 没有 `=`、或 `=` 在行首（名字为空）的行跳过；
+ *   - 名字/值两端空白去掉。
+ *
+ * **不校验变量名合法性**：那是各自调用方的策略 —— 界面允许任意名字（用户可能先写
+ * 中文备注），生成器另有 VAR_KEY_RE 收口。放这里会把「界面能填、生成时消失」的
+ * 不一致藏起来。
+ */
+function parseKeyValueText(text) {
+  const out = [];
+  for (const line of String(text == null ? '' : text).split(/\r?\n/)) {
+    const s = line.trim();
+    if (!s || s.charAt(0) === '#') continue;
+    const i = s.indexOf('=');
+    if (i <= 0) continue;
+    const key = s.slice(0, i).trim();
+    if (!key) continue;
+    out.push({ key, value: s.slice(i + 1).trim() });
+  }
+  return out;
+}
+
+/**
  * 环境变量表归一化 → `[{key, value, secret}]`。
  *
  * 站点记录里的 `variables` 是 **JSON 字符串**（这是界面存盘的形状），
@@ -403,7 +436,9 @@ function parseEnvVariables(raw) {
     try {
       arr = JSON.parse(s);
     } catch (e) {
-      return [];
+      /* 不是 JSON → 按 KEY=VALUE 纯文本读（手填的老记录 / 直接粘贴进来的那一段）。
+         解出来是空数组也无所谓：下面 Array.isArray 分支会原样空手返回。 */
+      arr = parseKeyValueText(s);
     }
   }
 
@@ -626,6 +661,8 @@ module.exports = {
   /* v0.82.0：环境变量 → 生成代码。取值顺序（绑定环境 → 当前环境 → 没有）由
      调用方（electron/ipc/ipc-codegen.js）决定，这里只做「给我一张变量表，替换文本」。 */
   parseEnvVariables,
+  /* 界面与生成器共用的「KEY=VALUE 纯文本」解析（见函数注释：分两份写必分叉） */
+  parseKeyValueText,
   siteVariables,
   envSecretExpr,
   substituteEnvVars,

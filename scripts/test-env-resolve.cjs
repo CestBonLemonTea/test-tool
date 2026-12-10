@@ -28,6 +28,7 @@ const {
  */
 const {
   parseEnvVariables,
+  parseKeyValueText,
   siteVariables,
   envSecretExpr,
   substituteEnvVars,
@@ -424,6 +425,47 @@ check('siteVariables：{id,data:{variables}} 包装形状', siteVariables({ id: 
 check('siteVariables：裸字段形状', siteVariables({ variables: '[{"key":"a","value":"2"}]' })[0].value === '2');
 check('siteVariables：站点没填变量 → 空表', eq(siteVariables({ data: {} }), []));
 check('siteVariables：null 也不抛', eq(siteVariables(null), []));
+
+/* ============================================================
+ * 9.5 v0.82.2：KEY=VALUE 纯文本（界面与生成器共用 parseKeyValueText）
+ *
+ * 为什么这条重要：v0.81.0 交付时界面那份的文本分支是死代码（`list` 永不为 null），
+ * 富文本记录在界面上显示 0 行、生成时替换成 0 个变量 —— 两头都「看起来正常」。
+ * 现在解析只此一份，两个调用方各自的策略（界面不过滤名字、生成器有 VAR_KEY_RE）分开测。
+ ============================================================ */
+check(
+  'parseKeyValueText：一行一条，第一个 = 之前是名字、之后整段是值',
+  JSON.stringify(parseKeyValueText('token=a=b')) === JSON.stringify([{ key: 'token', value: 'a=b' }]),
+  JSON.stringify(parseKeyValueText('token=a=b'))
+);
+check(
+  'parseKeyValueText：# 注释 / 空行 / 名字为空 / 没有 = 的行都跳过',
+  JSON.stringify(parseKeyValueText('# 说明\n\n=v\nnoequals\n  k  =  v  ')) === JSON.stringify([{ key: 'k', value: 'v' }]),
+  JSON.stringify(parseKeyValueText('# 说明\n\n=v\nnoequals\n  k  =  v  '))
+);
+check('parseKeyValueText：空输入 → 空表（不抛）', eq(parseKeyValueText(null), []) && eq(parseKeyValueText(''), []));
+check(
+  'parseEnvVariables：纯文本记录现在读得出来（这条以前返回空数组）',
+  JSON.stringify(parseEnvVariables('token=abc\ntenant=1001')) ===
+    JSON.stringify([
+      { key: 'token', value: 'abc', secret: false },
+      { key: 'tenant', value: '1001', secret: false }
+    ]),
+  JSON.stringify(parseEnvVariables('token=abc\ntenant=1001'))
+);
+check(
+  'parseEnvVariables：文本里的变量名仍按 VAR_KEY_RE 收口（界面能填中文名，生成时不算变量）',
+  parseEnvVariables('中文名=1\nok_name=2').length === 1,
+  JSON.stringify(parseEnvVariables('中文名=1\nok_name=2'))
+);
+check(
+  'parseEnvVariables：JSON 形状优先级不变（是 JSON 就按 JSON 读，别把 JSON 当文本切）',
+  parseEnvVariables('{"token":"abc"}')[0].value === 'abc'
+);
+check(
+  'parseEnvVariables：坏 JSON 落文本分支也不炸（没有 = 就是空表）',
+  eq(parseEnvVariables('[{"key":"a"'), [])
+);
 
 /* ============================================================
  * 10. envSecretExpr：密钥变量「读配置」的写法

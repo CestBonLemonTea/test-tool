@@ -1,6 +1,7 @@
-import React, { useMemo } from 'react';
-import { Input, Button, Checkbox, Tooltip } from 'antd';
-import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
+import React, { useMemo, useState } from 'react';
+import { Input, Button, Checkbox, Tooltip, Modal, message } from 'antd';
+import { PlusOutlined, DeleteOutlined, ImportOutlined } from '@ant-design/icons';
+import { parseKeyValueText } from '../../../shared/envResolve';
 
 /**
  * 「网站管理」记录上的两个环境字段（v0.81.0）的**渲染**部分：
@@ -40,30 +41,33 @@ export type ParsedVars = { rows: EnvVarRow[]; asString: boolean };
 
 /** 把记录里的 variables 读成可编辑的行（永不抛异常） */
 export function parseEnvVars(raw: any): ParsedVars {
+  const asString = typeof raw === 'string';
   let list: any = raw;
-  let asString = false;
 
-  if (typeof raw === 'string') {
-    asString = true;
-    const text = raw.trim();
+  if (asString) {
+    const text = String(raw).trim();
     if (!text) return { rows: [], asString };
-    if (text.startsWith('[') || text.startsWith('{')) {
+
+    /* 看着像 JSON（数组 / 对象）就先按 JSON 读；读不出来落文本分支，
+       而不是像 v0.81.0 那样「read 不出就当没有」—— 那时 `list` 从来不会变成 null，
+       `if (list == null)` 是个永远进不去的死分支，纯文本记录在界面上显示成 0 行。 */
+    if (text.charAt(0) === '[' || text.charAt(0) === '{') {
       try {
         list = JSON.parse(text);
       } catch (_e) {
-        list = null;
+        list = undefined;
       }
+    } else {
+      list = undefined;
     }
-    if (list == null) {
-      // KEY=VALUE 文本格式，一行一条
-      const rows: EnvVarRow[] = [];
-      for (const line of text.split(/\r?\n/)) {
-        const s = line.trim();
-        if (!s || s.startsWith('#')) continue;
-        const i = s.indexOf('=');
-        if (i <= 0) continue;
-        rows.push({ key: s.slice(0, i).trim(), value: s.slice(i + 1).trim(), secret: false });
-      }
+
+    if (list === undefined) {
+      // KEY=VALUE 文本格式，一行一条（规则与生成器共用 shared/envResolve 那一份）
+      const rows: EnvVarRow[] = parseKeyValueText(text).map((r) => ({
+        key: r.key,
+        value: r.value,
+        secret: false
+      }));
       return { rows, asString };
     }
   }
@@ -129,9 +133,9 @@ export function dropEmptyEnvVars(raw: any): any {
     /**
      * 兜底：一行都没解析出来、但原值是一段非空字符串时**原样保留**。
      *
-     * 为什么不一概返回 ''：parseEnvVars 目前对「手填 KEY=VALUE 纯文本」这条
-     * 老形状解析不出行（它里面那个分支实际上走不到，见 parseEnvVars），
-     * 如果这里直接清空，用户一条老的纯文本变量表就会在保存时被静默抹掉。
+     * 什么时候会走到：v0.82.2 之前 parseEnvVars 的文本分支是死的（见那里的注释），
+     * 现在纯文本能读出来了，所以这条只剩「一段根本不含 `=` 的字符串」会命中 ——
+     * 那种形状谁也不认识，看不清就不要替人清空。
      * 清理只对**解析得出来的、确实没有名字**的行负责；看不懂的形状不归它管。
      */
     if (!rows.length && typeof raw === 'string' && raw.trim()) return raw;
@@ -156,12 +160,48 @@ type EditorProps = {
 
 export function EnvVarsEditor({ value, onChange }: EditorProps) {
   const { rows, asString } = useMemo(() => parseEnvVars(value), [value]);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteText, setPasteText] = useState('');
 
   const update = (next: EnvVarRow[]) => onChange(serializeEnvVars(next, asString));
   const setCell = (i: number, patch: Partial<EnvVarRow>) => {
     const next = rows.slice();
     next[i] = Object.assign({}, next[i], patch);
     update(next);
+  };
+
+  /**
+   * 粘贴导入：解析规则就是 parseKeyValueText 那一份（和生成器同一个函数）。
+   *
+   * 三条取舍：
+   *   - **重名跳过、不覆盖**：覆盖是静默改值，用户看不出哪条被动了；跳过至少有回执说清数量。
+   *   - **追加，不清空已有**：导入是「再补几条」这个动作，要清空就自己删行。
+   *   - **密钥标记带不进来**：文本形状里没有「这是密钥」这一位，所以导入后一律 false，
+   *     提示里明说「密钥请导入后自己勾」，不猜。
+   */
+  const importPaste = () => {
+    const parsed = parseKeyValueText(pasteText);
+    if (!parsed.length) {
+      message.error('这段里没认出变量：一行一个 KEY=VALUE，# 开头的行会被跳过');
+      return;
+    }
+    const taken = new Set(rows.map((r) => r.key));
+    const added: EnvVarRow[] = [];
+    let skipped = 0;
+    parsed.forEach((p) => {
+      if (taken.has(p.key)) {
+        skipped += 1;
+        return;
+      }
+      taken.add(p.key);
+      added.push({ key: p.key, value: p.value, secret: false });
+    });
+    if (added.length) update(rows.concat(added));
+    setPasteOpen(false);
+    setPasteText('');
+    message.success(
+      skipped ? '导入 ' + added.length + ' 个变量，跳过 ' + skipped + ' 个重名' : '导入 ' + added.length + ' 个变量'
+    );
   };
 
   return (
@@ -219,7 +259,9 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
           </tbody>
         </table>
       ) : (
-        <div className="muted env-vars-empty">还没有变量。点下面「添加变量」，加 token、租户号这类跟着环境走的键值。</div>
+        <div className="muted env-vars-empty">
+          还没有变量。点下面「添加变量」，加 token、租户号这类跟着环境走的键值；手里已经有一段 <code>KEY=VALUE</code> 就点「粘贴导入」。
+        </div>
       )}
       <Button
         size="small"
@@ -229,6 +271,38 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
       >
         添加变量
       </Button>
+      <Button size="small" type="link" icon={<ImportOutlined />} className="env-vars-paste" onClick={() => setPasteOpen(true)}>
+        粘贴导入
+      </Button>
+
+      <Modal
+        title="粘贴导入变量"
+        open={pasteOpen}
+        okText="导入"
+        cancelText="取消"
+        onOk={importPaste}
+        onCancel={() => {
+          setPasteOpen(false);
+          setPasteText('');
+        }}
+        destroyOnClose
+      >
+        <p className="muted" style={{ marginTop: 0 }}>
+          一行一个 <code>KEY=VALUE</code>：第一个 <code>=</code> 之前是变量名，之后整段是值（值里再有 <code>=</code> 也保留）。
+          <code>#</code> 开头的行当注释跳过。重名的会跳过，不覆盖已有的。
+        </p>
+        <Input.TextArea
+          rows={8}
+          className="mono"
+          value={pasteText}
+          onChange={(e) => setPasteText(e.target.value)}
+          placeholder={'token=abc123\nhost=https://api.example.com\ntenant=1001'}
+          aria-label="粘贴 KEY=VALUE 变量表"
+        />
+        <p className="muted" style={{ marginBottom: 0 }}>
+          文本里没有「密钥」这一位 —— 密码类变量导入后自己勾「密钥」那一列，别把明文留在库里。
+        </p>
+      </Modal>
     </div>
   );
 }
