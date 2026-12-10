@@ -309,10 +309,19 @@ export default function BricksPanel(props: Props) {
 
   /** 「流程模板」集合里的记录（没传给就当空表，下拉显示「还没有」） */
   const flowList = Array.isArray(flows) ? flows : [];
+  /**
+   * v0.82.5：没有步骤的模板标「空」。
+   *
+   * 流程模板页可以「新建」一条只有名字的记录 —— 步骤和 POM 配置是积木区写的快照，
+   * 手动建出来的那条载入后什么也不会发生（loadFlow 里会提示「没有能用的步骤」）。
+   * 与其让人点一下才知道，不如在下拉里就写清楚。
+   */
   const flowOptions = flowList.map((f: any) => {
     const d = (f && f.data) || {};
     const label = String(d.name || (f && f.title) || '').trim() || '(未命名流程)';
-    return { value: f.id, label: d.pageName ? label + ' · ' + d.pageName : label };
+    const steps = parseFlowSteps(d.steps).length;
+    const tail = !steps ? ' · 空（无步骤）' : d.pageName ? ' · ' + d.pageName : '';
+    return { value: f.id, label: label + tail };
   });
 
   const notify = (message: string, level?: 'success' | 'warning' | 'error') => {

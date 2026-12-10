@@ -491,6 +491,8 @@ function generateSteps(o) {
     frameVar: null,
     /** v0.76.2：出现过 frameLocator → Java 要 import FrameLocator */
     usesFrame: false,
+    /** v0.82.5：「切进 iframe」是第几步 —— 用来发现「进了就出、中间没步骤」的死代码 */
+    frameEnterStep: 0,
     /** 当前第几步（1 开始）：注释前缀用得到 */
     stepNo: 0,
     /** 同一句话只提示一次（同一个元素重复 3 次不必刷 3 遍） */
@@ -557,6 +559,20 @@ function generateSteps(o) {
     if (action.id === 'frame-enter') {
       const nm = String(params.name === undefined || params.name === null ? '' : params.name).trim() || 'frame';
       const varName = lang === 'python' ? 'self.' + nm : nm;
+      /*
+       * v0.82.5：iframe 定位填成纯数字（用户抄了元素 id「2444」）时生成的
+       * `page.frameLocator("2444")` 在浏览器里永远找不到 —— CSS 选择器里
+       * 光秃秃的数字不匹配任何元素，id 必须写 `#2444`。不静默放过。
+       */
+      const sel = String(params.selector === undefined || params.selector === null ? '' : params.selector).trim();
+      if (/^\d+$/.test(sel)) {
+        const msg =
+          '「切进 iframe」的定位「' + sel + '」是纯数字，像是元素 id：iframe 的 CSS 选择器要写成 #' + sel;
+        if (!ctx.warned.has(msg)) {
+          ctx.warned.add(msg);
+          warnings.push(msg);
+        }
+      }
       if (ctx.frameVar) {
         const msg = '又在 iframe 里切了一层 iframe：套娃只记最后一层，前面那层要自己补 frameLocator';
         if (!ctx.warned.has(msg)) {
@@ -566,6 +582,7 @@ function generateSteps(o) {
       }
       ctx.frameVar = varName;
       ctx.usesFrame = true;
+      ctx.frameEnterStep = ctx.stepNo + 1;
     } else if (action.id === 'frame-exit') {
       /*
        * 退出本身不再生成运行代码（见 uiActions.js 里 frame-exit 的注释），
@@ -578,8 +595,24 @@ function generateSteps(o) {
           ctx.warned.add(msg);
           warnings.push(msg);
         }
+      } else if (ctx.frameEnterStep === ctx.stepNo) {
+        /*
+         * v0.82.5：进了就出、中间一步都没有 ——
+         *   FrameLocator frame = page.frameLocator("...");
+         *   // 退出 iframe
+         * 声明出来的 frame 从头到尾没被用过（Java 报「未使用的变量」），
+         * 这两步对生成的代码没有任何作用。这就是用户看到「退出 iframe 的代码有问题」
+         * 时最常见的那种流程：他本想在里面操作，忘了加步骤。
+         */
+        const msg =
+          '「切进 iframe」之后没有任何步骤就「退出 iframe」：生成的 FrameLocator 是死代码（Java 会报未使用变量），这两步可以直接删掉，或者把要做的操作放进中间';
+        if (!ctx.warned.has(msg)) {
+          ctx.warned.add(msg);
+          warnings.push(msg);
+        }
       }
       ctx.frameVar = null;
+      ctx.frameEnterStep = 0;
     }
 
     // 模板里还有没被 params 覆盖的 %key%（拼写错误在这里现形）

@@ -172,6 +172,57 @@ const near = (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 2 : tol);
   check('名称格容器：行间距收紧到 2px（两行不散开）', /row-gap:\s*2px/.test(block), block.trim());
 }
 
+/* ---------- 10. 整页高度契约（v0.82.4） ----------
+ *
+ * 病根（真机上复现过）：main 里除了页面本体，上面还坐着一个 .env-bar（当前环境条）。
+ * 页面本体统一 height:100%，而 100% 相对 main 的内容盒 —— 它不知道环境条已经吃掉
+ * 40px，于是每个页面的底边都比可视区低 40px：脚本生成的「生成预览」、代码生成的
+ * 动作栏、列表页的状态栏全被切掉一半。
+ *
+ * 修法：main 改竖向 flex，环境条按自身高度、页面本体吃剩余高度。
+ * 这里按「契约」断言四件事，少任何一条 40px 的缺口就回来：
+ *   ① main 是竖向 flex（否则子项不吃剩余高度）；
+ *   ② 环境条不许被压扁（flex 0 0 auto）；
+ *   ③ 页面本体 flex-basis 必须是 0（写成 auto 就退回「内容高」，缺口回来）；
+ *   ④ 页面本体 min-height 必须是 0（否则内容高的页面撑破 main，轴距又对上 40px）。
+ *
+ * 另两条是「滚动区提示」的形态约束（用户点名要的同款配置）：
+ *   · 脚本生成动作栏上沿有渐隐（纯装饰，不许挡点击）；
+ *   · 弹窗正文有滚动阴影（local/scroll 两层附着，滚到顶/底自动消失）。
+ */
+{
+  const fs = require('fs');
+  const css = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  const rule = (sel) => {
+    const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\s+/g, '\\s+');
+    const re = new RegExp('(?:^|\\n)\\s*' + esc + '\\s*\\{([^}]*)\\}', 'g');
+    let body = '';
+    let m;
+    while ((m = re.exec(css))) body = m[1];
+    return String(body).replace(/\/\*[\s\S]*?\*\//g, '');
+  };
+
+  const main = rule('.main');
+  check('main：竖向 flex（页面本体按剩余高度分配）', /display:\s*flex/.test(main) && /flex-direction:\s*column/.test(main), main.trim().slice(0, 80));
+  check('main：保留内边距令牌（16/20/12）', /padding:\s*var\(--sp-4\)\s+var\(--sp-5\)\s+var\(--sp-3\)/.test(main), main.trim().slice(0, 80));
+
+  const envBar = rule('.main > .env-bar');
+  check('环境条：按自身高度，不许被压扁', /flex:\s*0\s+0\s+auto/.test(envBar), envBar.trim());
+
+  const page = rule('.main > div:not(.env-bar)');
+  check('页面本体：flex-basis 为 0（不能用 auto/100%）', /flex:\s*1\s+1\s+0%/.test(page), page.trim());
+  check('页面本体：min-height 为 0（长页面靠 main 自己滚，不撑破）', /min-height:\s*0/.test(page), page.trim());
+
+  const before = rule('.scriptgen-actions::before');
+  check('脚本生成动作栏：上沿渐隐存在', /linear-gradient/.test(before), before.trim());
+  check('脚本生成动作栏：渐隐不挡点击', /pointer-events:\s*none/.test(before), before.trim());
+
+  const modalBody = rule('.ant-modal-body');
+  check('弹窗正文：滚动阴影四层', (modalBody.match(/linear-gradient|radial-gradient/g) || []).length >= 4, modalBody.trim().slice(0, 60));
+  check('弹窗正文：阴影随内容滚（local + scroll 两层附着）', /background-attachment:\s*local,\s*local,\s*scroll,\s*scroll/.test(modalBody), modalBody.trim().slice(0, 60));
+  check('弹窗正文：限高仍在（100vh - 220px）', /max-height:\s*calc\(100vh\s*-\s*220px\)/.test(modalBody), modalBody.trim().slice(0, 60));
+}
+
 /* ---------- 汇总 ---------- */
 const failed = results.filter((r) => !r.ok);
 console.log('===== 列表列宽分配测试 =====');

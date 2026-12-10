@@ -1087,6 +1087,33 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
   check('页面下拉 placeholder 提示选页面', !!pageSelect && /选一个页面/.test(pageSelect.props.placeholder), pageSelect && pageSelect.props.placeholder);
 
   /**
+   * v0.82.5：手动新建的空模板要在「载入流程」下拉里标出来。
+   *
+   * 流程模板页允许新建一条只有名字的记录（步骤/POM 是积木区写的快照），
+   * 载入它什么也不会发生 —— 点进去才知道太费事，下拉里直接写「空（无步骤）」。
+   */
+  const flowRecords = [
+    { id: 'f1', data: { name: '空流程' } },
+    { id: 'f2', data: { name: '有步骤', pageName: '登录页', steps: '[]' } },
+    { id: 'f3', data: { name: '真流程', pageName: '登录页', steps: JSON.stringify([{ actionId: 'goto', params: { url: 'https://a.com' } }]) } }
+  ];
+  const panelFlows = rt2.render(bp, Object.assign({}, props, { flows: flowRecords }));
+  const flowSelect = collect(panelFlows).find(
+    (n) => n.type === rt2.antd.Select && n.props.options && n.props.options.some((o) => String(o && o.label).indexOf('空流程') >= 0)
+  );
+  check(
+    '空模板（无 steps）在下拉里标「空（无步骤）」',
+    !!flowSelect && flowSelect.props.options.some((o) => String(o.label).indexOf('空（无步骤）') >= 0),
+    flowSelect && flowSelect.props.options
+  );
+  check(
+    '负向对照：有步骤的模板不标空，仍显示页面名',
+    !!flowSelect &&
+      flowSelect.props.options.some((o) => String(o.label).indexOf('真流程') >= 0 && String(o.label).indexOf('登录页') >= 0),
+    flowSelect && flowSelect.props.options
+  );
+
+  /**
    * v0.62：生成结果默认是**高亮块**（和 POJO / 接口那些代码块一致），
    * 点「编辑」才切成 textarea 手改 —— 所以这里验的是「有代码区」，
    * 「有编辑入口」放到加完步骤之后再验（没代码时那个按钮本来就不出现）。
@@ -1715,6 +1742,43 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
     '异常：没切进 iframe 就退出 → 给警告',
     (exitNoEnter.warnings || []).some((w) => w.indexOf('没有「切进 iframe」') >= 0),
     exitNoEnter.warnings
+  );
+
+  /**
+   * v0.82.5：两个「生成出来是废代码」的真实场景（用户拿积木拼出来过）。
+   *
+   *   1. 切进之后一步都没做就退出 —— `FrameLocator frame = ...` 声明出来从没被用过，
+   *      Java 报「未使用的变量」，这两步对代码零作用；
+   *   2. iframe 定位填成元素 id「2444」—— 生成 `page.frameLocator("2444")`，
+   *      纯数字在 CSS 里不匹配任何元素，运行时一定失败。
+   * 两条都不能静默放过（这正是「退出 iframe 代码好像有问题」的两种真因）。
+   */
+  const enterThenExit = mk('java', [
+    { actionId: 'frame-enter', params: { selector: 'iframe#pay', name: 'payFrame' } },
+    { actionId: 'frame-exit', params: { name: 'payFrame' } }
+  ]);
+  check(
+    '异常：切进 iframe 后立刻退出 → 警告死代码',
+    (enterThenExit.warnings || []).some((w) => w.indexOf('死代码') >= 0),
+    enterThenExit.warnings
+  );
+  check(
+    '负向对照：切进与退出之间有步骤 → 不报死代码',
+    !(frameJava.warnings || []).some((w) => w.indexOf('死代码') >= 0),
+    frameJava.warnings
+  );
+  const idSelector = mk('java', [
+    { actionId: 'frame-enter', params: { selector: '2444', name: 'frame' } }
+  ]);
+  check(
+    '异常：iframe 定位填纯数字 → 提示写成 #2444',
+    (idSelector.warnings || []).some((w) => w.indexOf('#2444') >= 0),
+    idSelector.warnings
+  );
+  check(
+    '负向对照：正常 iframe 选择器不提示 id 写法',
+    !(frameJava.warnings || []).some((w) => w.indexOf('#2444') >= 0),
+    frameJava.warnings
   );
 
   /* --- 弹窗 --- */

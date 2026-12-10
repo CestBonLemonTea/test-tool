@@ -502,6 +502,33 @@ body {
   min-height: 0;
   overflow: hidden;
   padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  /*
+   * v0.82.4：main 改成竖向 flex，页身子项按「剩余高度」分配。
+   *
+   * 病根：main 里除了页面本体，上面还坐着一个 .env-bar（当前环境条）。
+   * 页面本体统一写着 height:100%，而 100% 是相对 main 的**内容盒**算的 ——
+   * 它不知道环境条已经吃掉了 40px，于是页面底边永远比可视区低 40px，
+   * main 自己被撑出 40px 滚动。表现就是「底部那一行按钮被切掉一半」：
+   * 脚本生成的「生成预览」、代码生成的动作栏、列表页的分页器，全都躺在那 40px 里。
+   *
+   * 改成 flex 列之后：环境条 `flex: 0 0 auto` 按自身高度，页面本体 `flex: 1 1 0%`
+   * 拿剩下的确定高度，`height:100%` 那句在主轴尺寸上不再起作用（basis 说了算）。
+   * 一个改动覆盖全部 17 个页面，不用逐页改 height。
+   */
+  display: flex;
+  flex-direction: column;
+}
+
+.main > .env-bar {
+  flex: 0 0 auto;
+}
+
+/* 页面本体（.pg / .codegen-page / .scriptgen-page / 集合页…）：吃掉剩余高度，允许内部滚动。
+ * flex-basis 必须是 0：写 auto 就是「按内容高」，40px 的缺口立刻回来；
+ * min-height 必须是 0：内容高的页面（设置 / 工具箱）靠 .main 自己滚，不靠撑破容器。 */
+.main > div:not(.env-bar) {
+  flex: 1 1 0%;
+  min-height: 0;
 }
 
 .main:not(.main--collection) {
@@ -5025,6 +5052,25 @@ body {
   z-index: 2;
 }
 
+/**
+ * 动作栏上沿的渐隐（v0.82.4）：告诉用户「下面被这栏压住的地方还有内容」。
+ *
+ * 没有这道渐变时，动作栏与正文之间只有一根 1px 的分割线，滚到中间时
+ * 上一行文字被生生切断，看着像渲染坏了。渐变宽度只有 14px，且从透明到
+ * 与动作栏同色（--bg-subtle），所以不改变任何布局尺寸，也不挡点击
+ * （pointer-events: none，纯装饰）。
+ */
+.scriptgen-actions::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -14px;
+  height: 14px;
+  background: linear-gradient(to bottom, rgba(0, 0, 0, 0), var(--bg-subtle));
+  pointer-events: none;
+}
+
 /* 输出栏唯一滚动区：栏头（文件名 / 行数）固定，代码区自己滚 */
 .scriptgen-output-body {
   flex: 1;
@@ -5155,6 +5201,25 @@ body {
   max-height: calc(100vh - 220px);
   overflow-y: auto;
   overscroll-behavior: contain;
+  /*
+   * v0.82.4：上下各一道淡淡的渐隐阴影 —— 「下面还有内容，可以继续滚」的提示。
+   *
+   * 做法是纯 CSS 的滚动阴影：两层「与弹窗本色同色的渐变」（盖住即将滚出/已滚入的
+   * 内容边缘）+ 两层很淡的径向阴影，配 background-attachment: local/scroll。
+   * local 那两层的坐标系随内容滚，scroll 那两层固定在视口 —— 于是内容滚到顶时
+   * 顶部阴影自己消失、滚到底时底部阴影自己消失，不需要任何 JS 或滚动监听。
+   *
+   * 宽度只有 24px（阴影 8px），不占布局、不改内边距，也不挡点击。
+   * 颜色必须用弹窗自己的底色：写死 #fff 在自定义底色弹窗上会露出白边。
+   */
+  background:
+    linear-gradient(var(--ant-color-bg-elevated, #fff) 30%, rgba(255, 255, 255, 0)) center top,
+    linear-gradient(rgba(255, 255, 255, 0), var(--ant-color-bg-elevated, #fff) 70%) center bottom,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0)) center top,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0)) center bottom;
+  background-repeat: no-repeat;
+  background-size: 100% 24px, 100% 24px, 100% 8px, 100% 8px;
+  background-attachment: local, local, scroll, scroll;
 }
 
 /* 注：原来这里还有一段「页头压缩」的后置覆盖块
@@ -6177,6 +6242,14 @@ body {
   align-items: center;
   justify-content: flex-end;
   min-height: 0;
+  /*
+   * v0.82.4：环境条按自身高度占位，不参与高度分配。
+   *
+   * main 现在是竖向 flex，页面本体吃剩余高度（flex: 1 1 0%）。环境条如果也允许
+   * 收缩，窗口一矮它会被压成一条缝、选择框挤到半高 —— 它是「决定地址打到哪台机器」
+   * 的那条信息，宁可让页面矮一点也不能让它变形的。
+   */
+  flex: 0 0 auto;
   /*
    * v0.81.1：这条胶囊要钉在页头（sticky）。
    *

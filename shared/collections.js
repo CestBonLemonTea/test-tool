@@ -509,7 +509,19 @@ const COLLECTIONS = [
       titleWidthPct: 50
     },
     fields: [
-      { key: 'name', label: '流程名', type: 'text', required: true, placeholder: '如：登录页流程-1125' },
+      {
+        key: 'name',
+        label: '流程名',
+        type: 'text',
+        required: true,
+        placeholder: '如：登录页流程-1125',
+        /*
+         * v0.82.5：手动新建只能填名字 —— 用户以为是「字段少了 / 坏了」，
+         * 其实是下面 9 个字段都由积木区写快照。在最早的输入框下面说清楚，
+         * 别让人建出一条空模板回去猜。
+         */
+        hint: '这里建的只是空壳：步骤、页面、POM 配置要回「代码生成 → 积木」拼好步骤再点「保存为流程模板」'
+      },
       /**
        * 流程类型：ui（页面动作积木）/ api（接口流程积木）。
        *
