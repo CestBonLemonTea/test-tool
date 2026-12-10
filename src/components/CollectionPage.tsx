@@ -68,6 +68,21 @@ import type { OnNavigate } from '../route';
 const PAGE_SIZE = 50;
 
 /**
+ * 「窄窗口」的分界（v0.82.6）。
+ *
+ * 取 1180 与 styles.css 里 `.tool-grid / .reg-grid / .scriptgen-body / .config-body`
+ * 那一批「两栏 → 单栏」的断点同一档，也正好是侧栏开始收窄的那一档 ——
+ * 全站只有一个「窄」的定义，不在每个文件里各挑一个数字。
+ *
+ * 用到两处：标签栏是否默认收起、列表要不要砍掉「更新时间」列。
+ *
+ * 比较一律用 `>`（不是 `>=`）：CSS 那边写的是 `@media (max-width: 1180px)`，
+ * 1180 本身已经算窄（侧栏收窄、两栏塌单栏），JS 这边就得跟它同一侧，
+ * 否则正好 1180px 时会出现「侧栏已经变窄、列却没砍」这种半套状态。
+ */
+const NARROW_W = 1180;
+
+/**
  * 三态槽位（抄 CasePage / CodeScanPage 那套 `{data, error, detail, at}`）。
  *
  *   data  = **上一次成功**读到的记录；读取失败时坚决不清（见 loadAll 的 catch）
@@ -332,8 +347,27 @@ export default function CollectionPage({
   const [opts, setOpts] = useState<OptionsMap>(getOptionsSync());
   const [reportOpen, setReportOpen] = useState(false);
   const [impactOpen, setImpactOpen] = useState(false);
-  /** 左侧标签栏可折叠（窄窗口时把 176px 让给表格） */
-  const [asideOpen, setAsideOpen] = useState(true);
+  /**
+   * 左侧标签栏可折叠（窄窗口时把 176px 让给表格）。
+   *
+   * v0.82.6：宽度不够时**默认收起**，而且是跟着窗口变的。
+   * 起因：窗口最小宽 1080，扣掉侧栏 200 与 .main 内边距 40 只剩 840；
+   * 标签栏 176 之后表格只剩 ~650，而各列下限加起来 704 ——
+   * 「可切换 / 操作」两列被推到视口外，横向滚动条又躺在列表底部，
+   * 实测就是「那一列点了没反应，其实它在屏幕外」。
+   *
+   * 三种状态要分清（asideUserSet 是「用户亲手点过」）：
+   *   · 没点过 → 跟着窗口宽度走（拖窄自动收起、拖宽自动展开）；
+   *   · 点过 → 之后就听用户的，不再被 resize 推翻 —— 否则用户在宽窗口里
+   *     主动收起标签栏，稍微拖一下窗口它又弹回来，等于按钮失灵。
+   * 切到别的集合页时组件按 conf.key 重新挂载，回到「跟着窗口走」的默认行为，
+   * 这是可预期的：换了一页，用户不会期待上一页的折叠状态跟过来。
+   */
+  const [asideOpen, setAsideOpen] = useState<boolean>(
+    () => typeof window === 'undefined' || window.innerWidth > NARROW_W
+  );
+  /** 用户是否亲手点过折叠按钮（点过之后不再由窗口宽度改写） */
+  const [asideUserSet, setAsideUserSet] = useState(false);
   /** 「⋯ → 管理模块… / 管理项目…」弹窗（只嵌 OptionEditor 的单套件模式） */
   const [manageKind, setManageKind] = useState<'module' | 'project' | ''>('');
   const searchRef = useRef<InputRef>(null);
@@ -1408,16 +1442,26 @@ export default function CollectionPage({
   const isSplitLayout = conf.layout === 'split';
   /*
     分栏时左栏宽度跟着窗口走，列再多也装不下所有字段 → 需要知道窗口宽度来决定砍哪列。
-    只在分栏模式下监听 resize：整宽布局列宽是百分比，本来就会自适应，不必为此重渲染。
+    v0.82.6：不再「只在分栏模式监听」—— 窄窗口下整宽布局也要靠它砍「更新时间」列
+    （见 showUpdatedCol），监听本身是一次 setState + 一个 resize 回调，成本可以忽略；
+    少监听反而会让「拖窄窗口 → 列没跟着砍」变成一个只在真机上复现的 bug。
   */
   const [winW, setWinW] = useState<number>(() => (typeof window === 'undefined' ? 1920 : window.innerWidth));
   useEffect(() => {
-    if (!isSplitLayout) return undefined;
     const onResize = () => setWinW(window.innerWidth);
     onResize();
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
-  }, [isSplitLayout]);
+  }, []);
+
+  /**
+   * 标签栏跟着窗口宽度走（v0.82.6）。见 asideOpen 上面那段说明：
+   * 用户没亲手点过折叠按钮之前，宽度是唯一的事实源。
+   */
+  useEffect(() => {
+    if (asideUserSet) return;
+    setAsideOpen(winW > NARROW_W);
+  }, [winW, asideUserSet]);
   /**
    * 表格实际宽度（像素）。分栏时必须量出来才能算像素列宽 —— 见下面 shareWidth 的注释。
    * 用 ResizeObserver 而不是只靠 window.resize：左栏宽度还会被「标签栏收起/展开」、
@@ -1607,8 +1651,14 @@ export default function CollectionPage({
     「通过 11 失败 2」被压成「通… 11 失… 2」，「错误率 0.2%」被压成「错… 0.2%」。
     这一列是这个页面的主要信息，不能被压。所以窄分栏下把「更新」整列去掉：
     列表本来就默认按最近修改排序，具体时间右边详情里有。1920 全宽仍保留。
+
+    v0.82.6：把「窄」的口径扩到整宽布局 —— 窗口 < 1180 时同样去掉。
+    实测 1080（应用允许的最小宽度）下站点列表：扣掉标签栏 176 之后表格只剩 ~603px，
+    而各列下限加起来是 808px，「可切换 / 操作」两列直接被推到视口外。
+    去掉「更新时间」104px 后是 704px，配合标签栏默认收起（176px 让出来）正好装得下，
+    不需要横向滚动 —— 这一列是整张表里唯一「去掉不损失信息」的（详情里有全量时间）。
   */
-  const showUpdatedCol = !(isSplitLayout && winW < 1440);
+  const showUpdatedCol = !(isSplitLayout && winW < 1440) && winW > NARROW_W;
   /**
    * 执行时间列是不是真的在渲染（v0.81.1）。
    * 不能再用 showRanAtCol 判：那个变量只描述「分栏窄栏砍不砍」，
@@ -2183,7 +2233,11 @@ export default function CollectionPage({
               icon={asideOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
               aria-label={asideOpen ? '收起标签栏' : '展开标签栏'}
               title={asideOpen ? '收起标签栏' : '展开标签栏'}
-              onClick={() => setAsideOpen((v) => !v)}
+              onClick={() => {
+                // 记下「用户亲手点过」：之后窗口宽度变化不再改写他的选择
+                setAsideUserSet(true);
+                setAsideOpen((v) => !v);
+              }}
             />
           ) : null}
 

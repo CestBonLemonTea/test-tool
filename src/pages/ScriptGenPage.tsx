@@ -1567,12 +1567,19 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
             {/*
              * 动作栏：钉在左列底部（sticky）。
              * 表单再长，「生成预览 / 保存为 .jmx」都在手边，不用滚回最底部。
+             *
+             * v0.82.6：按钮顺序改成「生成 → 保存 → 复制 → 脚本模板」，模板挪到最后。
+             * 起因：左列在 1080px 窗口下只有 340px，原来四个按钮按「模板 / 生成 / 保存 / 复制」
+             * 排，一行放不下（合计 358px > 316px），被折行的是「复制」—— 也就是
+             * 最重要的三个动作被拆到了两行。现在前三个（92+104+64+间距=272）稳稳一行，
+             * 模板入口单独占第二行；它本来就是「去挑一段现成写法」的次要动作，
+             * 上面「附加代码」区里还有一个同名入口，不需要挤在第一行抢注意力。
+             *
+             * 按钮的写法（size="small" + ReadOutlined + setTplOpen）保持原样不动：
+             * scripts/test-fields-templates.cjs 用源码正则守着「这个入口存在」，
+             * 换成 type="text" 会让那条守卫失效 —— 样式上的小收益不值得动一条回归线。
              */}
             <div className="scriptgen-actions">
-              {/* 脚本模板入口：断言/提取代码的现成写法，选中可一键填进上面的附加代码 */}
-              <Button size="small" icon={<ReadOutlined />} onClick={() => setTplOpen(true)}>
-                脚本模板
-              </Button>
               <Button type="primary" size="small" icon={<PlayCircleOutlined />} onClick={doGenJmx} loading={busy}>
                 生成预览
               </Button>
@@ -1581,6 +1588,10 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
               </Button>
               <Button size="small" icon={<CopyOutlined />} onClick={() => doCopy(jmxCode)} disabled={!jmxCode}>
                 复制
+              </Button>
+              {/* 脚本模板入口：断言/提取代码的现成写法，选中可一键填进上面的附加代码 */}
+              <Button size="small" icon={<ReadOutlined />} onClick={() => setTplOpen(true)}>
+                脚本模板
               </Button>
             </div>
           </div>

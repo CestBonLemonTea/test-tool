@@ -145,33 +145,43 @@ export default function Toolbox() {
           {calcMode === 'diff' ? (
             <>
               <div className="calc-row">
-                <DatePicker
-                  showTime
-                  allowClear={false}
-                  value={diffFrom}
-                  onChange={(v) => setDiffFrom(v)}
-                  format="YYYY-MM-DD HH:mm:ss"
-                  style={{ width: 198 }}
-                />
-                <Button
-                  size="small"
-                  icon={<SwapOutlined />}
-                  title="交换"
-                  /* title 只有鼠标悬停才出，读屏拿不到：补一条中文 aria-label */
-                  aria-label="交换开始时间与结束时间"
-                  onClick={() => {
-                    setDiffFrom(diffTo);
-                    setDiffTo(diffFrom);
-                  }}
-                />
-                <DatePicker
-                  showTime
-                  allowClear={false}
-                  value={diffTo}
-                  onChange={(v) => setDiffTo(v)}
-                  format="YYYY-MM-DD HH:mm:ss"
-                  style={{ width: 198 }}
-                />
+                {/*
+                  「开始 ⇄ 结束」必须同进同退。
+                  以前三个控件直接摊在 .calc-row 里、由 flex-wrap 自由换行：
+                  窗口窄到卡片放不下两个 198px 的日期框时，第二个日期框会被折到下一行，
+                  而交换按钮留在第一行末尾 —— 屏幕上变成「A ⇄ / B」，那个箭头指的就不再是
+                  B 了（实测 1080px 窗口下就是这样）。包一层 .calc-pair 之后，
+                  整组要么一行、要么在极窄时纵向堆叠（见 styles.css 同名规则）。
+                */}
+                <div className="calc-pair">
+                  <DatePicker
+                    showTime
+                    allowClear={false}
+                    value={diffFrom}
+                    onChange={(v) => setDiffFrom(v)}
+                    format="YYYY-MM-DD HH:mm:ss"
+                    className="calc-date"
+                  />
+                  <Button
+                    size="small"
+                    icon={<SwapOutlined />}
+                    title="交换"
+                    /* title 只有鼠标悬停才出，读屏拿不到：补一条中文 aria-label */
+                    aria-label="交换开始时间与结束时间"
+                    onClick={() => {
+                      setDiffFrom(diffTo);
+                      setDiffTo(diffFrom);
+                    }}
+                  />
+                  <DatePicker
+                    showTime
+                    allowClear={false}
+                    value={diffTo}
+                    onChange={(v) => setDiffTo(v)}
+                    format="YYYY-MM-DD HH:mm:ss"
+                    className="calc-date"
+                  />
+                </div>
                 <Button
                   size="small"
                   onClick={() => {

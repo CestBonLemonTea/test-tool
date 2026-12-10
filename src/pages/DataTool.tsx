@@ -760,6 +760,7 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
         {mode === 'multi' ? (
           multiRows.length === 0 ? (
             <StateEmpty
+              size="page"
               kind="no-data"
               object="数据"
               desc="填好字段和数量，点「生成」；多字段一行 = 一条完整记录"
@@ -802,6 +803,7 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
           )
         ) : rows.length === 0 ? (
           <StateEmpty
+            size="page"
             kind="no-data"
             object="数据"
             desc="选好类型和数量，点「生成」；生成的记录只在本机计算，不上传"

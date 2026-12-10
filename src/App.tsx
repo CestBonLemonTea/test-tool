@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { App as AntApp, ConfigProvider, Spin } from 'antd';
+import { App as AntApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import api from './api';
 import { bindMessage } from './msg';
@@ -10,6 +10,7 @@ import WeatherLayer from './components/WeatherLayer';
 import TipBarHost from './components/TipBar';
 import CollectionPage from './components/CollectionPage';
 import StateEmpty from './components/states/StateEmpty';
+import BootLoading from './components/states/BootLoading';
 import JsonTool from './pages/JsonTool';
 import DataTool from './pages/DataTool';
 import Toolbox from './pages/Toolbox';
@@ -257,6 +258,8 @@ function AppBody({
   skin: { primary: string };
 }) {
   const [locked, setLocked] = useState(true);
+  /** 启动失败的原始错误（给 StateEmpty 的 detail 用；boot.error 同时也会置上） */
+  const [bootError, setBootError] = useState('');
   const [route, setRoute] = useState<Route>({ type: 'collection', key: HOME_KEY });
   const [counts, setCounts] = useState<Record<string, number>>({});
   /** 回收站角标：单独取，不进 counts（counts 的 key 就是集合 key） */
@@ -282,6 +285,18 @@ function AppBody({
   }, [route]);
 
   useEffect(() => {
+    loadBoot();
+  }, []);
+
+  /**
+   * 读一次启动信息（锁没锁、设置、版本号）。
+   *
+   * v0.82.6：从 useEffect 里提出来，是为了让「启动失败」那一屏能重试 ——
+   * 改造前失败只有一个红字「启动失败：xxx」，没有按钮、没有排查线索，
+   * 用户唯一能做的是关掉重开。现在至少给一次「重试」，失败原因也可以展开看。
+   */
+  function loadBoot() {
+    setBootError('');
     api
       .init()
       .then((info: any) => {
@@ -289,9 +304,12 @@ function AppBody({
         setLocked(!!info.locked);
       })
       .catch((e: any) => {
-        setBoot({ error: (e && e.message) || String(e) });
+        // 两个都写：boot 供「启动失败」那一屏渲染，bootError 供 StateEmpty 的 detail 用
+        const msg = (e && e.message) || String(e);
+        setBoot({ error: msg });
+        setBootError(msg);
       });
-  }, []);
+  }
 
   const refreshCounts = () => {
     api
@@ -439,15 +457,33 @@ function AppBody({
   };
 
   if (!boot) {
-    return (
-      <div style={{ height: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        <Spin />
-      </div>
-    );
+    /*
+      冷启动加载态（v0.82.6）：不再是一个裸 <Spin />。
+      与 index.html 的启动骨架屏同一套视觉，让「骨架屏淡出 → React 接手」看不出接缝
+      （改造前是「有品牌的骨架屏 → 白底一个转圈」，中间那一跳像程序重开了一遍）。
+    */
+    return <BootLoading />;
   }
 
   if (boot.error) {
-    return <div style={{ padding: 40, color: '#e5534b' }}>启动失败：{boot.error}</div>;
+    /*
+      启动失败态（v0.82.6）：从「一行红字」改成与全站一致的三态组件 ——
+      说明发生了什么、给一次重试、把原始错误收进可展开的「详情」。
+      用 StateEmpty 的 failed 形态而不是自己画，是因为这一屏在语言上要和
+      各页的「读失败」保持同一套（标题说原因、按钮给出路、详情给排查线索）。
+    */
+    return (
+      <div className="boot-failed">
+        <StateEmpty
+          size="page"
+          kind="failed"
+          title="启动失败"
+          desc="没读到本地数据目录。可能是数据目录被占用、权限不足，或者上一次退出时文件没写完。点「重试」再看一次；仍然不行的话，检查「设置 → 数据与备份」里的目录是否还存在。"
+          detail={bootError || boot.error}
+          action={{ label: '重试', onClick: loadBoot }}
+        />
+      </div>
+    );
   }
 
   if (locked) {
