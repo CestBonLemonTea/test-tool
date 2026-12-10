@@ -14,6 +14,11 @@ import {
  *   1. 把数据层返回的 `{ url, reason }` 收成界面好用的形状；
  *   2. 决定列表那一列到底显示什么文案（「为什么没有地址」是界面的事，不是解析的事）。
  *
+ * v0.81.3：`no-base` 的含义收窄了。「根地址」留空 = 自动用「地址」的域名派生
+ * （`siteBaseUrlOf`），所以 no-base 现在只剩一种情况：**地址里连域名都没有**
+ * （比如只填了 `/admin`，或者根本是空）。界面上的提示必须跟着改口风 ——
+ * 让人「去补根地址」在绝大多数情况下指的是一个已经不必填的字段。
+ *
  * 历史上这里曾有一份同签名实现（数据层还没落地时的临时货），
  * 现在**必须**只留这一份薄壳 —— 两套拼装逻辑迟早会分叉。
  */
@@ -98,7 +103,11 @@ export function apiUrlView(api: any, sites: any[], currentId: string): ApiUrlVie
       url: '',
       note: '该环境暂无地址',
       muted: true,
-      hint: '这条接口绑定在「' + (bound.title || '未命名') + '」上，但那套环境还没填根地址'
+      // 同上：绑定的那套环境「地址里没有域名 + 根地址也空」，两处任一补上都行
+      hint:
+        '这条接口绑定在「' +
+        (bound.title || '未命名') +
+        '」上，但那套环境的地址里没有域名、根地址也空着 —— 补地址或根地址都行'
     };
   }
 
@@ -118,11 +127,22 @@ export function apiUrlView(api: any, sites: any[], currentId: string): ApiUrlVie
         hint: '右上角还没选当前环境，选了才有完整地址'
       };
     case 'no-base':
+      /*
+       * v0.81.3：no-base 的定义收窄了 —— 只剩「地址里连域名都没有」这一种。
+       * 只要站点的「地址」里带域名，根地址留空也会自动派生（shared/envResolve.js 的
+       * siteBaseUrlOf），根本走不到这里。所以文案不能说「去补根地址」：
+       * 用户会照着一个**已经不需要填**的字段去填，填完发现还是报同一个错。
+       * 现在指向两个都能解决的入口：补完整地址（带了域名就自动好），或者直接填根地址
+       * （地址是 `/admin` 这种纯路径时，这是唯一出路）。
+       */
       return {
         url: '',
         note: '该环境暂无地址',
         muted: true,
-        hint: '「' + (current && current.title ? current.title : '未命名') + '」还没有填根地址，去「网站管理」里补上'
+        hint:
+          '「' +
+          (current && current.title ? current.title : '未命名') +
+          '」的地址里没有域名，根地址也没填 —— 去「网站管理」补上完整地址，或者直接填根地址'
       };
     default:
       return {

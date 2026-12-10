@@ -41,11 +41,31 @@ type SiteAccount = {
   /** 唯一键：站点记录 id + 账号在列表里的下标 */
   uid: string;
   siteName: string;
+  /** 用途（如「管理员」「商家」）—— 就是账号行里的 label */
   label: string;
   account: string;
-  role: string[];
   isDefault: boolean;
 };
+
+/**
+ * 一个账号选项的文案形状：「用途 · 账号」（v0.81.x）。
+ *
+ * 原来这里的概念里还有「角色」，选项文字按「用途 · 角色」拼 —— 可角色已经并进
+ * 「标签」了（账号编辑器那一列的 role 删了），再拿它拼文案，用户看到的会是一段
+ * 永远为空的尾巴。改成「用途 · 账号」：这两个字段才是单选一个账号时真正要看的东西。
+ *
+ * 单出一个纯函数是为了两件事：
+ *   ① 界面上分三格排版（站点 / 用途 / 账号），但悬停和读屏需要**一句完整的话**；
+ *   ② 测试能直接验形状，不用去渲染整页。
+ *
+ * @param a 账号（用途 / 账号都可能为空，全空时给破折号而不是空串）
+ * @returns 如 `管理员 · 13456686126`；只有一项时就只有那一项
+ */
+export function accountOptionTextOf(a: { label?: string; account?: string } | null | undefined): string {
+  const label = String((a && a.label) || '').trim();
+  const account = String((a && a.account) || '').trim();
+  return [label, account].filter(Boolean).join(' · ') || '—';
+}
 
 /**
  * 把一条 sites 记录的 accounts 字段读成数组。
@@ -54,6 +74,8 @@ type SiteAccount = {
  * 而 AccountsEditor 内部用 JSON 字符串。v0.73.4 就在这上面栽过一次
  * （详情页 `String(raw)` 把数组变成 `"[object Object],..."`）。
  * 这里不碰密码字段 —— 配置里只留占位符，读明文既没必要也不安全。
+ *
+ * 也不读 role（v0.81.x）：角色已并入标签，配置产物和这里都用不上它。
  */
 function readSiteAccounts(rec: any): SiteAccount[] {
   const data = (rec && rec.data) || {};
@@ -78,7 +100,6 @@ function readSiteAccounts(rec: any): SiteAccount[] {
       siteName,
       label: label || account,
       account,
-      role: Array.isArray(a.role) ? a.role.map(String) : [],
       isDefault: !!a.isDefault
     });
   });
@@ -123,7 +144,7 @@ export default function ConfigPage({ version }: { version?: string } = {}) {
    * 否则用户还得手抄一遍账号名 —— 而账号名抄错和类名抄错一样，
    * 到跑测试时才炸。
    *
-   * 只读 label / account / role，**不读密码**：配置里密码永远是占位符。
+   * 只读 label / account，**不读密码**：配置里密码永远是占位符。
    */
   const [siteAccounts, setSiteAccounts] = useState<SiteAccount[]>([]);
   const [accountLoading, setAccountLoading] = useState(false);
@@ -407,6 +428,14 @@ export default function ConfigPage({ version }: { version?: string } = {}) {
                                 <label
                                   key={a.uid}
                                   className={'config-account' + (accountPick.indexOf(a.uid) >= 0 ? ' is-on' : '')}
+                                  /*
+                                    悬停给一句完整的话「用途 · 账号」（v0.81.x）。
+                                    界面上是三格并排（站点 / 用途 / 账号），窄窗口下会被
+                                    ellipsis 截断，光看半截认不出是哪个账号 —— 而这正是
+                                    勾错账号、把凭据跑进别的环境的入口。
+                                    原来这里的概念里还有「角色」，随 role 一起删了。
+                                  */
+                                  title={accountOptionTextOf(a)}
                                 >
                                   <Checkbox
                                     checked={accountPick.indexOf(a.uid) >= 0}

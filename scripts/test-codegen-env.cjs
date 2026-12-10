@@ -141,6 +141,31 @@ async function generateRes(payload) {
     ''
   );
 
+  /* ---- v0.81.3：根地址留空 → 从站点地址派生（导入模板只有 url 的形状） ---- */
+  setDb({ currentSiteId: 's1', sites: [{ id: 's1', data: { url: 'https://auto.example.com/admin' } }] });
+  putApi('a4b', { name: '退款', method: 'POST', url: '/api/v1/refund', module: '支付' });
+  code = await generate({ apiId: 'a4b' });
+  check(
+    '环境只填了地址、根地址留空 → 生成器用派生出来的根地址',
+    !!code && code.indexOf('https://auto.example.com/api/v1/refund') >= 0,
+    code ? codeOnly(code).split('\n').slice(0, 3) : '生成失败'
+  );
+  check(
+    '派生只取 origin：address 里的 /admin 不该混进接口地址',
+    !!code && codeOnly(code).indexOf('https://auto.example.com/admin/api') < 0,
+    ''
+  );
+
+  // 负向：连地址里的域名都没有（url 只有 /admin）→ 仍原样透传，不编地址
+  setDb({ currentSiteId: 's1', sites: [{ id: 's1', data: { baseUrl: '', url: '/admin' } }] });
+  putApi('a4c', { name: '退款', method: 'POST', url: '/api/v1/refund', module: '支付' });
+  code = await generate({ apiId: 'a4c' });
+  check(
+    '地址也只有路径（/admin）→ 仍原样透传（no-base），不凭空造域名',
+    !!code && codeOnly(code).indexOf('post("/api/v1/refund")') >= 0 && codeOnly(code).indexOf('/admin/api') < 0,
+    code ? codeOnly(code).split('\n').slice(0, 3) : '生成失败'
+  );
+
   setDb({ currentSiteId: 's9', sites: [site('s1', 'https://test.example.com')] });
   putApi('a5', { name: '退款', method: 'POST', url: '/api/v1/refund', module: '支付' });
   code = await generate({ apiId: 'a5' });

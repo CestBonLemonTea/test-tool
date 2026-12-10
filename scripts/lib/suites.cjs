@@ -138,7 +138,15 @@ const unit = [
   // v0.81.1：OpenAPI servers → 环境（解析/推断/只增不改/批内去重）
   'test-openapi-servers.cjs',
   // v0.81.1：列宽分配（下限抬升 + 亏空再分配），shared/columnWidths.js 的纯函数
-  'test-column-widths.cjs'
+  'test-column-widths.cjs',
+  // v0.81.3：站点「是不是环境」口径（asEnv===false 才算非环境，缺字段继续算环境）
+  'test-site-env-flag.cjs',
+  // v0.81.3：代码调试编辑器（高亮层与输入层叠放、语言映射、Ctrl+Enter 不丢）
+  'test-runner-editor.cjs',
+  // v0.81.3：账号「角色」并入「标签」（老 role 值渐进迁移、去重、幂等；角色列已删）
+  'test-account-tags.cjs',
+  // v0.81.3：站点「设为环境」开关 + 根地址留空派生 + 接口列表一眼看完 + 「⋯」菜单一句话
+  'test-site-env-ui.cjs'
 ];
 
 /**

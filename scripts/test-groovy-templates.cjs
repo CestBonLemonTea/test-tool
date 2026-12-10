@@ -212,7 +212,18 @@ const { TEMPLATES, TEMPLATE_CATEGORIES, GROOVY_CATEGORIES, CODE_CATEGORIES, JMET
     /insertCodeAtCursor\(code, snippet, ta\.selectionStart, ta\.selectionEnd\)/.test(page),
     'no selection'
   );
-  check('编辑器挂上了 ref（拿光标位置的前提）', /ref=\{textareaRef\}/.test(page) && /const textareaRef = useRef/.test(page), 'no ref');
+  check(
+    '编辑器挂上了 ref（拿光标位置的前提）',
+    /*
+     * v0.81.3：编辑区换成了 CodeEditor（透明 textarea 叠在高亮层上），
+     * ref 由组件收下再交回去。所以守的是**这条链**而不是某个写法：
+     * 页面里 useRef + 传给组件，组件里把节点写进 textareaRef.current。
+     */
+    /textareaRef=\{textareaRef\}/.test(page) &&
+      /const textareaRef = useRef/.test(page) &&
+      /textareaRef\.current = el/.test(read('src/components/CodeEditor.tsx')),
+    'no ref'
+  );
   check(
     '插入后光标落到插入内容末尾',
     /requestAnimationFrame\(\(\) => \{[\s\S]{0,200}setSelectionRange\(res\.cursor, res\.cursor\)/.test(page),

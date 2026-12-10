@@ -1027,6 +1027,69 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
     );
   }
 
+  /* ============================================================
+   * 8.9 v0.81.2：关联字段空着要说「留空是什么意思」
+   *
+   * 病：接口记录的「绑定环境」没填时，详情里只有一个破折号，
+   * 而那个空位其实有含义（跟随右上角「当前环境」）。用户原话是
+   * 「添加类似 placeholder 的提示」。所以：有 placeholder 就显示它，
+   * 空值和「关联对象被删」必须走两个分支，不能都显示「已删除」。
+   * ============================================================ */
+  {
+    const LINK_CONF = {
+      key: 'apis',
+      name: '接口记录',
+      titleField: 'name',
+      fields: [
+        { key: 'name', label: '接口名', type: 'text' },
+        { key: 'siteId', label: '绑定环境', type: 'link', linkTo: 'sites', placeholder: '留空 = 跟随当前环境' },
+        // 没有 placeholder 的关联字段：空着时仍该给破折号，不能冒出一句莫名其妙的说明
+        { key: 'ownerId', label: '负责人', type: 'link', linkTo: 'accounts' }
+      ]
+    };
+    const mountLink = (data, linkMap) => {
+      hookSlots.length = 0;
+      hookIndex = 0;
+      pendingEffects = [];
+      dirty = false;
+      componentFn = detail.default;
+      const record = { id: 9, title: '查库存', favorite: 0, tags: [], updated_at: 1700000000000, data };
+      return runRenderLoop({ record, conf: LINK_CONF, linkMap: linkMap || {}, onClose: () => {}, onEdit: () => {}, onDeleted: () => {} });
+    };
+    const rowText = (tree, label) => {
+      const row = collect(tree, []).find(
+        (n) => n.type === 'div' && n.props && String(n.props.className || '') === 'field-row' && textOf(n).startsWith(label)
+      );
+      return row ? textOf(row).slice(label.length) : null;
+    };
+
+    check(
+      'v0.81.2：绑定环境留空 → 显示 placeholder（留空 = 跟随当前环境）',
+      rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境') === '留空 = 跟随当前环境',
+      rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境')
+    );
+    check(
+      'v0.81.2：留空不再显示「关联记录已删除」（两个分支不能混）',
+      String(rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境') || '').indexOf('已删除') < 0,
+      rowText(mountLink({ name: '查库存', siteId: '' }), '绑定环境')
+    );
+    check(
+      'v0.81.2：绑了存在的环境 → 显示环境名（不是 placeholder）',
+      rowText(mountLink({ name: '查库存', siteId: 's1' }, { s1: '资产管理系统-测试' }), '绑定环境') === '资产管理系统-测试',
+      rowText(mountLink({ name: '查库存', siteId: 's1' }, { s1: '资产管理系统-测试' }), '绑定环境')
+    );
+    check(
+      'v0.81.2：绑了不存在的环境 → 仍是「关联记录已删除」',
+      String(rowText(mountLink({ name: '查库存', siteId: 'gone' }), '绑定环境') || '').indexOf('关联记录已删除') >= 0,
+      rowText(mountLink({ name: '查库存', siteId: 'gone' }), '绑定环境')
+    );
+    check(
+      'v0.81.2：没有 placeholder 的关联字段空着仍是破折号（说明不能凭空造）',
+      String(rowText(mountLink({ name: '查库存', ownerId: '' }), '负责人') || '').trim() === '—',
+      rowText(mountLink({ name: '查库存', ownerId: '' }), '负责人')
+    );
+  }
+
   report();
 })().catch((e) => {
   console.error('异步段炸了：', (e && e.stack) || e);

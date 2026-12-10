@@ -331,7 +331,12 @@ const COLLECTIONS = [
     desc: '常用接口，一键复制成 cURL；可从 Apifox 导出文件同步',
     titleField: 'name',
     titlePlaceholder: '如：创建退款单',
-    listFields: ['method', 'url'],
+    /*
+     * v0.81.3：不再单独出「方法」列 —— 名称格里已经有方法徽标（apiCellMeta），
+     * 两处说同一件事白占一列宽度。url 列由 features/env/listColumns 的「完整地址」接管
+     * （它要跟当前环境联动，算不出来，塞不进字段定义）。
+     */
+    listFields: [],
     actions: ['curl'],
     sync: 'openapi',
     capabilities: {

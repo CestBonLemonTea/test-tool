@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Select, Tooltip } from 'antd';
 import { toast } from '../../msg';
+import { siteIsEnv } from '../../../shared/envResolve';
 import { useEnv, currentSiteOf, setCurrentEnv, isProdSite, toSiteEnv } from './store';
 
 /**
@@ -13,8 +14,13 @@ import { useEnv, currentSiteOf, setCurrentEnv, isProdSite, toSiteEnv } from './s
  * 一条真相：settings.currentSiteId。切换就写它（走现有 api.saveSettings 通道），
  * 「接口记录」的完整地址列订阅同一个 store，切完立刻跟着变。
  *
- * 生产环境的处理：整条变黄底 + 写明「生产」，因为这时接口地址打到线上，
+ * 生产环境的处理：整条胶囊变黄底 + 写明「生产」，因为这时接口地址打到线上，
  * 复制出去就是**真实请求** —— 只靠下拉里一个红色小标签不够醒目。
+ *
+ * v0.81.2：去掉了右边那句「生产环境 · 接口地址是真的，别乱复制」。
+ * 用户看过实物后说「够了，不用再写」—— 黄底 + 「生产」标签已经说明一切，
+ * 再加一句就变成骂人了（每次抬头都看见同样的话）。测试环境也照同款做成灰胶囊，
+ * 两种环境只有颜色不同，尺寸与圆角一致。
  */
 
 const ENV_LABEL: Record<string, string> = {
@@ -27,8 +33,24 @@ const ENV_LABEL: Record<string, string> = {
 export default function EnvSwitcher() {
   const env = useEnv();
   const cur = currentSiteOf(env);
-  const curEnv = cur ? toSiteEnv(cur) : null;
-  const prod = isProdSite(cur);
+  /**
+   * v0.81.3：下拉里**只列被设成环境的站点**（`siteIsEnv`）。
+   *
+   * 为什么不退回「全列」：环境开关的意义就是「哪些站点算环境」。
+   * 如果取消勾选之后下拉里照旧全列，那个开关等于没有 —— 用户会以为点了没生效。
+   * 兼容口径在 shared/envResolve.js：只有 `asEnv === false` 才算「非环境」，
+   * 老记录（没这个字段）继续算环境，升级后下拉不会一夜清空。
+   */
+  const envSites = env.sites.filter((s: any) => siteIsEnv(s));
+  /*
+   * 当前环境指向的站点被取消环境了：胶囊不能再装作一切正常。
+   * 这时不显示它的根地址/生产黄底，而是明说「已经取消了」—— 否则用户看到的
+   * 是一个下拉里找不到、但右上角还挂着的环境名，越想越糊涂。
+   */
+  const curIsEnv = !!cur && siteIsEnv(cur);
+  const curOrphan = !!cur && !curIsEnv;
+  const curEnv = curIsEnv ? toSiteEnv(cur) : null;
+  const prod = curIsEnv ? isProdSite(cur) : false;
   const [saving, setSaving] = useState(false);
 
   /*
@@ -39,7 +61,7 @@ export default function EnvSwitcher() {
    * 所以文案统一成「名字 · 环境」，没有环境字段的退化成名字本身。
    * 标签取值跟右边那颗胶囊同一套（ENV_LABEL），不另起一套映射。
    */
-  const options = env.sites.map((s: any) => {
+  const options = envSites.map((s: any) => {
     const name = String((s && s.title) || (s && s.data && s.data.name) || '未命名');
     const e = toSiteEnv(s);
     const tag = e && e.env && e.env.length ? ENV_LABEL[e.env[0]] || e.env[0] : '';
@@ -49,6 +71,18 @@ export default function EnvSwitcher() {
     };
   });
 
+  /**
+   * 空态的三种说法分开讲，别一句「暂无数据」糊过去：
+   *   · 一个站点都没有 → 去建一条；
+   *   · 有站点但一条都没点亮 → 去「网站管理」点「设为环境」；
+   *   · 读失败 → 已经在 env.error 那条里说了。
+   */
+  const emptyText = envSites.length
+    ? ''
+    : env.sites.length
+      ? '还没有站点被设为环境 —— 去「网站管理」把要用的那条点成环境'
+      : '还没有站点被设为环境 —— 先去「网站管理」建一条';
+
   const onPick = async (v: any) => {
     const next = v == null ? '' : String(v);
     setSaving(true);
@@ -57,7 +91,7 @@ export default function EnvSwitcher() {
       if (!next) {
         toast('当前环境已清空', 'info');
       } else {
-        const hit = env.sites.find((s: any) => String(s && s.id) === next);
+        const hit = envSites.find((s: any) => String(s && s.id) === next);
         const name = String((hit && hit.title) || '');
         toast('当前环境：' + (name || next) + (isProdSite(hit) ? '（生产，请求打真数据）' : ''));
       }
@@ -90,14 +124,15 @@ export default function EnvSwitcher() {
         <Select
           className="env-bar-select"
           size="small"
-          value={env.currentId || undefined}
-          placeholder="未选环境"
+          // 当前环境指向非环境站点时，下拉里没有这个值，别让它显示成一串 id
+          value={curIsEnv ? env.currentId || undefined : undefined}
+          placeholder={envSites.length ? '未选环境' : '没有环境'}
           loading={env.loading || saving}
-          disabled={saving}
+          disabled={saving || !envSites.length}
           allowClear={!!env.currentId}
           onChange={onPick}
           options={options}
-          notFoundContent="还没有环境记录，去「网站管理」建一条"
+          notFoundContent={emptyText}
           /*
            * 弹层样式跟触发器对齐（v0.81.1）：触发器是 small（24px 高），
            * 弹层原来用默认行高 32px + 固定 260px 宽，悬在一个 168px 的小框下面，
@@ -113,13 +148,20 @@ export default function EnvSwitcher() {
           <Tooltip title={baseUrl}>
             <span className="env-bar-base mono">{baseUrl}</span>
           </Tooltip>
-        ) : env.currentId && !env.loading ? (
-          <span className="env-bar-base env-bar-base--empty">这套环境还没填根地址</span>
+        ) : curIsEnv && !env.loading ? (
+          /*
+           * v0.81.3：根地址留空会自动从「地址」的域名派生，所以这里没值只剩一种可能 ——
+           * 地址里连域名都没有（纯路径 `/admin`）。文案必须跟着改：
+           * 原来写「还没填根地址」，用户会去填一个已经不必填的字段。
+           */
+          <span className="env-bar-base env-bar-base--empty">地址里没有域名，根地址也没填</span>
+        ) : curOrphan && !env.loading ? (
+          <Tooltip title="这条站点在「网站管理」里被取消环境了，右上角还记着它；重新选一个环境，或把它设回环境">
+            <span className="env-bar-base env-bar-base--empty">当前环境已取消</span>
+          </Tooltip>
         ) : null}
 
         {envTag ? <span className={'env-bar-tag' + (prod ? ' is-prod' : '')}>{envTag}</span> : null}
-
-        {prod ? <span className="env-bar-warn">生产环境 · 接口地址是真的，别乱复制</span> : null}
       </div>
     </div>
   );

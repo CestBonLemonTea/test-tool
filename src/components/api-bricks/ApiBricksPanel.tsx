@@ -180,6 +180,12 @@ export default function ApiBricksPanel(props: Props) {
    */
   const envState = useEnv();
   const envBaseUrl = siteBaseUrl(currentSiteOf(envState));
+  /** 上一次自动填进输入框的值（=「这串不是你写的」）；手填后它就作废 */
+  const autoBaseRef = useRef('');
+  /** 上一次看到的当前环境根地址（用来识别「换环境了」） */
+  const prevEnvRef = useRef(envBaseUrl);
+  /** 用户刚手动清空过输入框：这一次不自动填回去 */
+  const clearedRef = useRef(false);
   const [testName, setTestName] = useState(() => String(boot.testName || ''));
   const [draft, setDraft] = useState<Draft | null>(null);
   /**
@@ -269,15 +275,29 @@ export default function ApiBricksPanel(props: Props) {
   );
 
   /**
-   * 空着就跟随当前环境（v0.81.0）。
+   * BaseUrl 跟随当前环境（v0.81.0 加，v0.81.2 修）。
    *
-   * 只填一次：用户手改过（baseUrlTouched）或已有值就永远不动 —— 自动覆盖输入框是最招人烦的交互。
-   * 依赖 envBaseUrl 而不是 envState：环境列表刷新但根地址没变时不该再跑一遍。
+   * 老版只「空着填一次」，于是页头切了环境、这里的地址还停在上一台机器上 ——
+   * 生成出来的代码打到旧环境，测试结论直接是假的（用户实测踩到）。
+   *
+   * 现在的规则，靠 `autoBaseRef` 记住「上一次是自动填的值」来区分：
+   *   - 输入框是空的，或内容正好等于上次自动填的 → 跟着当前环境走；
+   *   - 内容是他自己敲的（或从流程/记录继承来的）→ 一律不动，绝不覆盖手填；
+   *   - 他手动清空 → 这一次不自动填回去（要的就是空白），
+   *     但**换环境时恢复跟随**，否则「跟随」这个语义就永久失效了。
    */
   useEffect(() => {
-    if (baseUrlTouched || baseUrl) return;
-    if (envBaseUrl) setBaseUrl(envBaseUrl);
-  }, [baseUrl, baseUrlTouched, envBaseUrl]);
+    if (envBaseUrl !== prevEnvRef.current) {
+      prevEnvRef.current = envBaseUrl;
+      clearedRef.current = false;
+    }
+    if (!envBaseUrl || envBaseUrl === baseUrl) return;
+    if (clearedRef.current) return;
+    const auto = autoBaseRef.current;
+    if (baseUrl && baseUrl !== auto) return;
+    autoBaseRef.current = envBaseUrl;
+    setBaseUrl(envBaseUrl);
+  }, [baseUrl, envBaseUrl]);
 
   // 代码变了就把手改的内容交还给生成器（否则用户改一次，后面所有步骤都停在旧文本上）
   useEffect(() => {
@@ -374,6 +394,9 @@ export default function ApiBricksPanel(props: Props) {
     setBaseUrl(String(data.baseUrl || ''));
     // 载入流程等于「换成另一份内容」：存的那份没有 BaseUrl 时，应该重新跟随当前环境
     setBaseUrlTouched(!!data.baseUrl);
+    // 跟随状态也要重置：否则上一条流程手填的地址会让 effect 认为「这串是人写的」
+    autoBaseRef.current = '';
+    clearedRef.current = false;
     setTestName(String(data.testName || ''));
     setFlowWarn(false);
     setFlowHint('已载入「' + name + '」：' + restored.length + ' 步');
@@ -781,8 +804,15 @@ export default function ApiBricksPanel(props: Props) {
           }
           allowClear
           onChange={(e) => {
+            const v = e.target.value;
+            /*
+             * 清空 ≠ 手填一个地址（v0.81.2）：
+             * 清空的人想要的是空白，这里立刻弹回环境地址就是在跟他抢输入框；
+             * 但也不能因此永久停止跟随 —— 换环境时自动恢复（见上面的 effect）。
+             */
+            clearedRef.current = v === '';
             setBaseUrlTouched(true);
-            setBaseUrl(e.target.value);
+            setBaseUrl(v);
           }}
         />
         {/*
@@ -790,7 +820,16 @@ export default function ApiBricksPanel(props: Props) {
           一键填进来 —— 但只在用户还没自己写过的时候才自动填，不覆盖手填。
         */}
         {envBaseUrl && baseUrl !== envBaseUrl ? (
-          <Button size="small" type="link" onClick={() => setBaseUrl(envBaseUrl)}>
+          <Button
+            size="small"
+            type="link"
+            onClick={() => {
+              // 点它就是「重新接受环境地址」，把跟随状态也一并恢复
+              clearedRef.current = false;
+              autoBaseRef.current = envBaseUrl;
+              setBaseUrl(envBaseUrl);
+            }}
+          >
             用当前环境
           </Button>
         ) : null}

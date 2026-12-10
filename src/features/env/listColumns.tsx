@@ -1,21 +1,29 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Tooltip } from 'antd';
+import { Button, Tag, Tooltip } from 'antd';
 import api from '../../platform/api';
 import { OverflowTip } from '../../components/OverflowTip';
+import { siteIsEnv } from '../../../shared/envResolve';
 import { useEnv } from './store';
-import { apiUrlView, siteBaseUrl } from './resolve';
+import { apiUrlView, apiSiteIdOf, siteBaseUrl } from './resolve';
 import { countEnvVars, parseEnvVars } from './siteFields';
 
 /**
- * 「网站管理」「接口记录」两个列表上新增的环境列（v0.81.0）。
+ * 「网站管理」「接口记录」两个列表上新增的环境列（v0.81.0，v0.81.3 扩）。
  *
  * 为什么做成 hook 而不是直接写进 CollectionPage 的 listMeta：
  *   listMeta 是「conf.listFields → 字段定义」的一一映射，列宽/渲染都靠
- *   renderListField 的 type 分支；而这三列的值是**算出来的**（引用接口数要跨集合，
- *   完整地址要跟当前环境联动），塞不进字段定义。所以这里出一份独立的列描述，
- *   CollectionPage 只负责把权重加进 totalWeight、把列拼进 columns —— 改一行就够。
+ *   renderListField 的 type 分支；而这里几列的值是**算出来的**（引用接口数要跨集合，
+ *   用例引用数要查关联表，完整地址要跟当前环境联动），塞不进字段定义。
+ *   所以这里出一份独立的列描述，CollectionPage 只负责把权重加进 totalWeight、
+ *   把列拼进 columns —— 改一行就够。
  *
- * 数据必须真算：引用接口数按 apis 记录里的 siteId 现数，不缓存、不写死。
+ * 数据必须真算：引用接口数按 apis 记录里的 siteId 现数，用例数按 case_api_links 现数，
+ * 不缓存、不写死。
+ *
+ * v0.81.3 的两条新规矩：
+ *   · 站点行多一列「环境开关」—— 它就是「这条算不算环境」的唯一入口，
+ *     列标题**不能**叫「环境」：站点自己的 `env` 字段（测试/预发/生产）已经占了那个表头。
+ *   · 接口行多「环境」「用例」两列，「完整地址」降权（它和环境列信息重叠）。
  */
 
 export type EnvCol = {
@@ -34,15 +42,96 @@ export type EnvCol = {
   render: (row: any) => React.ReactNode;
 };
 
+export type EnvColOpts = {
+  /** 站点行「设为环境」：由页面负责落盘 + 刷新（列这里只管显示和点击） */
+  onToggleEnv?: (site: any, next: boolean) => void;
+  /** 正在切换的那条站点 id（按钮转圈/禁用） */
+  busyEnvId?: string;
+};
+
 function monoTip(text: string, className: string, maxWidth = 520) {
   return <OverflowTip text={text} className={className} maxWidth={maxWidth} />;
 }
 
-export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
+/** 站点显示名（标题优先，其次 data.name） */
+export function siteNameOf(site: any): string {
+  if (!site) return '';
+  return String(site.title || (site.data && site.data.name) || '未命名');
+}
+
+/**
+ * 站点行的「环境开关」格。
+ *
+ * 已点亮 = 绿色小标签「环境」（点一下取消）；没点亮 = 文字按钮「设为环境」。
+ * 不用⭐：星标在这个界面里已经是「收藏」的意思，一个符号两种含义等于没有含义。
+ *
+ * 点击必须 stopPropagation —— 行本身可点（进详情），不拦就会「点了按钮顺手打开抽屉」。
+ */
+function SiteEnvToggle({ site, busy, onToggle }: { site: any; busy?: boolean; onToggle?: (s: any, next: boolean) => void }) {
+  const on = siteIsEnv(site);
+  const fire = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    if (busy || !onToggle) return;
+    onToggle(site, !on);
+  };
+  /* 键盘用户也要能切：Enter/Space 冒泡到行上会开详情，所以同样要拦 */
+  const onKey = (e: React.KeyboardEvent) => {
+    e.stopPropagation();
+    if (busy || !onToggle) return;
+    if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
+      e.preventDefault();
+      onToggle(site, !on);
+    }
+  };
+  if (on) {
+    return (
+      <Tooltip title="这条站点就是可选的环境；点一下取消（取消后环境下拉里不再出现它）">
+        <Tag
+          color="green"
+          className="site-env-tag"
+          role="button"
+          tabIndex={0}
+          aria-pressed={true}
+          onClick={fire}
+          onKeyDown={onKey}
+        >
+          环境
+        </Tag>
+      </Tooltip>
+    );
+  }
+  return (
+    <Tooltip title="把这条站点设为环境（出现在右上角「当前环境」下拉里）">
+      <Button
+        type="link"
+        size="small"
+        className="site-env-btn"
+        loading={!!busy}
+        aria-pressed={false}
+        onClick={fire}
+        onKeyDown={onKey}
+      >
+        设为环境
+      </Button>
+    </Tooltip>
+  );
+}
+
+export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): EnvCol[] {
   const env = useEnv();
   const [apis, setApis] = useState<any[]>([]);
   const [apisLoaded, setApisLoaded] = useState(false);
   const needApis = confKey === 'sites';
+
+  /*
+   * 接口 → 用例引用数。
+   * 走的是 case_api_links 关联表（api.linkCounts()，主进程现算的 { apiId: n }），
+   * 不是「翻 cases 记录」—— 用例是磁盘上的 markdown，根本不在 records 里。
+   * 和上面 sites 的引用数同一个写法：跨集合现数、rows 变了就重取、不缓存。
+   */
+  const needLinks = confKey === 'apis';
+  const [linkCounts, setLinkCounts] = useState<Record<string, number>>({});
+  const [linksLoaded, setLinksLoaded] = useState(false);
 
   useEffect(() => {
     if (!needApis) {
@@ -68,6 +157,35 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
     };
   }, [needApis, rows.length]);
 
+  useEffect(() => {
+    if (!needLinks) {
+      setLinkCounts({});
+      setLinksLoaded(false);
+      return;
+    }
+    let live = true;
+    const call = (api as any).linkCounts;
+    if (typeof call !== 'function') {
+      setLinkCounts({});
+      setLinksLoaded(true);
+      return;
+    }
+    Promise.resolve(call())
+      .then((res: any) => {
+        if (!live) return;
+        setLinkCounts(res && typeof res === 'object' ? res : {});
+        setLinksLoaded(true);
+      })
+      .catch(() => {
+        if (!live) return;
+        setLinkCounts({});
+        setLinksLoaded(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [needLinks, rows.length]);
+
   const refCounts = useMemo(() => {
     const m = new Map<string, number>();
     for (const a of apis) {
@@ -79,9 +197,35 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
     return m;
   }, [apis]);
 
+  /** id → 站点记录（接口行的「环境」列要显示绑定的那套站点） */
+  const sitesById = useMemo(() => {
+    const m = new Map<string, any>();
+    for (const s of env.sites || []) {
+      if (s && s.id != null) m.set(String(s.id), s);
+    }
+    return m;
+  }, [env.sites]);
+
+  const toggleEnv = opts && opts.onToggleEnv;
+  const busyEnvId = (opts && opts.busyEnvId) || '';
+
   return useMemo<EnvCol[]>(() => {
     if (confKey === 'sites') {
       return [
+        {
+          /*
+           * 标题叫「环境开关」而不是「环境」：站点自己的 env 字段（测试/预发/生产）
+           * 已经占了「环境」这个表头，两列同名会让人以为在说同一件事。
+           */
+          key: 'envAsEnv',
+          title: '环境开关',
+          // 0.9：里面最多是一个两字标签或四个字的文字按钮，不需要宽
+          weight: 0.9,
+          min: 76,
+          render: (row: any) => (
+            <SiteEnvToggle site={row} busy={String(row && row.id) === busyEnvId} onToggle={toggleEnv} />
+          )
+        },
         {
           key: 'envBaseUrl',
           title: '根地址',
@@ -92,6 +236,9 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
           // 「名称」身上抢的（名称是这一行的身份列）。露到域名够认机器就行，全地址悬停看。
           min: 120,
           render: (row: any) => {
+            // 留空的根地址会自动从「地址」的域名派生（shared/envResolve.js 的 siteBaseUrlOf），
+            // 所以这里显示的往往是自动值 —— 列表上看不出「手填 vs 自动」，
+            // 那一层在编辑抽屉里说（SiteBaseUrlField）。
             const base = siteBaseUrl(row);
             if (!base) return <span className="muted">未填</span>;
             return monoTip(base, 'ellipsis mono');
@@ -154,19 +301,76 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
     if (confKey === 'apis') {
       return [
         {
+          /*
+           * 「环境」列（v0.81.3）：这一行到底用哪套站点拼地址。
+           *   · 绑了 → 站点名（绑定的站点不是环境时变灰 + 写明「非环境」：
+           *     地址仍按它拼，但它已经不在环境下拉里了，得让人知道这个错位）；
+           *   · 没绑 → 灰字「跟随」= 跟着右上角「当前环境」走。
+           * 这里**不过滤**非环境站点：绑定是「属于哪个站点」，与它算不算环境无关。
+           */
+          key: 'envBound',
+          title: '环境',
+          weight: 1.1,
+          min: 88,
+          render: (row: any) => {
+            const boundId = apiSiteIdOf(row);
+            if (!boundId) {
+              const cur = (env.sites || []).find((s: any) => String(s && s.id) === String(env.currentId || ''));
+              return (
+                <Tooltip
+                  title={
+                    cur
+                      ? '没绑定站点，跟着右上角「当前环境」走（现在是「' + siteNameOf(cur) + '」）'
+                      : '没绑定站点，跟着右上角「当前环境」走；现在还没选环境'
+                  }
+                >
+                  <span className="muted">跟随</span>
+                </Tooltip>
+              );
+            }
+            const bound = sitesById.get(String(boundId));
+            if (!bound) {
+              return (
+                <Tooltip title="绑定的是一个已经不存在的站点，去编辑里重新选一个环境">
+                  <span className="muted">已失效</span>
+                </Tooltip>
+              );
+            }
+            const name = siteNameOf(bound);
+            if (siteIsEnv(bound)) {
+              return (
+                <Tooltip title={'按「' + name + '」拼地址'}>
+                  <span className="ellipsis">{name}</span>
+                </Tooltip>
+              );
+            }
+            return (
+              <Tooltip
+                title={
+                  '「' +
+                  name +
+                  '」已经取消环境了（不在右上角下拉里），但这条接口仍绑着它 —— 地址照样按它拼'
+                }
+              >
+                <span className="muted ellipsis">非环境 · {name}</span>
+              </Tooltip>
+            );
+          }
+        },
+        {
           key: 'envFullUrl',
           /*
            * 标题只留「完整地址」（v0.81.1）：原来叫「完整地址（当前环境）」，
            * 11 个字符 + 内边距要 140px 以上，窄窗口下表头自己先被截成「完整地址（当…」。
            * 「当前环境」这层意思放到列 Tooltip 里说 —— 表头首先是让人扫一眼找到列。
+           *
+           * v0.81.3 降权 2.4 → 1.6：左边新加了「环境」列，它已经说明这行用的是哪套站点，
+           * 这列里重复的那段域名就不该再吃掉四分之一的行宽。min 从 220 降到 140：
+           * 够看清域名 + 一级路径即可，全地址悬停看。
            */
           title: '完整地址',
-          weight: 2.4,
-          /*
-           * 220：这列是接口记录页的主要识别信息，域名 + 一级路径要能扫出来
-           * （「https://staging.refund.example.c…」）。名称列并不长，让 40px 过来值。
-           */
-          min: 220,
+          weight: 1.6,
+          min: 140,
           render: (row: any) => {
             const view = apiUrlView(row, env.sites, env.currentId);
             if (!view.url) {
@@ -185,10 +389,45 @@ export function useEnvColumns(confKey: string, rows: any[]): EnvCol[] {
               </Tooltip>
             );
           }
+        },
+        {
+          /*
+           * 「用例」列（v0.81.3）：几条用例引用了这条接口。
+           * 数据来自 case_api_links 关联表（api.linkCounts），跨集合现数、不缓存 ——
+           * 「引用数」这类数字一旦缓存，删掉用例后列表会一直显示旧值，比不显示更糟。
+           */
+          key: 'envCaseRefs',
+          title: '用例',
+          weight: 0.6,
+          // 计数列，窄窗口让位（详情抽屉里能看到具体是哪些用例）
+          minTableW: 1000,
+          min: 56,
+          render: (row: any) => {
+            const id = String((row && row.id) || '');
+            if (!linksLoaded) return <span className="muted">—</span>;
+            const n = Number(linkCounts[id] || 0);
+            const tip = n > 0 ? '有 ' + n + ' 条用例关联了这条接口（在详情里能看具体用例）' : '还没有用例关联这条接口';
+            return (
+              <Tooltip title={tip}>
+                <span className={n ? 'mono env-count' : 'muted env-count'}>{n}</span>
+              </Tooltip>
+            );
+          }
         }
       ];
     }
 
     return [];
-  }, [confKey, env.sites, env.currentId, refCounts, apisLoaded]);
+  }, [
+    confKey,
+    env.sites,
+    env.currentId,
+    refCounts,
+    apisLoaded,
+    linkCounts,
+    linksLoaded,
+    sitesById,
+    toggleEnv,
+    busyEnvId
+  ]);
 }

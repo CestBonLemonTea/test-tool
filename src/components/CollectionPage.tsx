@@ -40,16 +40,19 @@ import ChangeImpactModal from './ChangeImpactModal';
 import ImportReportModal from './ImportReportModal';
 import CurlImportModal from './CurlImportModal';
 import PageShell from './shell/PageShell';
-import { parseAccounts, AccountRow } from './AccountsEditor';
+import { parseAccounts, accountTagsOf, AccountRow } from './AccountsEditor';
 import { OverflowTip } from './OverflowTip';
 import { parseElements } from './PageElementsEditor';
 import { rowTipOf } from './rowTips';
-import { ROLE_OPTIONS } from '../../shared/collections';
 import { asArray, fieldOptions, getOptionsSync, loadOptions, OptionsMap } from '../options';
 import { capabilitiesOf, hasHeaderAction, HeaderAction } from '../features/collections/capabilities';
 import { listFieldsWithEnv } from '../features/env/siteFields';
 import { useEnvColumns } from '../features/env/listColumns';
 import { refreshEnv, envUrlOf } from '../features/env/store';
+import { applySiteEnvToggle } from '../features/env/siteEnvToggle';
+import { apiCellMeta } from '../features/env/apiCell';
+import { menuDescOf, manageDescOf } from './headerActionText';
+import IoIntroModal, { IoIntroKind } from './IoIntroModal';
 import { setAllureHandoff } from '../features/allure/handoff';
 import { setFlowHandoff } from '../features/flows/handoff';
 import StateEmpty from './states/StateEmpty';
@@ -309,6 +312,17 @@ export default function CollectionPage({
   const [tagFilter, setTagFilter] = useState('');
   const [sortKey, setSortKey] = useState('updated_desc');
   const [busyIO, setBusyIO] = useState(false);
+  /** 「设为环境」正在写哪一条（按 id 禁用那一行的按钮，别整表转圈） */
+  const [busyEnvId, setBusyEnvId] = useState('');
+  /**
+   * 「导入备份 / 下载模板 / 导出」的说明弹窗（v0.81.3）。
+   *
+   * 这三件事的实现细节（只认 .json、会合并不会重复、档名带集合名和日期、
+   * 不含密码明文…）原来全塞在「⋯」菜单项下面，把菜单撑得比屏幕还宽。
+   * 现在菜单只留一句话，细节挪到**点完之后**的这一屏 —— 用户已经在动手了，
+   * 这时候讲才有人看，也才有地方讲清楚。
+   */
+  const [ioIntro, setIoIntro] = useState<IoIntroKind>('');
   // 分页受控：换标签 / 搜索 / 换集合要回第 1 页，别停在上一个列表的第 n 页
   const [page, setPage] = useState(1);
   const [syncing, setSyncing] = useState(false);
@@ -682,6 +696,36 @@ export default function CollectionPage({
     setPage((p) => (p > max ? max : p));
   }, [filtered.length]);
 
+  /**
+   * 站点列表的「设为环境 / 取消环境」（v0.81.3）。
+   *
+   * 为什么单独一个 handler 而不是走 store：这只是改**一个**布尔值，
+   * 但必须走 `api.saveRecord`（带 baseUpdatedAt 做冲突检测），不能整表重存。
+   * 只传 `{data:{asEnv}}` 是**不行**的 —— store/主进程对已知字段是覆盖语义，
+   * 没带的字段会被清空。所以拼装 payload 的逻辑收在 features/env/siteEnvToggle.ts，
+   * 那里负责把原 data 原样带上、只翻 asEnv 这一位。
+   */
+  const onToggleEnv = (site: any, next: boolean) => {
+    const id = String((site && site.id) || '');
+    if (!id || busyEnvId) return;
+    setBusyEnvId(id);
+    applySiteEnvToggle(site, next)
+      .then(async (res: any) => {
+        if (res && res.ok) {
+          toast(next ? '已设为环境' : '已取消环境');
+          await loadAll();
+          refreshEnv();
+        } else if (res && res.conflict) {
+          toast(res.message || '这条站点刚被别处改过，已刷新', 'warning');
+          await loadAll();
+        } else {
+          toast((res && res.message) || '改失败', 'error');
+        }
+      })
+      .catch((e: any) => toast('改失败：' + (e && e.message ? e.message : e), 'error'))
+      .finally(() => setBusyEnvId(''));
+  };
+
   const doExport = async () => {
     setBusyIO(true);
     try {
@@ -773,7 +817,15 @@ export default function CollectionPage({
 
   const openCreate = () => {
     setFormRecord(null);
-    setFormPrefill(null);
+    /*
+     * v0.81.3：新建站点显式写 `asEnv: false`。
+     *
+     * 不写的话这条记录就没有 asEnv 字段，而 siteIsEnv 的**兼容口径**是「缺字段=环境」——
+     * 于是每新建一条站点就自动混进环境下拉，越建越脏。要的是「新记录默认不算环境，
+     * 要用就在列表里点一下『设为环境』」，老记录继续靠兼容口径算环境。
+     * 只有 sites 需要；别的集合传 null，保持原行为。
+     */
+    setFormPrefill(conf.key === 'sites' ? { asEnv: false } : null);
     setFormWarnings([]);
     setFormSeq((n) => n + 1);
     setFormOpen(true);
@@ -932,14 +984,24 @@ export default function CollectionPage({
    * 处理函数按动作 key 分发，不判断集合 key。
    */
   const runHeaderAction = (key: string) => {
-    if (key === 'importData') doImport();
-    else if (key === 'importTemplate') doTemplate();
-    else if (key === 'exportData') doExport();
+    // 三个 I/O 动作先过一屏说明（细节在那儿讲），确认后才真的动手
+    if (key === 'importData') setIoIntro('import');
+    else if (key === 'importTemplate') setIoIntro('template');
+    else if (key === 'exportData') setIoIntro('export');
     else if (key === 'refresh') loadAll();
     else if (key === 'importReport') setReportOpen(true);
     else if (key === 'importCurl') setCurlOpen(true);
     else if (key === 'syncOpenApi') doSync();
     else if (key === 'impact') setImpactOpen(true);
+  };
+
+  /** 说明弹窗点「确定」：关掉它，再执行真正那个动作 */
+  const confirmIoIntro = () => {
+    const kind = ioIntro;
+    setIoIntro('');
+    if (kind === 'import') doImport();
+    else if (kind === 'template') doTemplate();
+    else if (kind === 'export') doExport();
   };
 
   /** 「⋯」统一分发：管理入口 / 录制语言不混进集合动作 */
@@ -957,57 +1019,16 @@ export default function CollectionPage({
     loadOptions(true).then(setOpts).catch(() => {});
   };
 
-  /** 菜单项说明：保留原来 hover 提示里的「导什么 / 什么格式 / 会不会覆盖」 */
-  const headerActionDesc = (action: HeaderAction): React.ReactNode => {
-    if (action === 'importData') {
-      return (
-        <>
-          <div>
-            从 JSON 备份文件<b>合并</b>记录到「{conf.name}」
-          </div>
-          <div className="pg-menu-desc">
-            · 只认 .json（集合级导入不支持整库 .db）
-            <br />· 已有的 id 会更新，不会重复
-            <br />· 标签和选项一起带过来
-          </div>
-        </>
-      );
-    }
-    if (action === 'importTemplate') {
-      return (
-        <>
-          <div>
-            下载「{conf.name}」的<b>导入模板</b>（一条字段齐全的示例记录）
-          </div>
-          <div className="pg-menu-desc">
-            · 格式和「导出」完全一致，能<b>直接导入</b>
-            <br />· 照着把示例值改成你自己的，再点「导入备份」
-            <br />· 集合加字段后模板会自动跟着变
-          </div>
-        </>
-      );
-    }
-    if (action === 'exportData') {
-      return (
-        <>
-          <div>
-            把「{conf.name}」的 <b>{slot.total} 条</b>记录导出成 JSON 文件
-          </div>
-          <div className="pg-menu-desc">
-            · 含数据、标签、收藏状态
-            <br />· <b>不含密码明文</b>（要带密码请去设置页「导出含密码」）
-            <br />· 导出走主进程全量，和「界面只载入了一部分」无关
-            <br />· 存到桌面，文件名带集合名和日期
-          </div>
-        </>
-      );
-    }
-    if (action === 'importReport') return <div>选 JMeter 报告目录，自动填一条压测记录</div>;
-    if (action === 'importCurl') return <div>粘贴 cURL，解析后预填接口表单</div>;
-    if (action === 'syncOpenApi') return <div>从 Apifox 导出的 openapi.json 同步接口镜像（幂等）</div>;
-    if (action === 'impact') return <div>看上次同步改了哪些接口、影响哪些用例</div>;
-    return <div>重新读取列表</div>;
-  };
+  /**
+   * 菜单项说明：**一句话，只讲做什么**（v0.81.3）。
+   *
+   * 原来这里给「导入备份 / 下载模板 / 导出」各写了 3–4 行小作文（只认 .json、
+   * 文件名带集合名和日期、不含密码明文…），结果菜单被撑得比屏幕还宽，用户反而
+   * 一个字都不看。现在实现细节全部搬到**点击之后的弹窗第一屏**（见 ioIntro 那段），
+   * 用户已经在动手了，那时候讲才有人看。文案和 12 字上限的判断在 headerActionText.ts，
+   * 那边也是测试断言的地方 —— 别再在这里写长句。
+   */
+  const headerActionDesc = (action: HeaderAction): React.ReactNode => <div>{menuDescOf(action)}</div>;
 
   /**
    * 「⋯」菜单 = 原有集合动作 + 管理模块/项目 + 录制语言。
@@ -1046,11 +1067,7 @@ export default function CollectionPage({
               label: (
                 <div className="pg-menu-item">
                   <div className="pg-menu-title">{OPTION_MANAGE_LABEL[optionManageKind]}</div>
-                  <div className="pg-menu-help">
-                    {optionManageKind === 'module'
-                      ? '维护接口记录里「模块 / 目录」的候选：只改下拉，不动已有记录的值'
-                      : '维护页面元素里「所属项目」的候选：只改下拉，不动已有记录的值'}
-                  </div>
+                  <div className="pg-menu-help">{manageDescOf(optionManageKind)}</div>
                 </div>
               )
             }
@@ -1288,7 +1305,8 @@ export default function CollectionPage({
     const tip = [
       def.label ? `用途：${def.label}` : '',
       `账号：${def.account || '—'}`,
-      def.role && def.role.length ? `角色：${def.role.join('、')}` : '',
+      /* v0.81.3：角色并入标签了，这里跟着读标签（accountTagsOf），别再读已废弃的 role */
+      accountTagsOf(def).length ? `标签：${accountTagsOf(def).join('、')}` : '',
       more > 0 ? `另有 ${more} 个账号，点开详情查看` : ''
     ]
       .filter(Boolean)
@@ -1468,7 +1486,7 @@ export default function CollectionPage({
    * 权重必须计入 totalWeight：列宽是按权重重新分配百分比算的，
    * 少算一份就会出现「百分比总和 < 100%、浏览器摊空隙」那个老 bug。
    */
-  const envColsAll = useEnvColumns(conf.key, all);
+  const envColsAll = useEnvColumns(conf.key, all, { onToggleEnv, busyEnvId });
   /**
    * 窄窗口剔掉次要列（v0.81.1）。
    * 判据是**表格实际宽度**而不是窗口宽度：分栏时左栏宽度跟窗口不成比例，
@@ -1668,15 +1686,44 @@ export default function CollectionPage({
     return items.length ? items : null;
   };
 
+  /*
+   * 「这条记录有没有方法字段」＝「这是接口记录」。
+   *
+   * 不写 `conf.key === 'apis'`：本文件的既有约定是按字段声明判断能力（见上面
+   * optionManageKind 那段注释），写死集合 key 会在下一个有 method 的集合上再翻一次车；
+   * scripts/test-module-field.cjs 也把这条钉成了守卫。
+   */
+  const hasApiMethod = (conf.fields || []).some((f: any) => f.key === 'method');
+
   const columns: any[] = [
     {
       title: titleLabel,
       dataIndex: 'title',
       key: 'title',
       width: titleWidth,
-      ellipsis: true,
-      render: (text: string, r: any) => (
-        <div className="title-cell">
+      /**
+       * 接口列是两行（方法+名称 / 路径+计数），antd 的列级 ellipsis 会给 td 加
+       * `white-space:nowrap`，把第二行压扁成一行还被切掉 → 只对没有第二行的集合开。
+       * 名称本身的截断由单元格里的 OverflowTip 负责，不依赖列级 ellipsis。
+       */
+      ellipsis: !hasApiMethod,
+      render: (text: string, r: any) => {
+        /**
+         * 接口记录的「一眼看完」单元格（v0.81.3）：抄 jmx 列表的成熟做法。
+         *
+         * 第一行 = 方法徽标 + 名称；第二行灰字 = 路径 · N 参数 · N 头 · body 类型。
+         * 第二行全是**现算**的（apiCellMeta 读记录里的 params / headers / bodyType / body），
+         * 不落任何冗余字段 —— 记录一改，这里立刻跟着变。
+         * 方法色复用 METHOD_OPTIONS 那一套（跟详情/表单一致），别另起一套配色。
+         */
+        const meta = hasApiMethod ? apiCellMeta(r) : null;
+        return (
+        <div className={meta ? 'title-cell title-cell-block' : 'title-cell'}>
+          {meta ? (
+            <Tag className="api-method-tag" color={meta.color}>
+              {meta.method}
+            </Tag>
+          ) : null}
           {!noFav && r.favorite ? <StarFilled style={{ color: '#f5b301', fontSize: 12, flex: '0 0 auto' }} /> : null}
           {/*
             v0.76.4：名称格悬停。
@@ -1766,8 +1813,10 @@ export default function CollectionPage({
               {t}
             </Tag>
           ))}
+          {meta ? <div className="title-meta muted">{meta.meta}</div> : null}
         </div>
-      )
+        );
+      },
     },
     ...listMeta.map(({ key, f, weight }: any) => ({
       /*
@@ -2552,6 +2601,51 @@ export default function CollectionPage({
         onImportMany={onCurlImportMany}
       />
 
+      {/*
+        「导入备份 / 下载模板 / 导出」的说明弹窗（v0.81.3）。
+        菜单里每个动作现在只有一句话，细节全搬到这一屏 —— 用户已经点进来了，
+        这时候讲格式、讲合并语义、讲档名和密码策略才有用。
+      */}
+      <IoIntroModal kind={ioIntro} busy={busyIO} onConfirm={confirmIoIntro} onCancel={() => setIoIntro('')}>
+        {ioIntro === 'import' ? (
+          <div>
+            <div>
+              从 JSON 备份文件<b>合并</b>记录到「{conf.name}」：已有的 id 会更新，不会重复。
+            </div>
+            <ul className="io-intro-list">
+              <li>只认 .json —— 集合级导入不支持整库 .db</li>
+              <li>标签和选项一起带过来</li>
+              <li>选完文件会先报「将导入多少条」，确认后才写库</li>
+            </ul>
+          </div>
+        ) : ioIntro === 'template' ? (
+          <div>
+            <div>
+              下载「{conf.name}」的<b>导入模板</b>：一条字段齐全的示例记录。
+            </div>
+            <ul className="io-intro-list">
+              <li>格式和「导出」完全一致，能直接导入</li>
+              <li>照着把示例值改成你自己的，再点「导入备份」</li>
+              <li>集合加字段后模板会自动跟着变</li>
+            </ul>
+          </div>
+        ) : ioIntro === 'export' ? (
+          <div>
+            <div>
+              把「{conf.name}」的 <b>{slot.total} 条</b>记录导出成 JSON 文件。
+            </div>
+            <ul className="io-intro-list">
+              <li>含数据、标签、收藏状态</li>
+              <li>
+                <b>不含密码明文</b>；要带密码请去「设置 → 数据与备份 → 导出含密码」（那里有二次确认）
+              </li>
+              <li>导出走主进程全量，和「界面只载入了一部分」无关</li>
+              <li>存到桌面，文件名带集合名和日期</li>
+            </ul>
+          </div>
+        ) : null}
+      </IoIntroModal>
+
       {/* 「⋯ → 管理模块… / 管理项目…」：只嵌那一套选项集，保存也只保存那一套 */}
       <Modal
         open={!!manageKind}
@@ -2602,16 +2696,20 @@ export default function CollectionPage({
               >
                 <div className="account-picker-main">
                   <span className="account-picker-label">{a.label || a.account || '未命名'}</span>
-                  {a.role && a.role.length ? (
+                  {/*
+                    v0.81.3：「角色」已经并入标签，`AccountRow.role` 只剩 @deprecated 占位。
+                    原来这里读的是 a.role → 对任何新数据都永远渲染不出东西（静默变空）。
+                    改成读 accountTagsOf（AccountsEditor 导出的那一个口径），
+                    颜色也不再用 ROLE_OPTIONS 反查 —— AccountsEditor 自己的标签就是朴素 Tag，
+                    两处长相保持一致才不显得像两套系统。
+                  */}
+                  {accountTagsOf(a).length ? (
                     <span className="role-tags" style={{ marginLeft: 8 }}>
-                      {a.role.map((v) => {
-                        const opt = ROLE_OPTIONS.find((o: any) => o.value === v);
-                        return (
-                          <Tag key={v} color={opt && opt.color ? opt.color : 'default'} style={{ margin: '0 4px 0 0' }}>
-                            {opt ? opt.label : v}
-                          </Tag>
-                        );
-                      })}
+                      {accountTagsOf(a).map((t) => (
+                        <Tag key={t} style={{ margin: '0 4px 0 0' }}>
+                          {t}
+                        </Tag>
+                      ))}
                     </span>
                   ) : null}
                 </div>

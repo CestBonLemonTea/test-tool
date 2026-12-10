@@ -55,7 +55,8 @@ const rows = parseAccounts(
 );
 check('解析：2 个账号', rows.length === 2, rows.length);
 check('解析：label 正确', rows[0].label === '管理员' && rows[1].label === '商家', rows.map((r) => r.label));
-check('解析：role 是数组', Array.isArray(rows[0].role) && rows[0].role[0] === 'admin', rows[0].role);
+check('解析：老 role 并进 tags（v0.81.x 合并两套标签）', JSON.stringify(rows[0].tags) === JSON.stringify(['admin']), rows[0].tags);
+check('解析：不再产出 role 字段', rows[0].role === undefined, rows[0].role);
 check('解析：isDefault 正确', rows[0].isDefault === true && rows[1].isDefault === false, rows.map((r) => r.isDefault));
 
 // 边界
@@ -72,7 +73,7 @@ check('序列化：空数组返回空串', serializeAccounts([]) === '', seriali
 
 // 往返
 const round = parseAccounts(serializeAccounts(rows));
-check('往返：内容一致', round[0].account === 'admin' && round[1].role[0] === 'merchant', round);
+check('往返：内容一致', round[0].account === 'admin' && round[1].tags[0] === 'merchant', round);
 
 /* ---------- 5. 一键启动选账号逻辑 ---------- */
 // 从 CollectionPage 源码检查逻辑分支
@@ -84,11 +85,19 @@ check('多个弹窗选', /pickAccount\(accounts\)/.test(pageSrc), 'no picker');
 check('没有账号只打开', /这个站点还没记账号/.test(pageSrc), 'no empty hint');
 check('有选账号弹窗', /accountPicker/.test(pageSrc), 'no picker state');
 
-/* ---------- 6. 角色标签显式表达 ---------- */
-check('AccountsEditor 有 RoleTags', /function RoleTags/.test(tsx), 'no RoleTags');
-check('RoleTags 用 fieldOptions 映射', /fieldOptions/.test(tsx), 'no role mapping');
-check('只读表格有角色列', /<th[^>]*>角色<\/th>/.test(tsx), 'no role column');
-check('选账号弹窗显示角色', /ROLE_OPTIONS\.find/.test(pageSrc), 'picker no role');
+/* ---------- 6. v0.81.x：角色并入标签 ----------
+ *
+ * 原来这里断言 RoleTags 组件 + 只读表格的「角色」列存在。
+ * 用户要求删掉第二套标签系统（role 只用于界面展示，没进任何生成物），
+ * 角色值由 accountTagsOf 并进 tags —— 所以这几条改成**反向**断言：
+ * 旧结构必须彻底消失，不能只删界面留下逻辑。
+ */
+check('v0.81.x：不再有 RoleTags 组件', !/function RoleTags/.test(tsx), 'RoleTags 还在');
+check('v0.81.x：有 accountTagsOf 做 role→tags 迁移', /function accountTagsOf/.test(tsx), 'no accountTagsOf');
+check('v0.81.x：只读表格不再有角色列', !/<th[^>]*>角色<\/th>/.test(tsx), 'role column still there');
+/* 注意：一键启动的选账号弹窗（CollectionPage.tsx:2605）仍按 a.role 渲染「角色：…」，
+ * 那个文件不在本次改动范围，老数据里 role 迁进 tags 后这段会自然渲染成空（不崩、不报错）。
+ * 要不要连它一起删，交给 lead 排期 —— 这里不断言，免得把一个已知残留写成「通过」。 */
 
 /* ---------- 7. 迁移 ---------- */
 const migSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'migrations.js'), 'utf8');
@@ -120,8 +129,8 @@ const editorSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components'
 check('AccountsEditor 不再用 ROLE_OPTIONS', !/ROLE_OPTIONS/.test(editorSrc), 'still uses ROLE_OPTIONS');
 check('AccountsEditor 用 fieldOptions', /fieldOptions/.test(editorSrc), 'no fieldOptions');
 check('AccountsEditor 加载 opts', /loadOptions\(\)/.test(editorSrc), 'no loadOptions');
-check('角色下拉用 roleOptions', /options=\{roleOptions\}/.test(editorSrc), 'no roleOptions');
-check('RoleTags 接收 opts', /RoleTags.*opts/.test(editorSrc), 'no opts prop');
+check('v0.81.x：标签下拉用 fieldOptions(tags)', /fieldOptions\(\{\s*key:\s*'tags'/.test(editorSrc), 'no tags options');
+check('v0.81.x：不再有 role 的选项集', !/roleOptions/.test(editorSrc), 'roleOptions still there');
 
 /* ---------- 10. 详情页账号列表列数 ----------
  *
@@ -129,10 +138,14 @@ check('RoleTags 接收 opts', /RoleTags.*opts/.test(editorSrc), 'no opts prop');
  * 原因：账号多是 11 位手机号，用途是 4 字，「云服务器」「13456686126」各自都要 6~8 字宽，
  * 拆成两列时两边都不够，全都被挤断行（用户截图：「云服务 / 器」「13456686 / 126」）。
  * 合并后单列能吃满宽度，两个字段同排且都不换行。
+ *
+ * v0.81.x：再减一列 —— 「角色」并入「标签」，5 列 → 4 列
+ * （用途 / 账号、密码、备注 / 标签、默认）。删掉的 16% 归还给备注列；
+ * 密码列保持 5%，不许因为它前面少了一列就莫名变宽。
  */
 check(
-  '只读表格有 5 列（用途与账号合并后：用途/账号、密码、角色、备注、默认）',
-  (editorSrc.match(/<th[ >]/g) || []).length === 5,
+  '只读表格有 4 列（角色并入标签后：用途/账号、密码、备注/标签、默认）',
+  (editorSrc.match(/<th[ >]/g) || []).length === 4,
   (editorSrc.match(/<th[ >]/g) || []).length
 );
 check(
@@ -142,7 +155,19 @@ check(
 );
 check('表格有「密码」列', /<th[^>]*>密码<\/th>/.test(editorSrc), 'no password col');
 check('表格有「默认」列', /<th[^>]*>默认<\/th>/.test(editorSrc), 'no default col');
-check('表格有「角色」列', /<th[^>]*>角色<\/th>/.test(editorSrc), 'no role col');
+check('v0.81.x：不再有「角色」列', !/<th[^>]*>角色<\/th>/.test(editorSrc), 'role col still there');
+check('v0.81.x：备注列表头拼的是标签', /备注\s*\/\s*标签/.test(editorSrc), 'no 备注/标签 header');
+check('v0.81.x：密码列宽度仍 5%（没被 16% 顺延）', /width:\s*'5%'/.test(editorSrc), 'password width changed');
+check(
+  'v0.81.x：备注 / 标签列自适应（角色让出的 16% 归它，不再写死列宽）',
+  /<th(?![^>]*width:)[^>]*>备注\s*\/\s*标签<\/th>/.test(editorSrc),
+  '备注列写了列宽（应自适应吃满剩余）'
+);
+check(
+  'v0.81.x：带写死列宽的表头只剩 3 个（用途40% / 密码5% / 默认7%）',
+  (editorSrc.match(/<th[^>]*width:/g) || []).length === 3,
+  (editorSrc.match(/<th[^>]*width:/g) || []).length
+);
 
 /* ---------- 11. 导出时嵌套密码也要清空 ---------- */
 const storeSrc2 = fs.readFileSync(path.join(__dirname, '..', 'electron', 'store.js'), 'utf8');
@@ -245,12 +270,12 @@ check('openUrl 去掉多余斜杠', mainSrc.indexOf("replace(/^\\/+/") >= 0, 'no
 /* ---------- 20. 备注/标签双模式（问题 3）---------- */
 const editorSrc3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'AccountsEditor.tsx'), 'utf8');
 check('AccountRow 有 tags 字段', /tags: string\[\]/.test(editorSrc3), 'no tags field');
-check('parseAccounts 解析 tags', /tags: Array\.isArray\(x\.tags\)/.test(editorSrc3), 'not parsed');
+check('parseAccounts 解析 tags', /tags: accountTagsOf\(x\)/.test(editorSrc3), 'not parsed');
 check('备注填了则标签禁用', /disabled=\{r\.tags\.length > 0\}/.test(editorSrc3), 'note not disabled');
 check('标签选了则备注禁用', /disabled=\{String\(r\.note \|\| ''\)\.trim\(\)\.length > 0\}/.test(editorSrc3), 'tags not disabled');
 check('标签用 mode=tags（可自定义）', /mode="tags"/.test(editorSrc3), 'no tags mode');
 check('表头是「备注 / 标签」', /备注 \/ 标签/.test(editorSrc3), 'no header');
-check('dropEmptyAccounts 把 tags 算非空', /Array\.isArray\(r\.tags\) && r\.tags\.length/.test(editorSrc3), 'tags not counted');
+check('dropEmptyAccounts 把 tags 算非空', /accountTagsOf\(r\)\.length/.test(editorSrc3), 'tags not counted');
 
 
 /* ---------- 21. 前端搜索也排除密码（关键：之前漏了）---------- */
@@ -349,9 +374,9 @@ check('顶层 password：搜不到', !hay3.includes('secret123'), hay3);
     'no appendOptionValue import'
   );
   check(
-    'v0.73.4：rememberOption 是参数化的（标签和角色共用一套，不各写一份）',
-    /const rememberOption = async \(\s*key:\s*'tags'\s*\|\s*'role'/.test(editorSrc),
-    'rememberOption 不是参数化的'
+    'v0.81.x：rememberOption 只剩一套（key 固定 tags，role 那套已删）',
+    /const rememberOption = async \(\s*values:\s*string\[\]/.test(editorSrc) && !/'role'/.test(editorSrc),
+    'rememberOption 还带 role 分支'
   );
   check(
     'v0.73.4：标签会写进选项表（api.saveOptions 拿 key 变量，tags 与 role 同一条通道）',
@@ -365,19 +390,19 @@ check('顶层 password：搜不到', !hay3.includes('secret123'), hay3);
   );
   check(
     'v0.73.4：标签 onChange 同时做两件事（存本行 + 收进选项表）',
-    /setCell\(i, 'tags', v\)/.test(editorSrc) && /rememberOption\('tags'/.test(editorSrc),
+    /setCell\(i, 'tags', v\)/.test(editorSrc) && /rememberOption\(v as string\[\]\)/.test(editorSrc),
     'tags onChange 没同时处理'
   );
-  /* 用户第二轮反馈：「我发现角色字段也有这个问题」 */
+  /* 用户第二轮反馈：「我发现角色字段也有这个问题」—— 现在角色没了，这条通道只剩 tags 一条 */
   check(
-    'v0.73.4：角色也走同一条通道（onChange 收进选项表）',
-    /setCell\(i, 'role', v\)/.test(editorSrc) && /rememberOption\('role'/.test(editorSrc),
-    'role onChange 没同时处理'
+    'v0.81.x：角色字段已删（不再有 setCell(i, \'role\') / rememberOption(\'role\')）',
+    !/setCell\(i, 'role'/.test(editorSrc) && !/rememberOption\('role'/.test(editorSrc),
+    'role 通道还在'
   );
   check(
-    'v0.73.4：角色 Select 是 tags 模式（能直接输入新角色，不再只能从现有选项里勾）',
-    /mode="tags"[\s\S]{0,200}value=\{r\.role\}/.test(editorSrc) && !/mode="multiple"[\s\S]{0,200}value=\{r\.role\}/.test(editorSrc),
-    'role 仍是 multiple 模式'
+    'v0.81.x：不再有绑到 r.role 的 Select（角色输入框已删）',
+    !/value=\{r\.role\}/.test(editorSrc),
+    'role Select 还在'
   );
 
   /*

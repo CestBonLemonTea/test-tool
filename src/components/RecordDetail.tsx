@@ -29,6 +29,12 @@ import AccountsEditor from './AccountsEditor';
 import SniffPanel, { type SniffBrowser, type SniffPhase, type SniffTarget } from './SniffPanel';
 import { caseKey, knownCaseKeys, loadCaseIndex } from '../caseIndex';
 import { matchOnlyFor, recentForApi, resultTone, runLine } from '../../shared/runs';
+/*
+ * 根地址的「自动派生」口径只认 shared/envResolve.js 这一份：
+ * 手填优先、留空取 url 的 origin。详情页只负责显示，不自己拼 origin ——
+ * 两套实现必然分叉（合成物 / 配置 / 列表页都得用同一个）。
+ */
+import { siteBaseUrlOf, siteBaseUrlSourceOf } from '../../shared/envResolve';
 import { RUN_KIND_OPTIONS } from '../../shared/collections';
 import VarFillModal from './VarFillModal';
 import CaseLinkModal from './CaseLinkModal';
@@ -454,6 +460,8 @@ export default function RecordDetail({
   };
 
   const isApis = conf.key === 'apis';
+  /** 站点详情：根地址有「自动派生」这层语义（见 renderValue 里的 baseUrl 分支） */
+  const isSite = conf.key === 'sites';
 
   /**
    * 「用这条接口生成代码」→ 代码生成页（S3 / 评审 §4.6）。
@@ -752,10 +760,49 @@ export default function RecordDetail({
 
   const renderValue = (f: any) => {
     const raw = data[f.key];
+
+    /*
+     * 根地址（v0.81.x）：`baseUrl` 留空**不再是「没填」**，而是「从 url 的域名自动派生」。
+     *
+     * 新契约在 shared/envResolve.js：手填的 baseUrl 优先，留空就取 url 的 origin，
+     * `siteBaseUrlSourceOf` 告诉我们这个值是人填的还是派生出来的。
+     * 所以这里必须**走在下面那条空值判断之前** —— 走后面的话 raw 为空会先被打成
+     * 破折号，派生逻辑永远轮不到。
+     *
+     * 派生只读不写：不改 data.baseUrl，否则「自动」就变成「自定义」，
+     * 用户之后改地址时根地址不会跟着变。
+     */
+    if (isSite && f.key === 'baseUrl') {
+      const source = siteBaseUrlSourceOf(record);
+      if (source === 'none') return <span className="muted">—</span>;
+      const shown = siteBaseUrlOf(record);
+      return (
+        <Space size={4}>
+          <a onClick={() => openExternal(shown)}>{shown}</a>
+          {/* 「自动」是醒目的灰标而不是普通文字：用户得知道这不是他填的值 */}
+          {source === 'auto' ? (
+            <Tooltip title="没填根地址，这是从「地址」的域名自动带出来的；填了根地址就以你填的为准">
+              <Tag bordered={false} className="muted" style={{ marginInlineEnd: 0 }}>
+                自动
+              </Tag>
+            </Tooltip>
+          ) : null}
+        </Space>
+      );
+    }
+
     if (raw === undefined || raw === null || raw === '') {
       // 「我的备注」是整个镜像模块最值钱的字段，空着就给一句灰字指路（不是警告）
       if (f.key === 'myNote') {
         return <span className="muted">还没写 —— 点「编辑」在「我的备注」里填，同步永不覆盖</span>;
+      }
+      /*
+       * 关联类字段空着不是「缺数据」，而是「留空有含义」（v0.81.2）。
+       * 「绑定环境」留空 = 跟随当前环境，显示一个破折号等于让人去猜；
+       * 所以有 placeholder 就用它当说明 —— 那句本来就是写给用户看的。
+       */
+      if (f.type === 'link' && f.placeholder) {
+        return <span className="muted">{String(f.placeholder)}</span>;
       }
       return <span className="muted">—</span>;
     }
@@ -807,8 +854,19 @@ export default function RecordDetail({
           </span>
         );
       }
-      case 'link':
-        return links[raw] ? <span>{links[raw]}</span> : <span className="muted">（关联记录已删除）</span>;
+      case 'link': {
+        /*
+         * 空值先判（v0.81.2）：以前 raw 为空会掉进下面的「已删除」分支，
+         * 可「没绑环境」跟「绑的那个环境被删了」是两件完全不同的事 ——
+         * 前者是常态（跟随当前环境），后者才该报警。
+         * 有 placeholder 就当说明用（「留空 = 跟随当前环境」），没有就退回破折号。
+         */
+        const id = raw === undefined || raw === null ? '' : String(raw).trim();
+        if (!id) {
+          return <span className="muted">{f.placeholder ? String(f.placeholder) : '—'}</span>;
+        }
+        return links[id] ? <span>{links[id]}</span> : <span className="muted">（关联记录已删除）</span>;
+      }
       case 'url':
         return (
           <Space size={2}>

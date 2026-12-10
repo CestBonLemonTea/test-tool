@@ -6123,6 +6123,14 @@ body {
   color: var(--muted);
 }
 
+/*
+ * 内层胶囊（v0.81.2：任何环境都是一枚胶囊，只是颜色不同）。
+ *
+ * 上一版只有生产环境才有底色，测试环境就是一串裸文字 —— 同一条页头，
+ * 切个环境整个控件的形态就变了，看着像在两种设计之间跳。
+ * 现在统一：灰底 + 细边（测试/预发/未选），黄底 + 黄边（生产），
+ * 尺寸、圆角、内边距完全一致，只换颜色。
+ */
 .env-bar-inner {
   display: inline-flex;
   align-items: center;
@@ -6130,9 +6138,10 @@ body {
   gap: var(--sp-2);
   box-sizing: border-box;
   max-width: 100%;
-  padding: 1px 6px;
-  border: 1px solid transparent;
+  padding: 2px 10px;
+  border: 1px solid var(--line-soft);
   border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
 }
 .env-bar-label {
   color: var(--muted);
@@ -6231,24 +6240,14 @@ body {
   line-height: 18px;
   white-space: nowrap;
 }
-.env-bar-warn {
-  flex: 0 0 auto;
-  color: var(--warning);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  white-space: nowrap;
-}
-
 /*
- * 生产环境：只把「内容胶囊」染成黄底，不再是整条通栏。
+ * 生产环境：把「内容胶囊」染成黄底（v0.81.2 起测试环境是灰胶囊，两者只差颜色）。
  *
- * v0.81.0 原本画在 .env-bar 上，用户反馈「黄框样式不太对」——
- * 通栏大黄带既抢眼又像报错，还挤掉了它右边本该留给页头按钮的空间。
- * 现在的处理：胶囊收在内容周围（贴右侧），标签、根地址、说明文字全变黄，
- * 视觉上是一枚「状态徽章」而不是一条告警条 —— 该醒目还是醒目。
+ * v0.81.0 原本画在 .env-bar 通栏上，用户反馈「黄框样式不太对」—— 通栏大黄带既抢眼
+ * 又像报错。现在是同一枚胶囊换色：垫色 + 边框 + 文字统一变黄，尺寸与灰胶囊一致。
+ * v0.81.2 连「生产环境 · 接口地址是真的，别乱复制」那句也删了 —— 黄底 + 标签够了。
  */
 .env-bar--prod .env-bar-inner {
-  padding: 2px 10px;
   border-color: var(--warning-line);
   background: var(--warning-soft);
 }
@@ -6297,3 +6296,96 @@ body {
   white-space: nowrap;
 }
 
+
+/* ------------------------------------------------------------------ *
+ * v0.81.3：站点「设为环境」+ 接口记录「一眼看完」+ I/O 说明弹窗
+ *
+ * 只新增规则，不改上面任何一条已有规则的值（styles.css 本轮纪律）。
+ * 颜色一律走变量：绿 = --success（环境已点亮），灰 = --muted（未点亮的客观提示）。
+ * ------------------------------------------------------------------ */
+
+/* 站点列表：已点亮 = 小绿标签（可点，点掉就取消环境）。⭐ 留给「收藏」，这里不抢。 */
+.site-env-tag {
+  margin: 0;
+  cursor: pointer;
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: nowrap;
+}
+.site-env-tag:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm);
+}
+/* 未点亮 = 文字按钮，默认低调，悬停才显形（列表里大部分站点都不是环境） */
+.site-env-btn {
+  padding: 0;
+  height: auto;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.site-env-btn:hover {
+  color: var(--primary-text);
+}
+
+/* 根地址派生行：说明 / 必填提示 / 「看着不像完整地址」三种灰字 */
+.site-baseurl-note,
+.site-baseurl-hint,
+.site-baseurl-warn {
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+  margin-top: 4px;
+}
+.site-baseurl-note {
+  color: var(--muted);
+}
+.site-baseurl-note b {
+  color: var(--text-body);
+}
+/* 自动派生的值弱化一点：它是「算出来的」，不是用户填的 */
+.site-baseurl-note[data-source='auto'] {
+  color: var(--muted);
+}
+.site-baseurl-warn {
+  color: var(--warning);
+}
+.site-baseurl-hint {
+  color: var(--muted);
+}
+
+/* 接口记录「一眼看完」：第一行方法徽标 + 名称，第二行路径 · 参数 · 头 · body */
+.title-cell-block {
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+.api-method-tag {
+  margin: 0 6px 0 0;
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 18px;
+  flex: 0 0 auto;
+}
+.title-meta {
+  flex: 1 0 100%;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  line-height: 1.5;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* I/O 说明弹窗（导入 / 模板 / 导出）正文：第一屏就把实现细节讲完 */
+.io-intro {
+  font-size: var(--fs-sm);
+  line-height: 1.8;
+  color: var(--text-body);
+}
+.io-intro-list {
+  margin: 8px 0 0;
+  padding-inline-start: 18px;
+  color: var(--muted);
+}
+.io-intro-list li {
+  margin: 2px 0;
+}

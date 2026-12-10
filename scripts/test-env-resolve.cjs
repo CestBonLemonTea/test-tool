@@ -11,9 +11,16 @@
  * 纯 unit 档：只读仓库文件 + 内存运算，不碰磁盘、不碰 electron。
  */
 const path = require('path');
-const { joinUrl, splitUrl, isAbsoluteUrl, apiPathOf, resolveApiUrl, matchSiteByHost } = require(
-  path.join(__dirname, '..', 'shared', 'envResolve.js')
-);
+const {
+  joinUrl,
+  splitUrl,
+  isAbsoluteUrl,
+  apiPathOf,
+  resolveApiUrl,
+  matchSiteByHost,
+  siteBaseUrlOf,
+  originOf
+} = require(path.join(__dirname, '..', 'shared', 'envResolve.js'));
 /**
  * v0.82.0：环境变量 → 生成代码。同一份实现（shared/envResolve.js），
  * 这里只测「纯函数这一层」，越界/回执/密钥读法的行为都在这个文件里钉死；
@@ -181,14 +188,51 @@ check(
   resolveApiUrl({ url: '/api/x' }, null)
 );
 check(
-  'no-base：环境没填根地址 → 不给地址（不借别的环境）',
+  'no-base：既没填根地址、地址里也没有域名 → 不给地址（不借别的环境）',
   eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: '' }), { url: '', reason: 'no-base' }),
   resolveApiUrl({ url: '/api/x' }, { baseUrl: '' })
+);
+check(
+  'no-base（负向）：url 只有路径 /admin，派不出域名 → 仍是 no-base',
+  eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: '', url: '/admin' }), { url: '', reason: 'no-base' }),
+  resolveApiUrl({ url: '/api/x' }, { baseUrl: '', url: '/admin' })
 );
 check(
   'no-base：根地址没写协议也算没有（拼出来必然错）',
   eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: 'test.com' }), { url: '', reason: 'no-base' }),
   resolveApiUrl({ url: '/api/x' }, { baseUrl: 'test.com' })
+);
+check(
+  '手填的根地址优先（哪怕写得不对），不会被 url 的域名顶掉',
+  eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: 'test.com', url: 'https://auto.example.com/admin' }), {
+    url: '',
+    reason: 'no-base'
+  }),
+  resolveApiUrl({ url: '/api/x' }, { baseUrl: 'test.com', url: 'https://auto.example.com/admin' })
+);
+check(
+  'ok（派生）：baseUrl 留空 + url 是完整地址 → 用 url 的 origin 拼',
+  eq(resolveApiUrl({ url: '/api/x' }, { baseUrl: '', url: 'https://auto.example.com/admin' }), {
+    url: 'https://auto.example.com/api/x',
+    reason: 'ok'
+  }),
+  resolveApiUrl({ url: '/api/x' }, { baseUrl: '', url: 'https://auto.example.com/admin' })
+);
+check(
+  'ok（派生）：baseUrl 缺字段也一样（导入模板只给了 url）',
+  eq(resolveApiUrl({ url: '/api/x' }, { url: 'https://auto.example.com:8443/v1/admin' }), {
+    url: 'https://auto.example.com:8443/api/x',
+    reason: 'ok'
+  }),
+  resolveApiUrl({ url: '/api/x' }, { url: 'https://auto.example.com:8443/v1/admin' })
+);
+check(
+  'ok（派生）：url 上的路径 /v1 不进根地址（origin 只取协议+主机+端口）',
+  eq(resolveApiUrl({ url: '/api/x' }, { url: 'https://auto.example.com/v1/admin' }), {
+    url: 'https://auto.example.com/api/x',
+    reason: 'ok'
+  }),
+  resolveApiUrl({ url: '/api/x' }, { url: 'https://auto.example.com/v1/admin' })
 );
 check(
   'no-path：接口没路径',
@@ -220,6 +264,33 @@ check(
 }
 
 /* ============================================================
+ * 5.5 siteBaseUrlOf / originOf：根地址「留空 = 从地址派生」
+ *
+ * 为什么单独钉：派生是**读侧**行为。写盘时必须保持「留空就是留空」，
+ * 否则「自动」会变成「自定义」——用户以后改地址，根地址不再跟着变。
+ * ============================================================ */
+check('siteBaseUrlOf：手填的根地址原样返回', siteBaseUrlOf({ data: { baseUrl: 'https://manual.com/v1' } }) === 'https://manual.com/v1', siteBaseUrlOf({ data: { baseUrl: 'https://manual.com/v1' } }));
+check(
+  'siteBaseUrlOf：baseUrl 留空 → 从 url 派生 origin',
+  siteBaseUrlOf({ data: { baseUrl: '', url: 'https://auto.com/admin' } }) === 'https://auto.com',
+  siteBaseUrlOf({ data: { baseUrl: '', url: 'https://auto.com/admin' } })
+);
+check('siteBaseUrlOf：baseUrl 缺字段 → 派生', siteBaseUrlOf({ url: 'https://auto.com:8443/x' }) === 'https://auto.com:8443', siteBaseUrlOf({ url: 'https://auto.com:8443/x' }));
+check('siteBaseUrlOf：url 只有路径 → 派生不出来，空串', siteBaseUrlOf({ data: { url: '/admin' } }) === '', siteBaseUrlOf({ data: { url: '/admin' } }));
+check('siteBaseUrlOf：什么都没有 → 空串（不抛）', siteBaseUrlOf(null) === '' && siteBaseUrlOf({}) === '', siteBaseUrlOf({}));
+check('siteBaseUrlOf：手填的优先于派生', siteBaseUrlOf({ data: { baseUrl: 'https://manual.com', url: 'https://auto.com/x' } }) === 'https://manual.com');
+{
+  // 派生必须是只读的：跑一次之后记录里不许多出 baseUrl
+  const rec = { id: 'x', data: { url: 'https://auto.com/admin' } };
+  siteBaseUrlOf(rec);
+  check('siteBaseUrlOf：派生值不回写 data（留空还是留空）', rec.data.baseUrl === undefined, rec.data);
+}
+check('originOf：只取协议+主机', originOf('https://a.com/x/y?z=1') === 'https://a.com', originOf('https://a.com/x/y?z=1'));
+check('originOf：file: 不是 http(s) → 空串', originOf('file:///C:/x') === '', originOf('file:///C:/x'));
+check('originOf：非法地址 → 空串', originOf('http://') === '' && originOf('not a url') === '', originOf('http://'));
+check('拿不到根地址时 joinUrl 不编占位符（连环兜底）', joinUrl(siteBaseUrlOf({ data: { url: '/admin' } }), '/api/x') === '/api/x');
+
+/* ============================================================
  * 6. matchSiteByHost：按 host（+端口）归环境
  * ============================================================ */
 const siteA = { id: 'a', data: { baseUrl: 'https://test.example.com' } };
@@ -242,6 +313,13 @@ check('非 http(s) 不参与匹配', matchSiteByHost(allSites, 'ftp://test.examp
 check('sites 不是数组 → null', matchSiteByHost(null, 'https://test.example.com/x') === null);
 check('站点没填 baseUrl 被跳过', matchSiteByHost([siteNoBase], 'https://test.example.com/x') === null);
 check('baseUrl 没写协议被跳过（拼不出可信 host）', matchSiteByHost([siteNoScheme], 'https://test.example.com/x') === null);
+{
+  // 只填了 url 的站点（导入模板的形状）：host 从 url 派生，必须参与匹配
+  const byUrl = { id: 'u', data: { url: 'https://u.example.com/admin' } };
+  check('只填 url 的站点也能按派生 host 命中', matchSiteByHost([byUrl], 'https://u.example.com/api') === byUrl, matchSiteByHost([byUrl], 'https://u.example.com/api'));
+  const pathOnly = { id: 'p', data: { url: '/admin' } };
+  check('url 只有路径的站点仍被跳过（派不出 host）', matchSiteByHost([pathOnly], 'https://u.example.com/x') === null);
+}
 check('裸字段对象（{baseUrl}）也能匹配', matchSiteByHost([{ baseUrl: 'https://n.example.com' }], 'https://n.example.com/api') !== null);
 check('返回的是原对象（调用方还能拿到 id/title）', matchSiteByHost([siteC], 'https://staging.example.com/').id === 'c');
 

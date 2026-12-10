@@ -16,21 +16,57 @@ export type AccountRow = {
   label: string;
   account: string;
   password: string;
-  role: string[];
   isDefault: boolean;
   note: string;
   /** 标签（和 note 二选一：填了标签就不填备注，反之亦然） */
   tags: string[];
+  /**
+   * @deprecated 旧的「角色」字段（v0.81.x 起并入 tags，行数据不再写它）。
+   *
+   * 为什么类型上还留着：它只在**读老数据**时出现，accountTagsOf 负责把值搬进
+   * tags；parseAccounts / serializeAccounts 都不再产出它。但「网站管理」列表
+   * 和一键启动的选账号弹窗仍然按 `a.role` 读（读到的永远是 undefined），
+   * 那两个文件不在这次改动范围内 —— 保留可选声明只是让它们编译得过，
+   * 不代表这个字段还活着。新代码请一律用 accountTagsOf / row.tags。
+   */
+  role?: string[];
 };
 
 type Props = {
-  /** 存储值：JSON 字符串 `[{label,account,password,role,isDefault,note}]` */
+  /** 存储值：JSON 字符串 `[{label,account,password,isDefault,note,tags}]` */
   value: string;
   onChange: (next: string) => void;
   readOnly?: boolean;
 };
 
-/** 解析存储值 */
+/**
+ * 一行账号的标签（v0.81.x）。
+ *
+ * 来由：老数据里有两套并行的「多选自由文本」—— 角色（role）和标签（tags），
+ * 都是可多选、可自由输入、都只用于展示。用户要求删掉角色那套，
+ * 于是老数据里「只在 role 里有值」的账号不能凭空丢标签，这里做**读取侧合并**：
+ *   · tags 在前（用户自己选的标签优先、顺序不动）
+ *   · role 的旧值去重后追加在后面（纯迁移，不覆盖已有标签）
+ *   · 空值 / 非数组 / 空白项一律丢掉，返回值里不会出现空串或重复项
+ *
+ * 合并只发生在**读**的时候；下一次保存（RecordForm → dropEmptyAccounts →
+ * serializeAccounts）写回去的 JSON 里就没有 role 了，老字段自然消失。
+ *
+ * @param row 一行账号（老形态 `{tags?, role?}` 也行，直接传 raw 对象也认）
+ * @returns 去重后的标签数组；没有 → `[]`
+ */
+export function accountTagsOf(row: { tags?: string[]; role?: string[] } | null | undefined): string[] {
+  const pick = (v: any): string[] =>
+    Array.isArray(v) ? v.map((x) => String(x == null ? '' : x).trim()).filter((s) => s.length > 0) : [];
+  const out: string[] = [];
+  // tags 先、role 后：既有标签排在前，迁移来的旧角色值排在后，重复的只留第一次出现的
+  for (const v of pick(row && row.tags).concat(pick(row && row.role))) {
+    if (out.indexOf(v) < 0) out.push(v);
+  }
+  return out;
+}
+
+/** 解析存储值（老数据里的 role 会被并进 tags，见 accountTagsOf） */
 export function parseAccounts(raw: string): AccountRow[] {
   const text = String(raw || '').trim();
   if (!text) return [];
@@ -43,10 +79,9 @@ export function parseAccounts(raw: string): AccountRow[] {
         label: String(x.label || ''),
         account: String(x.account || ''),
         password: String(x.password || ''),
-        role: Array.isArray(x.role) ? x.role.map(String) : [],
         isDefault: !!x.isDefault,
         note: String(x.note || ''),
-        tags: Array.isArray(x.tags) ? x.tags.map(String) : []
+        tags: accountTagsOf(x)
       }));
   } catch (e) {
     return [];
@@ -67,7 +102,20 @@ export function serializeAccounts(rows: AccountRow[]): string {
   //   - 没设默认 → 一键启动时弹窗让用户选
   //   - 设了默认 → 一键启动直接用
   // 只保证「最多一个」默认，不强制「必须有一个」。
-  const out = rows.map((r) => Object.assign({}, r));
+  /*
+   * 只挑活着的字段写出去（v0.81.x）。
+   * 不用 Object.assign({}, r) 的原因是：老行对象上可能还挂着 role，
+   * 直接摊开就会把它又写回库里 —— 用户要的是「角色消失」，不是「换个地方存」。
+   * tags 统一走 accountTagsOf，保证写出去的永远是去重后的那一份。
+   */
+  const out = rows.map((r) => ({
+    label: String(r.label || ''),
+    account: String(r.account || ''),
+    password: String(r.password || ''),
+    isDefault: !!r.isDefault,
+    note: String(r.note || ''),
+    tags: accountTagsOf(r)
+  }));
   let seen = false;
   for (const r of out) {
     if (r.isDefault) {
@@ -79,7 +127,7 @@ export function serializeAccounts(rows: AccountRow[]): string {
 }
 
 /**
- * 保存前清理：丢掉完全空的账号（label/account/password/role/note 全空）。
+ * 保存前清理：丢掉完全空的账号（label/account/password/note/tags 全空）。
  * 只过滤「全空」的，填了任意一项就保留（用户可能只填了备注）。
  */
 export function dropEmptyAccounts(raw: string): string {
@@ -89,45 +137,21 @@ export function dropEmptyAccounts(raw: string): string {
       String(r.label || '').trim() ||
       String(r.account || '').trim() ||
       String(r.password || '').trim() ||
-      (Array.isArray(r.role) && r.role.length) ||
-      (Array.isArray(r.tags) && r.tags.length) ||
+      // 标签（含从老 role 迁过来的）也算内容，只填了标签的账号不能丢
+      accountTagsOf(r).length ||
       String(r.note || '').trim()
   );
   if (!clean.length) return '';
   return serializeAccounts(clean);
 }
 
-/** 角色 → 显示标签（显式表达，如「商家」「用户」） */
-function RoleTags({ role, opts }: { role: string[]; opts: OptionsMap }) {
-  if (!role || !role.length) return <span className="muted">—</span>;
-  // 角色选项在「设置 → 选项配置」里维护，通过 fieldOptions 读
-  const roleField = { key: 'role', optionsKey: 'role' };
-  const list = fieldOptions(roleField as any, opts);
-  return (
-    <span className="role-tags">
-      {role.map((v) => {
-        const opt = list.find((o: any) => o.value === v);
-        return (
-          <Tag key={v} color={opt && opt.color ? opt.color : 'default'} style={{ margin: '0 4px 0 0' }}>
-            {opt ? opt.label || v : v}
-          </Tag>
-        );
-      })}
-    </span>
-  );
-}
-
 export default function AccountsEditor({ value, onChange, readOnly }: Props) {
   const rows = useMemo(() => parseAccounts(value), [value]);
-  // 角色选项从配置读（设置 → 选项配置）
+  // 标签候选从配置读（设置 → 选项配置）
   const [opts, setOpts] = useState<OptionsMap>(getOptionsSync());
   useEffect(() => {
     loadOptions().then(setOpts).catch(() => {});
   }, []);
-  const roleOptions = fieldOptions({ key: 'role', optionsKey: 'role' } as any, opts).map((o: any) => ({
-    value: o.value,
-    label: o.label || o.value
-  }));
   // 标签选项（设置 → 选项配置里的 tags）
   const tagOptions = fieldOptions({ key: 'tags', optionsKey: 'tags' } as any, opts).map((o: any) => ({
     value: o.value,
@@ -137,18 +161,15 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
   const update = (next: AccountRow[]) => onChange(serializeAccounts(next));
 
   /**
-   * v0.73.4：自定义标签 / 角色要**写进选项表**，否则别的账号看不到。
+   * 自定义标签要**写进选项表**，否则别的账号看不到。
    *
-   * 用户反馈（两轮）：
-   *   ① 「账号 A 添加自定义标签并保存，账号 B 的标签列表未更新，刷新重进也没更新」
-   *   ② 「我发现角色字段也有这个问题」
+   * 用户反馈：「账号 A 添加自定义标签并保存，账号 B 的标签列表未更新，
+   * 刷新重进也没更新」。根因是 `Select mode="tags"` 只把新值存进**当前账号那一行**，
+   * 从来没进过「设置 → 选项配置」那张表。
    *
-   * 根因同一处：`Select mode="tags"` 只把新值存进**当前账号那一行**的字段，
-   * 从来没进过「设置 → 选项配置」那张表。角色原来更是 `mode="multiple"`
-   * （只能选不能输入），连自定义的机会都没有。
-   *
-   * 所以这里做成**两个字段共用的一套逻辑**（key 参数化），
-   * 而不是给标签和角色各写一份 —— 那正是评审报告批评的「同一类问题只修一处」。
+   * 历史上这里是 key 参数化的（标签和角色共用一套）。角色的那套已经删了
+   * （v0.81.x：role 并入 tags，两套同构的多选自由文本没必要留两份），
+   * 所以现在只剩 tags 一个 key —— 不再是参数，省得以后有人以为还有第二处。
    *
    * 照 RecordForm 的 rememberOption 做：新值 → 追加进选项集 → 落盘 →
    * 同步更新本组件的 opts 和进程内缓存（其它表单/详情页立刻能选到）。
@@ -156,10 +177,9 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
    * 为什么在 onChange 就存（不像 RecordForm 那样等失焦）：
    *   antd 的 tags 模式在按回车/选完时才触发 onChange，「资」「资产」这种碎词不会出现；
    *   而失焦时机在弹窗里不可靠（点保存时焦点可能已经跳走）。
-   *
-   * @param key 'tags' 或 'role' —— 对应 OPTION_SETS 里的 key
    */
-  const rememberOption = async (key: 'tags' | 'role', values: string[]) => {
+  const rememberOption = async (values: string[]) => {
+    const key = 'tags';
     let list: any[] = (opts as any)[key] || [];
     let changed = false;
     for (const v of values) {
@@ -196,7 +216,7 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
 
   const addRow = () => {
     // 不自动设默认：默认账号是可选的，用户自己勾
-    update(rows.concat([{ label: '', account: '', password: '', role: [], isDefault: false, note: '', tags: [] }]));
+    update(rows.concat([{ label: '', account: '', password: '', isDefault: false, note: '', tags: [] }]));
     toast('已添加一个账号，填完记得点「保存」');
   };
 
@@ -238,13 +258,13 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
     }
   };
 
-  // 只读：5 列表格（用途/账号 / 密码 / 角色 / 备注 / 默认）
+  // 只读：4 列表格（用途/账号 / 密码 / 备注·标签 / 默认）
   if (readOnly) {
     if (!rows.length) return <span className="muted">—</span>;
     /**
      * 悬停提示（v0.76.4）：跟「网站管理」列表页账号单元格是同一套写法。
      *
-     * 为什么加：列表页那格悬停能看清「用途/账号/角色/还有几个」，点进详情反而只有
+     * 为什么加：列表页那格悬停能看清「用途/账号/标签/还有几个」，点进详情反而只有
      * 浏览器原生 title —— 又慢又没样式，长备注也看不全。用户要求两边一致。
      *
      * 密码只报「已填写 / 未填」，绝不把明文塞进提示气泡（截图、录屏都会带出去）。
@@ -255,7 +275,6 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
         r.label ? `用途：${r.label}` : '',
         `账号：${r.account || '—'}`,
         `密码：${r.password ? '已填写（不在这里显示）' : '未填'}`,
-        r.role && r.role.length ? `角色：${r.role.join('、')}` : '',
         r.note ? `备注：${r.note}` : '',
         r.tags && r.tags.length ? `标签：${r.tags.join('、')}` : '',
         r.isDefault ? '默认账号（一键启动时用这个）' : '',
@@ -274,17 +293,17 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
               两列各自都要 6~8 个字宽，合计起来正好是一条账号行的信息量，
               拆成两列反而两边都不够 —— 合并后单列能吃满宽度，两个字段都不换行。
 
+              v0.81.x：删掉「角色」列（role 并入 tags，同一行里不再有两套标签）。
               列宽按抽屉实际可用宽度（约 500px）反推：
                 40% 用途/账号（4 字用途 56px + 间距 + 11 位手机号 77px ≈ 139px，
                     40% ≈ 200px 减内边距后仍有余量，两个字段都不截断）
                  5% 密码（只放一个复制图标）
-                16% 角色（标签允许竖排，不影响识别）
-               自适应 备注/标签
+                自适应 备注/标签 —— 角色列腾出来的 16% **归这里**，
+                       密码列保持 5% 不动（别让它顺势变宽，那里只有一个图标）
                  7% 默认（「默认」两字 + nowrap）
             */}
             <th style={{ width: '40%' }}>用途 / 账号</th>
             <th style={{ width: '5%' }}>密码</th>
-            <th style={{ width: '16%' }}>角色</th>
             <th>备注 / 标签</th>
             <th style={{ width: '7%' }}>默认</th>
           </tr>
@@ -331,9 +350,6 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
                 ) : (
                   <span className="muted">—</span>
                 )}
-              </td>
-              <td>
-                <RoleTags role={r.role} opts={opts} />
               </td>
               <td className="muted">
                 {r.note ? (
@@ -420,28 +436,6 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
               />
             </div>
             <div className="account-field account-field-wide">
-              <label>角色</label>
-              {/*
-                v0.73.4：multiple → tags。
-                用户反馈「角色字段也有这个问题」—— 原来的 multiple 模式只能从现有选项里勾，
-                想加一个还没有的角色（比如新业务线的角色名）就得先去设置页建，
-                而标签那边早就能直接输入。两个字段的用法本来就一样，没理由区别对待。
-                改 tags 后可以直接输入，新值走 rememberOption('role', ...) 收进选项表。
-              */}
-              <Select
-                size="small"
-                mode="tags"
-                value={r.role}
-                placeholder="可多选，也能直接输入新角色"
-                options={roleOptions}
-                onChange={(v) => {
-                  setCell(i, 'role', v);
-                  rememberOption('role', v as string[]);
-                }}
-                style={{ width: '100%' }}
-              />
-            </div>
-            <div className="account-field account-field-wide">
               <label>备注 / 标签</label>
               {/* 二选一：填了备注就不能选标签，选了标签就不能填备注 */}
               <div className="note-tag-row">
@@ -462,8 +456,8 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
                   options={tagOptions}
                   onChange={(v) => {
                     setCell(i, 'tags', v);
-                    // v0.73.4：新标签同时收进全局选项表，别的账号立刻能选到
-                    rememberOption('tags', v as string[]);
+                    // 新标签同时收进全局选项表，别的账号立刻能选到
+                    rememberOption(v as string[]);
                   }}
                   style={{ flex: 1 }}
                 />

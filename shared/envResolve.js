@@ -177,10 +177,81 @@ function apiPathOf(api) {
   return rest.charAt(0) === '/' ? rest : '/' + rest;
 }
 
-/** 一条站点记录里填的根地址（容忍记录被删、字段还没填） */
+/**
+ * 一条站点记录「算不算环境」。
+ *
+ * 兼容口径（**这条别改**）：只有 `data.asEnv === false` 才不是环境；
+ * undefined / null / 缺字段 / 字符串 'false' 一律按「是环境」。
+ * 存量记录根本没有 asEnv 字段，如果按「必须是 true 才算」来判，
+ * 升级后所有人的环境下拉会一夜清空 —— 那是比需求本身更严重的事故。
+ * 严格 `=== false` 也挡住了存盘的字符串 'false'：那是历史数据里的脏值，
+ * 不能因为一个字符串让用户在列表里忽然找不到自己的环境。
+ *
+ * @param {object} site 站点记录（`{data:{asEnv}}` 或裸字段对象）
+ * @returns {boolean}
+ */
+function siteIsEnv(site) {
+  const d = (site && site.data) || site || {};
+  return d.asEnv === false ? false : true;
+}
+
+/**
+ * 取一条地址的 origin（`协议//主机[:端口]`），只认 http / https。
+ *
+ * 为什么只认这两种：根地址是要去拼接口路径的，`file:` / `ftp:` 拼出来
+ * 没有任何意义，宁可返回空串（调用方会落到 no-base）也不给一个假地址。
+ * 用 `new URL()` 解析，不自己写正则切字符串 —— 端口、IPv6、大小写这些
+ * 手写正则总会漏一种。
+ *
+ * @param {string} url
+ * @returns {string} 如 `https://a.com:8080`；非法 / 非 http(s) / 空 → ''
+ */
+function originOf(url) {
+  const s = toStr(url);
+  if (!HTTP_URL.test(s)) return '';
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    if (!u.host) return '';
+    return u.protocol + '//' + u.host;
+  } catch (e) {
+    return '';
+  }
+}
+
+/**
+ * 一条站点记录的根地址（容忍记录被删、字段还没填）。
+ *
+ * 用户抱怨「地址和根地址要填两次」，所以这里做**读取侧派生**：
+ * 手填的 `baseUrl` 优先；留空就从 `url` 的 origin 派生。
+ * 只读不写 —— 派生值**绝不回写** data.baseUrl，否则「自动」就变成了「自定义」，
+ * 用户之后改地址时根地址不会跟着变（导入模板就是这个坑）。
+ *
+ * @param {object} site
+ * @returns {string} 根地址；手填的和派生的都没有 → ''
+ */
 function siteBaseUrlOf(site) {
   const d = (site && site.data) || site || {};
-  return toStr(d.baseUrl);
+  const manual = toStr(d.baseUrl);
+  if (manual) return manual;
+  return originOf(d.url);
+}
+
+/**
+ * 根地址是从哪来的 —— 界面靠它显示「自动」标记。
+ *
+ *   manual  自己填了 baseUrl
+ *   auto    没填，从 url 的 origin 派生出来
+ *   none    两者都没有（或 url 不是完整地址，派生不出来）
+ *
+ * @param {object} site
+ * @returns {'manual'|'auto'|'none'}
+ */
+function siteBaseUrlSourceOf(site) {
+  const d = (site && site.data) || site || {};
+  if (toStr(d.baseUrl)) return 'manual';
+  if (originOf(d.url)) return 'auto';
+  return 'none';
 }
 
 /**
@@ -190,7 +261,9 @@ function siteBaseUrlOf(site) {
  *   ok        拼出来了
  *   absolute  接口自己就是完整地址，不吃环境
  *   no-site   没有当前环境
- *   no-base   当前环境没填根地址
+ *   no-base   拿不到根地址 —— **连地址里的域名都没有**（手填 baseUrl 为空、
+ *             url 也不是一条完整地址，比如只有 `/admin`）。只要 url 里有 origin，
+ *             这里就会自动派生出根地址、判 ok，不再报 no-base
  *   no-path   接口没路径
  *
  * **不拿别的环境顶上**：这里除了调用方传进来的 currentSite，不看任何其它站点；
@@ -236,7 +309,7 @@ function resolveApiUrl(api, currentSite) {
  *   · 端口：**精确相等优先**（两边都没有显式端口也算相等），
  *     端口不一致时退回「主机命中就算」——同一 host 上跑两套端口是常见情况，
  *     但目标是 8443 时不该被一条没写端口的同主机记录先截胡。
- *   · 站点没填 baseUrl（或写得不是合法 http 地址）→ 跳过，不参与匹配。
+ *   · 站点没有根地址（手填的和 url 派生的都没有，或写得不是合法 http 地址）→ 跳过，不参与匹配。
  *
  * 没命中返回 null（**绝不自动新建站点**：造垃圾比留一条绝对地址更麻烦）。
  *
@@ -541,8 +614,15 @@ module.exports = {
   resolveApiUrl,
   matchSiteByHost,
   /* 渲染层也要「这条站点记录填的根地址是多少」（页头胶囊、列表列），
-     与其在前端再写一份取值，不如把内部这个助手导出去 —— 一份实现。 */
+     与其在前端再写一份取值，不如把内部这个助手导出去 —— 一份实现。
+     注意它会在 baseUrl 留空时从 url 派生（只读，不回写 data）。 */
   siteBaseUrlOf,
+  /* 界面显示「自动」标记用：manual / auto / none */
+  siteBaseUrlSourceOf,
+  /* 只有被「设为环境」的站点才算环境（兼容口径：只有 asEnv === false 才算否） */
+  siteIsEnv,
+  /** 从一条地址里取 origin（只认 http/https，非法/其它协议 → ''） */
+  originOf,
   /* v0.82.0：环境变量 → 生成代码。取值顺序（绑定环境 → 当前环境 → 没有）由
      调用方（electron/ipc/ipc-codegen.js）决定，这里只做「给我一张变量表，替换文本」。 */
   parseEnvVariables,

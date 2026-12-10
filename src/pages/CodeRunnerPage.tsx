@@ -28,6 +28,7 @@ import {
   insertCodeAtCursor
 } from '../../shared/scriptTemplates';
 import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
+import CodeEditor, { editorLangFor } from '../components/CodeEditor';
 import { createLineBuffer, DEFAULT_LINE_CAP } from '../features/runner/lineBuffer';
 import type { RunnerLine } from '../features/runner/lineBuffer';
 import OutputConsole from '../features/runner/OutputConsole';
@@ -311,6 +312,16 @@ export default function CodeRunnerPage() {
    * Maven / pytest / JavaScript 那些不是 JSR223 脚本，塞 JMeter 模板进去没意义。
    */
   const isGroovy = runnerKey === 'groovy';
+
+  /**
+   * 编辑器高亮语言：Groovy(JMeter) → groovy；pytest/python → python；
+   * 其它运行器按 lang 归一化，认不出来就 'auto'（让 detectLang 按内容兜底）。
+   * 映射本身在 components/CodeEditor 里（纯函数，有单测）。
+   */
+  const editorLang = useMemo(
+    () => editorLangFor(runnerKey, currentRunner ? currentRunner.lang : ''),
+    [runnerKey, currentRunner]
+  );
 
   /** 实际生效的超时（毫秒）：前端算一遍只为显示，主进程还会再钳一次 */
   const timeoutMs = useMemo(() => {
@@ -1015,17 +1026,19 @@ export default function CodeRunnerPage() {
 
       {currentRunner ? <div className="runner-desc muted">{currentRunner.desc}</div> : null}
 
-      {/* 代码编辑器 */}
+      {/* 代码编辑器：透明 textarea 盖在高亮层上（结构 / 同步规矩见 CodeEditor.tsx 头注释） */}
       {!isMaven ? (
-        <textarea
-          ref={textareaRef}
-          className="runner-editor mono"
+        <CodeEditor
+          textareaRef={textareaRef}
           value={code}
-          onChange={(e) => setCode(e.target.value)}
-          spellCheck={false}
-          placeholder={isGroovy ? '在这里写代码，Ctrl+Enter 运行；右上角「导入模板」可插入现成断言/提取器' : '在这里写代码，Ctrl+Enter 运行'}
-          aria-label="代码编辑器，Ctrl+Enter 运行"
-          aria-keyshortcuts="Control+Enter"
+          onChange={setCode}
+          lang={editorLang}
+          placeholder={
+            isGroovy
+              ? '在这里写代码，Ctrl+Enter 运行；右上角「导入模板」可插入现成断言/提取器'
+              : '在这里写代码，Ctrl+Enter 运行'
+          }
+          ariaLabel="代码编辑器，Ctrl+Enter 运行"
         />
       ) : (
         <div className="runner-maven-hint">

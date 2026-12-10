@@ -7,6 +7,8 @@ import { toast } from '../msg';
 import { COLLECTION_MAP } from '../../shared/collections';
 import VarsEditor, { parseVars, serializeVars } from './VarsEditor';
 import { EnvVarsEditor, ENV_VARS_FIELD } from '../features/env/siteFields';
+import SiteBaseUrlField from './SiteBaseUrlField';
+import { siteFieldHint, siteFormBlockers } from '../features/env/siteBaseUrl';
 import ScenePicker from './ScenePicker';
 import AccountsEditor, { dropEmptyAccounts } from './AccountsEditor';
 import PageElementsEditor, { dropEmptyElements } from './PageElementsEditor';
@@ -346,6 +348,19 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         init[f.key] = raw !== undefined ? raw : f.default || '';
       }
     }
+    /**
+     * prefill 里可能有**不在字段定义里的开关**（v0.81.3：sites 的 `asEnv`）。
+     *
+     * `asEnv` 不是 collections.js 里的字段 —— 它是列表页「设为环境」写进去的一个记号，
+     * 没有输入控件。上面那个循环只灌 conf.fields 的键，所以新建站点时 `{asEnv:false}`
+     * 会被原地丢掉，落库时这个键根本不存在，只能靠 siteIsEnv 的兼容口径算成「环境」。
+     * 需求要的就是「新建的默认 False，不污染下拉」，所以这里把多出来的 prefill 键原样带上。
+     * 只在 prefill 生效（record 为空）时做，编辑老记录不会被覆盖。
+     */
+    if (!(record && record.data)) {
+      const extra = prefill || {};
+      for (const k of Object.keys(extra)) if (!(k in init)) init[k] = extra[k];
+    }
     setData(init);
     setTagArr(asArray((record && record.tags) || []));
     setFavorite(!!(record && record.favorite));
@@ -427,6 +442,18 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         return;
       }
     }
+    /**
+     * 站点表单的额外拦截（v0.81.3）：地址里算不出域名、根地址又空着。
+     *
+     * 为什么必须挡：根地址留空 = 自动用地址的域名派生，可地址是纯路径（`/admin`）时
+     * 根本派不出来 —— 放它过去就会存下一条**空根地址**的记录，接口地址之后会静默拼成
+     * 半截路径，谁也不知道错在哪。规则在 features/env/siteBaseUrl.ts（和字段灰字同一份）。
+     */
+    const blocked = siteFormBlockers(conf.key, data);
+    if (blocked.length) {
+      toast(blocked[0], 'error');
+      return;
+    }
     setSaving(true);
     try {
       // 保存前清理：丢掉完全空的账号行（编辑时不过滤，保存时才过滤）
@@ -492,6 +519,22 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
 
   const renderField = (f: any) => {
     const v = data[f.key];
+    /**
+     * 站点的「根地址」（v0.81.3）：不再是普通输入框，改成派生行。
+     *
+     * 用户反馈「同一个域名要填两遍」：填完地址还得再抄一遍根地址。
+     * 现在留空 = 自动用地址的域名，输入框只负责「手动覆盖」这一条路径。
+     * 派生/必填/报警的判断都在 features/env/siteBaseUrl.ts，这里只负责挂上去。
+     */
+    if (conf.key === 'sites' && f.key === 'baseUrl') {
+      return (
+        <SiteBaseUrlField
+          value={String(v === undefined || v === null ? '' : v)}
+          url={String(data.url === undefined || data.url === null ? '' : data.url)}
+          onChange={(next: string) => set(f.key, next)}
+        />
+      );
+    }
     switch (f.type) {
       case 'select':
         return (
@@ -724,6 +767,14 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
               </div>
             ) : null}
             {f.hint ? <div className="form-hint muted">{f.hint}</div> : null}
+            {/*
+              v0.81.3：某个字段的**口径说明**（不是后端 hint）。
+              「地址」框现在既收完整 URL 又收 /admin 这种路径，不说清就是混乱源 ——
+              这行就是那句「填完整地址或路径」，跟着字段走而不是塞进 placeholder（占不下）。
+            */}
+            {siteFieldHint(conf.key, f.key) ? (
+              <div className="form-hint muted">{siteFieldHint(conf.key, f.key)}</div>
+            ) : null}
             {/*
               超限提示：输入时就出现（见 tooBigFields 的说明）。
               文案三件事都要有 —— 现在多大、上限多少、该怎么办，
