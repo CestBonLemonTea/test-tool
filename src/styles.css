@@ -2484,6 +2484,16 @@ body {
 .jmx-issue-title { font-weight: 600; color: var(--text-body); }
 .jmx-issue-detail { color: var(--muted); margin-top: 2px; word-break: break-all; }
 .jmx-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
+/*
+ * v0.82.3：单元格里的**长英文串**（URL、选择器、文件路径）默认不断行，
+ * 一条就能把整张表撑宽、把右边的列顶出容器（实测模板抽屉 705px 的表格被撑到 1195px）。
+ * 中文有字间断行点，所以以前只测中文都正常；英文长串才是漏网的那类。
+ * overflow-wrap: anywhere 只在「这一格真的放不下」时才断，正常内容一个像素都不动。
+ */
+.jmx-table td,
+.tpl-table td {
+  overflow-wrap: anywhere;
+}
 .jmx-table th { text-align: left; color: var(--text-3); font-weight: 500; padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-soft); }
 .jmx-table td { padding: var(--sp-1) var(--sp-2); border-bottom: 1px solid var(--line-faint); }
 /* ---------- 表格行悬停 ---------- */
@@ -2899,13 +2909,29 @@ body {
 }
 .param-grid .json-table-row {
   display: grid;
-  /* 参数名 自适应(120~30%) | 位置 按内容 | 类型 按内容 | 说明 占满剩余 */
-  grid-template-columns: minmax(120px, 30%) max-content max-content minmax(0, 1fr);
+  /*
+   * 参数名 自适应(64px~1.2fr) | 位置 ≤80px | 类型 ≤120px | 说明 ≥110px、占剩余(2.4fr)
+   *
+   * v0.82.3：后两列原来都是纯 max-content —— grid 里 max-content 轨道**不会收缩**，
+   * 位置/类型 内容一长（`query`、`array<object>`）就吃掉说明的宽度：
+   * 实测面板 280px 时说明列只剩 17px，等于把说明挤没了（用户报的「字段挤压」）。
+   * 现在两列都给了上限（80 / 120），说明列有 110px 下限并按 2.4fr 吃剩余空间；
+   * 参数名给 1.2fr。四个最小值合计 262px，面板再窄也不会把说明压死，
+   * 位置/类型 超宽就单行省略号 + 悬停 title 看全。
+   */
+  grid-template-columns: minmax(64px, 1.2fr) minmax(44px, 80px) minmax(44px, 120px) minmax(110px, 2.4fr);
   align-items: start;
 }
 .param-grid .json-table-row > div {
   padding: var(--sp-1) var(--sp-2);
   min-width: 0;
+}
+/* 位置 / 类型：单行、超长省略。说明列（第 4 格）必须继续换行，别一起 nowrap */
+.param-grid .json-table-row > div:nth-child(2),
+.param-grid .json-table-row > div:nth-child(3) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .param-grid .json-table-row > div + div {
   border-left: 1px solid var(--line-faint);
@@ -2961,9 +2987,27 @@ body {
 }
 
 /* 只读账号表格 */
+/*
+ * v0.82.3：这张表必须定宽布局（table-layout: fixed）。
+ *
+ * 病（用户截图）：「备注」里有「中山市车海洋汽车服务有限公司」这种长串时，
+ * auto 布局**永远不会把某一列压到 min-content 以下** —— 中文长串的 min-content
+ * 就是它自己那一整串，于是整张表被撑宽、横向溢出，「默认」列被推到容器外只剩半个。
+ * 备注那层虽然带着 .ellipsis，但它拿到的是「别人分剩下的宽度」，
+ * 表宽一失控，它就永远分不到能触发省略号的宽度。
+ *
+ * 定宽布局后：40% / 5% / 7% 照表头声明拿，备注列自动吃掉剩下的，
+ * 超长才真的出省略号（title 给全文，整格还有 Tooltip）。
+ * 只作用于这张表，不动 .jmx-table 其他地方（那边靠报告列自己让位，见 .row-metric 的注释）。
+ */
+.accounts-table {
+  table-layout: fixed;
+}
 .accounts-table td {
   padding: var(--sp-1) var(--sp-2);
   vertical-align: middle;
+  /* 定宽布局下内容溢出会直接画到隔壁格子上，这里收住（Tooltip 走 portal，不受影响） */
+  overflow: hidden;
 }
 .accounts-table th {
   padding: var(--sp-1) var(--sp-2);

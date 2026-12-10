@@ -77,11 +77,29 @@ check('参数表格不再用固定 flexBasis 百分比', !/flexBasis: '\d+%'/.te
 check('参数表格用 param-grid 类', /param-grid/.test(toggle), 'no param-grid');
 // 关键：必须用 Grid 而不是 flex——flex 每行独立算宽度，列对不齐
 check('参数表格用 CSS Grid', /\.param-grid \.json-table-row\s*\{[^}]*display:\s*grid/.test(css), 'not grid');
-check('Grid 定义 4 列模板', /grid-template-columns:\s*minmax\(120px, 30%\)\s+max-content\s+max-content\s+minmax\(0, 1fr\)/.test(css), 'no grid-template');
-check('位置/类型列用 max-content（按内容）', (css.match(/max-content/g) || []).length >= 2, 'no max-content');
-check('说明列占满剩余（1fr）', /minmax\(0, 1fr\)/.test(css), 'no 1fr');
-check('参数名列有最小宽度', /minmax\(120px, 30%\)/.test(css), 'no minmax');
+/*
+ * v0.82.3：列模板换过一次，原因是用户报「备注/说明这类长文本把后面的字段挤压到角落」。
+ * 病根在 grid 的 max-content 轨道**不会收缩**：位置/类型 一长就吃掉说明列，
+ * 实测面板 280px 时说明只剩 17px。现在位置/类型给了上限（80/120），
+ * 说明列有 110px 下限 + 2.4fr 吃剩余，参数名 1.2fr。
+ */
+check(
+  'Grid 4 列模板：参数名 1.2fr / 位置 ≤80px / 类型 ≤120px / 说明 ≥110px 且占剩余',
+  /grid-template-columns:\s*minmax\(64px, 1\.2fr\)\s+minmax\(44px, 80px\)\s+minmax\(44px, 120px\)\s+minmax\(110px, 2\.4fr\)/.test(css),
+  (css.match(/grid-template-columns:[^;]+;/) || [])[0]
+);
+check('说明列有 110px 下限（不允许被压成 0）', /minmax\(110px, 2\.4fr\)/.test(css), 'no 110px floor');
+check(
+  '位置/类型列超长省略（nth-child 2/3 单行 + ellipsis，说明列不受影响）',
+  /\.param-grid \.json-table-row > div:nth-child\(2\),[\s\S]{0,120}text-overflow:\s*ellipsis/.test(css),
+  'no ellipsis on in/type'
+);
 check('参数名列超出省略', /\.param-grid \.json-table-key\s*\{[^}]*text-overflow:\s*ellipsis/.test(css), 'no ellipsis');
+check(
+  '长英文串会断行（.jmx-table / .tpl-table 的 td 有 overflow-wrap: anywhere）',
+  /\.jmx-table td,\s*\.tpl-table td\s*\{[^}]*overflow-wrap:\s*anywhere/.test(css),
+  'no overflow-wrap'
+);
 check('不再有旧的 param-in/param-type flex 规则', !/\.param-in\s*\{[^}]*flex:/.test(css), 'old flex rule remains');
 
 const failed = results.filter((r) => !r.ok);

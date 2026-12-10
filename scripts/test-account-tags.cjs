@@ -194,9 +194,9 @@ check(
 check('列：没有「角色」表头', !/<th[^>]*>角色<\/th>/.test(editorSrc), 'role column still there');
 check('列：一共 4 列（用途/账号、密码、备注/标签、默认）', (editorSrc.match(/<th[ >]/g) || []).length === 4, (editorSrc.match(/<th[ >]/g) || []).length);
 check('列：备注列表头是「备注 / 标签」', /<th[^>]*>备注\s*\/\s*标签<\/th>/.test(editorSrc), 'no 备注/标签 header');
-check('列：密码列仍是 5%（没被让出的 16% 挤宽）', /<th[^>]*>密码<\/th>/.test(editorSrc) && /width:\s*'5%'\s*\}\}>密码/.test(editorSrc.replace(/\s*\n\s*/g, '')), 'password width changed');
-check('列：备注 / 标签列不写死宽度（自适应吃掉角色让出的 16%）', /<th(?![^>]*width:)[^>]*>备注\s*\/\s*标签<\/th>/.test(editorSrc), 'notes column has fixed width');
-check('列：带写死宽度只剩 3 个表头（40% / 5% / 7%）', (editorSrc.match(/<th[^>]*width:/g) || []).length === 3, (editorSrc.match(/<th[^>]*width:/g) || []).length);
+check('列：密码列宽固定 44px（v0.82.3 定宽表格里百分比会把「密码」表头挤溢）', /<th[^>]*>密码<\/th>/.test(editorSrc) && /width:\s*44\s*\}\}>密码/.test(editorSrc.replace(/\s*\n\s*/g, '')), 'password width changed');
+check('列：备注 / 标签列不写死宽度（自适应吃掉剩下的宽度）', /<th(?![^>]*width:)[^>]*>备注\s*\/\s*标签<\/th>/.test(editorSrc), 'notes column has fixed width');
+check('列：带写死宽度只剩 3 个表头（40% / 44px / 48px）', (editorSrc.match(/<th[^>]*width:/g) || []).length === 3, (editorSrc.match(/<th[^>]*width:/g) || []).length);
 check('编辑器：不再有绑到 r.role 的输入框', !/value=\{r\.role\}/.test(editorSrc), 'role input still there');
 check('编辑器：不再有 setCell(i, \'role\')', !/setCell\(i, 'role'/.test(editorSrc), 'role setCell still there');
 check('编辑器：不再有 RoleTags 组件', !/function RoleTags/.test(editorSrc), 'RoleTags still exists');
@@ -246,6 +246,40 @@ check(
   'wrap style missing'
 );
 check('备注/标签：两样都没有时仍是破折号', /'—'/.test(editorCode), 'no dash fallback');
+
+/* ---------- 3.6 长备注要能截断：这张表必须定宽布局（v0.82.3） ----------
+ *
+ * 病（用户截图）：备注写「中山市车海洋汽车服务有限公司」时，整张表被撑宽、
+ * 「默认」列被顶到容器外面。auto 布局不会把列压到 min-content 以下 ——
+ * 中文长串的 min-content 就是它自己那一整串，而备注那层的 .ellipsis
+ * 拿到的是「别人分剩下的宽度」，表宽一失控就永远分不到能截断的宽度。
+ *
+ * 钉两件事：① .accounts-table 声明 table-layout: fixed；
+ *          ② 单元格收住溢出（定宽布局下溢出会画到隔壁格子上）。
+ * 反向盯一句：别把 fixed 加到 .jmx-table 全局去 —— 那边靠列自己让位，
+ * 全局定宽会让「报告」列被压成「T…」，v0.82.0 刚修过。
+ */
+const styleSrc = read('src/styles.css');
+const styleNoComment = styleSrc.replace(/\/\*[\s\S]*?\*\//g, '');
+const accountsTableBlock = (styleNoComment.match(/\.accounts-table\s*\{[^}]*\}/) || [''])[0];
+check(
+  '长备注：.accounts-table 用 table-layout: fixed（否则长串把「默认」列顶出容器）',
+  /table-layout:\s*fixed/.test(accountsTableBlock),
+  accountsTableBlock
+);
+const accountsTdBlock = (styleNoComment.match(/\.accounts-table td\s*\{[^}]*\}/) || [''])[0];
+check(
+  '长备注：单元格 overflow: hidden（定宽下溢出会画到隔壁格子）',
+  /overflow:\s*hidden/.test(accountsTdBlock),
+  accountsTdBlock
+);
+const jmxTableBlock = (styleNoComment.match(/\.jmx-table\s*\{[^}]*\}/) || [''])[0];
+check(
+  '长备注：没把 table-layout: fixed 加到 .jmx-table 全局（报告列会被压成「T…」）',
+  !/table-layout/.test(jmxTableBlock),
+  jmxTableBlock
+);
+
 
 /* ---------- 4. ConfigPage：账号选项文案「用途 · 账号」 ---------- */
 const optionTextOf = loadPure(extractFn(configSrc, 'accountOptionTextOf', '): string {'), ['accountOptionTextOf']).accountOptionTextOf;

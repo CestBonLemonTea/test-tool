@@ -53,14 +53,16 @@ function ParamTable({ raw }: { raw: string }) {
         </div>
         {shown.map((r: any, i: number) => (
           <div className="json-table-row" key={i}>
-            <div className="json-table-key mono">
+            <div className="json-table-key mono" title={String(r.name || '')}>
               {r.name}
               {r.required ? <span style={{ color: '#e5534b' }}> *</span> : null}
             </div>
-            <div className="json-table-value">
+            <div className="json-table-value" title={String(r.in || '')}>
               <Tag style={{ margin: 0 }}>{r.in}</Tag>
             </div>
-            <div className="json-table-value mono">{r.type || '—'}</div>
+            <div className="json-table-value mono" title={String(r.type || '')}>
+              {r.type || '—'}
+            </div>
             <div className="json-table-value">
               {r.desc || <span className="muted">—</span>}
               {r.example ? (

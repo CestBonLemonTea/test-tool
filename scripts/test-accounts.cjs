@@ -157,7 +157,7 @@ check('表格有「密码」列', /<th[^>]*>密码<\/th>/.test(editorSrc), 'no p
 check('表格有「默认」列', /<th[^>]*>默认<\/th>/.test(editorSrc), 'no default col');
 check('v0.81.x：不再有「角色」列', !/<th[^>]*>角色<\/th>/.test(editorSrc), 'role col still there');
 check('v0.81.x：备注列表头拼的是标签', /备注\s*\/\s*标签/.test(editorSrc), 'no 备注/标签 header');
-check('v0.81.x：密码列宽度仍 5%（没被 16% 顺延）', /width:\s*'5%'/.test(editorSrc), 'password width changed');
+check('v0.82.3：密码列宽固定 44px（定宽表格里 5% 只剩 5.7px，表头会溢到下一列）', /width:\s*44\s*\}\}\s*>\s*密码/.test(editorSrc), 'password width changed');
 check(
   'v0.81.x：备注 / 标签列自适应（角色让出的 16% 归它，不再写死列宽）',
   /<th(?![^>]*width:)[^>]*>备注\s*\/\s*标签<\/th>/.test(editorSrc),
