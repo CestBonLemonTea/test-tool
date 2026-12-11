@@ -5,6 +5,16 @@
  * 新增一个集合 = 在这里加一段 JSON，UI 全自动适配。
  */
 
+/*
+ * 两个「策略字段」的取值表不在这里另抄一份：
+ *   · 上线结论（runs.verdict）        → shared/verdict.js 的 VERDICTS；
+ *   · 外发策略（四个集合的 sharePolicy）→ shared/sharePolicy.js 的 SHARE_POLICIES。
+ * 取值和校验必须是同一份，抄两遍就会出现「字段里能选、校验不认」的错位。
+ * 两个模块都零依赖，渲染进程可以直接打包。
+ */
+const { VERDICTS } = require('./verdict.js');
+const { SHARE_POLICIES, SHARE_POLICY_HINT, DEFAULT_POLICY } = require('./sharePolicy.js');
+
 const ENV_OPTIONS = [
   { value: 'test', label: '测试', color: 'green' },
   { value: 'staging', label: '预发', color: 'gold' },
@@ -166,7 +176,15 @@ const COLLECTIONS = [
         secretPaths: ['variables[].value'],
         placeholder: 'KEY=VALUE，一行一条；标了密钥的会加密保存'
       },
-      { key: 'note', label: '备注', type: 'textarea', placeholder: '入口路径、注意事项…' }
+      { key: 'note', label: '备注', type: 'textarea', placeholder: '入口路径、注意事项…' },
+      {
+        key: 'sharePolicy',
+        label: '外发策略',
+        type: 'select',
+        options: SHARE_POLICIES,
+        default: DEFAULT_POLICY,
+        hint: SHARE_POLICY_HINT
+      }
     ]
   },
   {
@@ -193,7 +211,15 @@ const COLLECTIONS = [
       { key: 'db', label: '库 / 环境', type: 'text', placeholder: '如：test_order' },
       { key: 'sql', label: 'SQL', type: 'code', required: true, rows: 10, placeholder: 'select * from t_refund where order_no = {{orderNo}}' },
       { key: 'vars', label: '变量说明', type: 'vars', placeholder: '在 SQL 里写 {{orderNo}}，这里填说明' },
-      { key: 'note', label: '备注', type: 'textarea', placeholder: '索引、坑点…' }
+      { key: 'note', label: '备注', type: 'textarea', placeholder: '索引、坑点…' },
+      {
+        key: 'sharePolicy',
+        label: '外发策略',
+        type: 'select',
+        options: SHARE_POLICIES,
+        default: DEFAULT_POLICY,
+        hint: SHARE_POLICY_HINT
+      }
     ]
   },
   {
@@ -290,6 +316,21 @@ const COLLECTIONS = [
         hint: '接口测试 / UI 测试只填通过、失败数；压测填并发、时长和耗时'
       },
       { key: 'result', label: '结果', type: 'select', options: RUN_RESULT_OPTIONS, default: 'unknown' },
+      /**
+       * 上线结论（v0.83）：result 说的是「这次跑得怎么样」，这里说的是「所以能不能发」。
+       * 两件事分开记：异常 3 条也可能可上线，正常也可能因为口径变化不能上线。
+       * 不设 default —— 没写就是「未判定」，详情里不画 Tag（见 shared/verdict.js）。
+       * hideInDetail：详情里这行由 RecordDetail 自己画成带色的 Tag（放在「结论」上方），
+       * 不交给通用 select 渲染（那里只会出一颗 default 灰色的 Tag）。
+       */
+      {
+        key: 'verdict',
+        label: '上线结论',
+        type: 'select',
+        options: VERDICTS,
+        hideInDetail: true,
+        hint: '可上线 / 有条件上线 / 不能上线；后两种必须写清「上线条件」'
+      },
       { key: 'ranAt', label: '执行时间', type: 'datetime' },
       { key: 'apiRef', label: '关联接口', type: 'link', linkTo: 'apis', placeholder: '从「接口记录」里选，接口详情里就能看到这次执行' },
       { key: 'env', label: '环境', type: 'select', options: ENV_OPTIONS, optionsKey: 'env', default: 'test' },
@@ -320,7 +361,26 @@ const COLLECTIONS = [
       },
       // 压测指标汇总（详情页渲染成表格，字段本身不单独展示）
       { key: 'perfMetrics', label: '压测指标', type: 'metrics', onlyFor: { kind: 'perf' }, formHidden: true, hideEmpty: true, formHiddenReason: '详情页渲染成指标表格，表单里不给改' },
-      { key: 'conclusion', label: '结论', type: 'textarea', placeholder: '达标没达标、瓶颈在哪、要不要跟进' }
+      /**
+       * 上线条件 / 遗留问题（v0.83）：选「有条件上线」或「不能上线」时的必填项。
+       * 必填不是靠 required 兜的 —— 「可上线」时它本来就该空着；
+       * 真正拦在保存那一步：RecordForm 保存前调 shared/verdict.js 的 validateVerdict。
+       */
+      {
+        key: 'conditions',
+        label: '上线条件 / 遗留问题',
+        type: 'textarea',
+        hint: '选「有条件上线」或「不能上线」时必填：遗留问题、风险、跟进人；口头说一声不算过'
+      },
+      { key: 'conclusion', label: '结论', type: 'textarea', placeholder: '达标没达标、瓶颈在哪、要不要跟进' },
+      {
+        key: 'sharePolicy',
+        label: '外发策略',
+        type: 'select',
+        options: SHARE_POLICIES,
+        default: DEFAULT_POLICY,
+        hint: SHARE_POLICY_HINT
+      }
     ]
   },
   {
@@ -399,7 +459,15 @@ const COLLECTIONS = [
       { key: 'body', label: 'Body', type: 'code', rows: 8, placeholder: '{"orderNo": "{{orderNo}}"}' },
       // body 的媒体类型（和 Apifox 的 Body 页签一致）
       { key: 'bodyType', label: 'Body 类型', type: 'select', options: BODY_TYPE_OPTIONS, formHidden: true, formHiddenReason: '导入 / 同步时自动判定，表单里不给改' },
-      { key: 'note', label: '其他备注', type: 'textarea', placeholder: '前置条件、返回字段…' }
+      { key: 'note', label: '其他备注', type: 'textarea', placeholder: '前置条件、返回字段…' },
+      {
+        key: 'sharePolicy',
+        label: '外发策略',
+        type: 'select',
+        options: SHARE_POLICIES,
+        default: DEFAULT_POLICY,
+        hint: SHARE_POLICY_HINT
+      }
     ]
   }
   // 测试笔记已改成 md 只读索引（见 electron/notes.js + src/pages/NotesPage.tsx），

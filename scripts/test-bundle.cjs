@@ -238,8 +238,14 @@ const MB = 1024 * 1024;
  *     这类要查原因，不是抬预算：抬一次成本为零的东西就不叫护栏了。
  *
  * 判据用「字节数 ≤ 预算」，不用「降幅 ≥ X%」：降幅会被基线漂移带偏，字节数是绝对值，不会骗人。
+ *
+ * 抬预算记录：
+ *   · 2.1 → 2.15 MB（v0.83.0）：上线结论三态 + 外发策略 + 脱敏三块新逻辑。
+ *     按 metafile 查过，增长是散的（CollectionPage / RecordDetail / RecordForm 各长一点，
+ *     外加 shared/verdict|sharePolicy|redact 三个新模块），不是哪个页面拖进了整块依赖，
+ *     也不是有人把大字符串塞进 src/。一次性功能切片，按上面第二条抬。
  */
-const APP_BUDGET_BYTES = Math.round(2.1 * MB);
+const APP_BUDGET_BYTES = Math.round(2.15 * MB);
 
 const appBytes = fs.statSync(appPath).size;
 const appMb = appBytes / MB;

@@ -146,7 +146,15 @@ const unit = [
   // v0.81.3：账号「角色」并入「标签」（老 role 值渐进迁移、去重、幂等；角色列已删）
   'test-account-tags.cjs',
   // v0.81.3：站点「设为环境」开关 + 根地址留空派生 + 接口列表一眼看完 + 「⋯」菜单一句话
-  'test-site-env-ui.cjs'
+  'test-site-env-ui.cjs',
+  // v0.83.0：上线结论三态（非 pass 必须写遗留问题）+ 敏感集合的外发策略字段
+  'test-run-verdict.cjs',
+  // v0.83.0：外发策略纯函数（默认脱敏、非法值回落、哪些集合带这个字段）
+  'test-share-policy.cjs',
+  // v0.83.0：外发前脱敏（secretPaths 打码 / URL 主机化名 / 手机号邮箱身份证 JWT 命中 / 幂等）
+  'test-redact.cjs',
+  // v0.83.0：只读 MCP 服务（stdio 握手 / 6 个工具 / 禁止外发被拦 / 密码打码 / 不加锁不改库）
+  'test-mcp-server.cjs'
 ];
 
 /**

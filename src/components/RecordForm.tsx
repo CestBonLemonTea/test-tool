@@ -14,6 +14,8 @@ import ScenePicker from './ScenePicker';
 import AccountsEditor, { dropEmptyAccounts } from './AccountsEditor';
 import PageElementsEditor, { dropEmptyElements } from './PageElementsEditor';
 import { visibleFields } from '../../shared/runs';
+// 上线结论的三态校验只认 shared/verdict.js 一份（详情页画 Tag 也读它）
+import { validateVerdict } from '../../shared/verdict';
 import {
   appendOptionValue,
   asArray,
@@ -471,6 +473,18 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
     const blocked = siteFormBlockers(conf.key, data);
     if (blocked.length) {
       toast(blocked[0], 'error');
+      return;
+    }
+    /**
+     * 上线结论的额外拦截（v0.83）：「有条件上线 / 不能上线」却没写「上线条件」。
+     *
+     * 为什么不写成 required：条件字段只有在结论是那两态时才必填，写死 required 会让
+     * 「可上线」的记录也存不进去。规则在 shared/verdict.js（和详情页的 Tag 同一份口径），
+     * 这里只负责把 error 那句话原样弹给用户。
+     */
+    const verdictCheck = validateVerdict(data);
+    if (!verdictCheck.ok) {
+      toast(verdictCheck.error, 'error');
       return;
     }
     setSaving(true);

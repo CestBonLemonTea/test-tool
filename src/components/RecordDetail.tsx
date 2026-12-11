@@ -36,6 +36,11 @@ import { matchOnlyFor, recentForApi, resultTone, runLine } from '../../shared/ru
  */
 import { siteBaseUrlOf, siteBaseUrlSourceOf } from '../../shared/envResolve';
 import { RUN_KIND_OPTIONS } from '../../shared/collections';
+/*
+ * 上线结论的三态（可上线 / 有条件上线 / 不能上线）只认 shared/verdict.js 一份口径：
+ * 详情页只负责画那颗带色的 Tag，判定和「要不要写条件」都在那边。
+ */
+import { verdictOf } from '../../shared/verdict';
 import VarFillModal from './VarFillModal';
 import CaseLinkModal from './CaseLinkModal';
 import ErrorBoundary from './feedback/ErrorBoundary';
@@ -1223,6 +1228,12 @@ export default function RecordDetail({
   };
 
   /*
+    上线结论（v0.83）：runs 上多一个三态判断，和 result（这次跑得怎么样）是两件事。
+    未判定 → null，详情里这一行整个不画 —— 画个灰 Tag「未判定」会让人以为「有人判过了」。
+  */
+  const verdict = verdictOf(data);
+
+  /*
     头部标题：标题 + 徽标 + 标签，和右边那排动作挤在同一行里。
     之所以给标题 minWidth:0 + 省略号：动作多的时候（流程模板还带一句灰字说明），
     标题会被压成两行小字「接口流 / 程-1125」，比截断更难认。
@@ -1379,17 +1390,35 @@ export default function RecordDetail({
           if (f.type === 'metrics') return true;
           return !(f.hideEmpty && (data[f.key] === undefined || data[f.key] === null || data[f.key] === ''));
         })
-        .map((f: any) =>
+        .map((f: any) => {
           // 元素定位器自己撑满整行（3 列表格塞进 74px 标签右边会挤成一条），其余的照常左标签右值
-          f.type === 'elements' ? (
-            renderElements(f, data[f.key])
-          ) : (
-            <div className="field-row" key={f.key}>
-              <div className="field-label">{f.label}</div>
-              <div className="field-value">{renderValue(f)}</div>
-            </div>
-          )
-        )}
+          const row =
+            f.type === 'elements' ? (
+              renderElements(f, data[f.key])
+            ) : (
+              <div className="field-row" key={f.key}>
+                <div className="field-label">{f.label}</div>
+                <div className="field-value">{renderValue(f)}</div>
+              </div>
+            );
+          /*
+            三态 Tag 挂在「结论」这一行**上面**：结论是散记，能不能发是硬判断，
+            挨着读才顺。代价只是这一处多一个分支，字段区其它逻辑一行没动。
+            verdict 为 null（未判定）时原样返回，不插空行。
+          */
+          if (f.key !== 'conclusion' || !verdict) return row;
+          return (
+            <React.Fragment key={'verdict-before-' + f.key}>
+              <div className="field-row" key="verdict">
+                <div className="field-label">上线结论</div>
+                <div className="field-value">
+                  <Tag color={verdict.tone}>{verdict.label}</Tag>
+                </div>
+              </div>
+              {row}
+            </React.Fragment>
+          );
+        })}
 
       <div className="field-row">
         <div className="field-label">更新于</div>
