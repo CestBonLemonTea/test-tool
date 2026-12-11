@@ -62,6 +62,7 @@ const fmtEta = (sec: number) => {
 import OptionEditor from '../components/OptionEditor';
 import EnvCard from '../components/EnvCard';
 import SkinCard from '../components/SkinCard';
+import AiAccessCard from '../components/AiAccessCard';
 import { DIALOG_W } from '../dialogWidth';
 
 type Props = {
@@ -828,6 +829,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
           // 6 个分组（原来是 10 个，太散）
           { id: 'sec-dirs', label: '目录配置' },
           { id: 'sec-env', label: '开发环境' },
+          { id: 'sec-ai', label: 'AI 接入' },
           { id: 'sec-skin', label: '外观' },
           { id: 'sec-behavior', label: '行为与安全' },
           { id: 'sec-data', label: '数据与备份' },
@@ -1016,6 +1018,9 @@ export default function SettingsPage({ boot, onChanged }: Props) {
       <div id="sec-env">
         <EnvCard saveSettings={saveSettings} settings={settings} />
       </div>
+
+      {/* AI 接入：默认关闭，关着时平台不发任何网络请求（与 MCP 互不影响） */}
+      <AiAccessCard />
 
       <div id="sec-skin">
         <SkinCard saveSettings={saveSettings} settings={settings} />

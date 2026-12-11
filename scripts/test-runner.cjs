@@ -354,7 +354,8 @@ const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', '
 check('设置页接入 EnvCard', /<EnvCard/.test(settingsSrc), 'not used');
 check('设置页有侧边导航', /settings-nav/.test(settingsSrc), 'no nav');
   // 设置页做了分类整合：10 项 → 6 项（目录/环境/外观/行为/数据/关于）
-  check('导航有 6 项', (settingsSrc.match(/id: 'sec-/g) || []).length === 6, (settingsSrc.match(/id: 'sec-/g) || []).length);
+  // v0.84.0：设置页多一节「AI 接入」（sec-ai），6 → 7
+  check('导航有 7 项', (settingsSrc.match(/id: 'sec-/g) || []).length === 7, (settingsSrc.match(/id: 'sec-/g) || []).length);
   check(
     '每个导航项都有对应锚点',
     ['sec-dirs', 'sec-env', 'sec-skin', 'sec-behavior', 'sec-data', 'sec-about'].every((id) =>

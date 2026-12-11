@@ -154,7 +154,9 @@ const unit = [
   // v0.83.0：外发前脱敏（secretPaths 打码 / URL 主机化名 / 手机号邮箱身份证 JWT 命中 / 幂等）
   'test-redact.cjs',
   // v0.83.0：只读 MCP 服务（stdio 握手 / 6 个工具 / 禁止外发被拦 / 密码打码 / 不加锁不改库）
-  'test-mcp-server.cjs'
+  'test-mcp-server.cjs',
+  // v0.83.0：「AI 接入」配置（默认关=不发请求 / 密钥加密存只回 hasKey / 只有测试连接一条路联网）
+  'test-ai-config.cjs'
 ];
 
 /**

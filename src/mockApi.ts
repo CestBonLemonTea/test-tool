@@ -22,6 +22,7 @@ import { buildTemplate, templateFileName } from '../shared/importTemplate';
 import { TARGET_META } from '../shared/codegenTargetMeta';
 import { checkSync } from '../shared/jmxPresets';
 import { generateJmx } from '../shared/jmxgen';
+import { PROVIDERS, normalizeConfig, describeState, canCall } from '../shared/aiConfig';
 import type { RendererApi, RunCase } from './platform/api';
 
 const now = () => Date.now();
@@ -931,7 +932,35 @@ const isTrashed = (id: string) => {
    * 就把跑过的目录记在内存里，扫描时一起吐出来 —— 否则「跑完点查看测试报告」
    * 这条链在预览里永远断在「预览模式只认识内置的那条」，没法验收。
    */
-  const mockRunDirs: string[] = [];
+  /**
+ * AI 接入的预览态：真机里配置存 meta、密钥加密存单独一个键。
+ * 这里只记「有没有密钥」不记值，形状和真机 ai:config 的回执保持一致。
+ */
+const aiMock = {
+  config: { enabled: false, provider: 'openai', baseUrl: '', model: '', timeoutMs: 8000 },
+  hasKey: false
+};
+
+/** 预览里 ai:config / ai:save 共用的回执（形状和真机一致） */
+function aiMockSnapshot() {
+  /**
+   * 直接用真机的 shared/aiConfig 算 state / canCall / providers ——
+   * 预览自己另写一套判断，就会出现「预览说能用了、真机还缺东西」这种最难查的差异。
+   * 这里唯一跟真机不同的是：hasKey 是预览里的布尔值，没有真密钥。
+   */
+  const cfg = normalizeConfig(aiMock.config);
+  const input = { ...cfg, hasKey: aiMock.hasKey };
+  return {
+    ...cfg,
+    hasKey: aiMock.hasKey,
+    secureAvailable: true,
+    providers: PROVIDERS,
+    state: describeState(input),
+    canCall: canCall(input)
+  };
+}
+
+const mockRunDirs: string[] = [];
   const mockRunReports = () =>
     mockRunDirs.map((dir, i) =>
       Object.assign({}, MOCK_REPORTS[0], {
@@ -1565,6 +1594,28 @@ const isTrashed = (id: string) => {
     skinPickImage: async () => ({ ok: false, canceled: true }),
     skinClearImage: async () => ({ ok: true }),
     skinGetImage: async () => ({ ok: true, url: '' }),
+
+    /**
+     * ---- AI 接入（mock）----
+     * 预览模式**不联网**：测试连接一律回一条「预览里不真的连」的失败，
+     * 免得演示时看起来像真连上了某个不存在的服务。
+     * 密钥同理只记「有没有」，不存值 —— 跟真机接口的形状保持一致。
+     */
+    aiConfig: async () => aiMockSnapshot(),
+    aiSave: async (payload: any = {}) => {
+      const p = payload || {};
+      if (p.enabled !== undefined) aiMock.config.enabled = p.enabled === true;
+      if (p.provider !== undefined) aiMock.config.provider = p.provider;
+      if (p.baseUrl !== undefined) aiMock.config.baseUrl = String(p.baseUrl || '');
+      if (p.model !== undefined) aiMock.config.model = String(p.model || '');
+      if (p.clearKey === true) aiMock.hasKey = false;
+      else if (typeof p.apiKey === 'string' && p.apiKey.trim()) aiMock.hasKey = true;
+      return { ok: true, error: '', config: aiMockSnapshot() };
+    },
+    aiTest: async () =>
+      aiMock.config.enabled && aiMock.config.baseUrl
+        ? { ok: false, code: 'preview', message: '预览模式不会真的联网：装到本机后点这里才会发那一次请求' }
+        : { ok: false, code: 'not-configured', message: '还没开启 AI 接入，先打开开关' },
 
     /* ---- Allure 报告（mock）---- */
     allureScan: async () => ({ ok: true, dirs: ['D:/mock/Project/example/allure-results'] }),
