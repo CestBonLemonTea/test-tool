@@ -5,11 +5,15 @@
  * 这一块的存在只是为了「以后平台自己调模型」时有地方填地址和密钥。
  * 它不改变任何现有行为：enabled 不是 true 时，平台仍然一行网络请求都不发。
  *
- * 通道：ai:config / ai:save / ai:test（配置）+ ai:explain（阶段 2 失败原因解释）。
- * ai:explain 的三条硬约束（改之前先读）：
+ * 通道：ai:config / ai:save / ai:test（配置）+ ai:explain（阶段 2 失败原因解释）
+ *      + ai:suggestAssertions（阶段 3 断言建议）。
+ * ai:explain / ai:suggestAssertions 的三条硬约束（改之前先读）：
  *   ① 界面只传 `{collection, id}`，**记录由主进程自己读**，不接受界面塞内容；
  *   ② 往外发的每一字节都过 shared/shareForModel.js 的 forRecord（never 直拦、先脱敏）；
  *   ③ 落审计只落「问过谁、发了多少、命中几处脱敏」，**不落 prompt 正文与模型回复**。
+ *
+ * 断言建议还多一条：**这个通道绝不写库**。它只读记录、只回候选，
+ * 勾选与不勾选是界面的事；不勾选时记录必须一个字节都不变（规划 §4 阶段 3 验收）。
  *
  * 密钥怎么存（别改成明文）：
  *   · 明文只在 ai:save 那一次传入，进程内用完就丢；
@@ -33,7 +37,13 @@ const {
 } = require('../../shared/aiConfig');
 
 const { forRecord, forPaste } = require('../../shared/shareForModel');
-const { buildExplainMessages, parseExplainReply, RAW_FALLBACK_MARK } = require('../../shared/aiPrompts');
+const {
+  buildExplainMessages,
+  parseExplainReply,
+  RAW_FALLBACK_MARK,
+  buildAssertionMessages,
+  parseAssertionReply
+} = require('../../shared/aiPrompts');
 
 /**
  * summarizeHits 来自 shared/redact.js，但**包一层 try/catch**：
@@ -67,6 +77,10 @@ const SECRET_KEY = 'aiKey';
 /** 审计键：只记「问过谁 / 发了多少 / 命中几处」，不记 prompt 与回复正文（规划 §8 第 1 条） */
 const LOG_KEY = 'aiExplainLog';
 const LOG_MAX = 20;
+
+/** 断言建议单独一份审计（和解释失败分开：两种功能的成本/结论不该混在一张表里） */
+const LOG_KEY_ASSERT = 'aiAssertLog';
+const LOG_MAX_ASSERT = 20;
 
 function register(deps) {
   const { handle, store, assertUnlocked } = deps;
@@ -415,6 +429,230 @@ function register(deps) {
       return afterRequest('network', '连不上模型服务（' + ms + 'ms）：' + clip(scrub(err && err.message, apiKey), 160), { ms });
     }
   });
+
+  /**
+   * ============================================================
+   * ai:suggestAssertions —— 阶段 3「断言建议」
+   * ============================================================
+   * 入参同样只有 `{collection, id}`（界面不传内容，理由同 ai:explain）。
+   *
+   * 和 ai:explain 的四处不同，都是有意的：
+   *   ① **先看有没有响应**：记录里没有响应体 / 响应样例就直接回 `no-response`，
+   *      一个请求都不发 —— 没有响应就没法挑「值得断言的字段」，问了也是让模型编；
+   *   ② **不写库**：这个通道只读记录、只回候选。勾了才由界面把候选做成积木，
+   *      不勾时记录（含 data）一个字节都不变（规划 §4 阶段 3 的验收条件）；
+   *   ③ 审计落在**单独的键** `aiAssertLog`（上限同样 20），只有元信息，没有 prompt 与回复正文；
+   *   ④ `parse-failed` 时 `candidates` 是空数组 —— 解释失败能显示原文，这里原文没用：
+   *      散文凑不成断言，硬塞进去等于把散文当断言读。
+   *
+   * 返回形状（字段名界面已按这个在写，别改名）：
+   *   { ok, code, message, candidates:[{kind,path,expect,reason,confidence}], meta:{model,ms,hits,warnings} }
+   * code 的六类语义：
+   *   not-configured / blocked / no-record / no-response —— 没问到（一个字都没出去）；
+   *   timeout / network / http-NNN                        —— 没连上；
+   *   bad-response / parse-failed                         —— 答得不认识（连上了，但给的东西用不了）。
+   */
+  handle('ai:suggestAssertions', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    const collection = String((payload && payload.collection) || '').trim();
+    const id = String((payload && payload.id) || '').trim();
+
+    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+
+    /** 没发请求就结束的路径（不落审计：一个字都没出去，没什么可记的） */
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, candidates: [] },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine([]), warnings: [] }, meta || {})
+        }
+      );
+
+    /* ---- ① 没配好就不许发（文案照抄 describeState，不另写一套） ---- */
+    if (!canCall({ ...cfg, hasKey })) {
+      return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    }
+
+    /* ---- ② 主进程自己读库 ---- */
+    if (!id) return stop('no-record', '这条记录已经不在了（没带 id），刷新一下列表再试');
+    let rec = null;
+    try {
+      rec = store.get(id, {});
+    } catch (err) {
+      rec = null;
+    }
+    if (!rec) return stop('no-record', '这条记录已经不在了，刷新一下列表');
+    if (collection && rec.collection && rec.collection !== collection) {
+      return stop('no-record', '这条记录已经不在了（集合对不上，期望 ' + collection + ' 实际 ' + rec.collection + '），刷新一下列表');
+    }
+
+    /* ---- ③ 外发闸门：never 直接拦，其余先脱敏 ---- */
+    const realCollection = rec.collection || collection;
+    const share = forRecord(realCollection, rec.data && typeof rec.data === 'object' ? rec.data : {});
+    const warnings = Array.isArray(share.warnings) ? share.warnings.slice() : [];
+    if (!share.allowed || share.blocked) {
+      // 被拦下的内容一个字都不回显：candidates 空、message 里也不带原值
+      return stop('blocked', '这条记录标记为「禁止外发」，一个字都没发出去（要建议断言就在记录里把外发策略改成「脱敏后可外发」）', {
+        warnings,
+        hits: hitsLine([])
+      });
+    }
+
+    /* ---- ④ 补一道路径折叠（forRecord 不折 Windows 绝对路径，理由同 ai:explain） ---- */
+    const extraHits = [];
+    const outgoing = throughTextOutlet(share.data, extraHits);
+    const hits = (share.hits || []).concat(extraHits);
+
+    /* ---- ⑤ 没有响应就别问（这条是最省的，也是最不容易被编的） ---- */
+    const resp = pickResponse(outgoing);
+    if (!resp.body) {
+      return stop('no-response', '这条记录里没有响应体 / 响应样例，没有响应就没法建议断言：先去把接口跑一次，或者把响应示例补上再点', {
+        warnings,
+        hits: hitsLine(hits)
+      });
+    }
+
+    /* ---- ⑥ 密钥只在这一刻解出来，只进请求头 ---- */
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) {
+        return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+      }
+    }
+
+    /* ---- ⑦ 组装请求：单次、带超时、不重试 ---- */
+    const messages = buildAssertionMessages({
+      collection: realCollection,
+      title: rec.title || (outgoing && outgoing.name) || '',
+      method: outgoing && outgoing.method,
+      url: outgoing && outgoing.url,
+      status: resp.status,
+      headers: resp.headers,
+      responseBody: resp.body,
+      ms: resp.ms,
+      source: resp.source
+    });
+
+    const headers = { 'content-type': 'application/json', accept: 'application/json' };
+    if (needsKey(cfg)) headers.authorization = 'Bearer ' + apiKey;
+
+    const body = JSON.stringify({ model: cfg.model, messages, temperature: 0.2, stream: false });
+    const url = buildChatUrl(cfg);
+
+    /** 发出去之后的所有出口都走这里：顺手落一条审计（不含正文）再返回 */
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_ASSERT, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          collection: realCollection,
+          id: rec.id,
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          count: Array.isArray(result.candidates) ? result.candidates.length : 0,
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_ASSERT) list.shift();
+        store.setMeta(LOG_KEY_ASSERT, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    /** 发出去之后的失败出口：candidates 一律空数组（没内容就别填，别让人把占位当断言） */
+    const afterRequest = (code, message, meta) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, candidates: [] },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
+      });
+      const ms = Date.now() - started;
+      const text = await res.text().catch(() => '');
+
+      if (!res.ok) {
+        return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
+      }
+
+      /* ---- ⑧ 响应体：不是 JSON / 没有 content，都要说清是哪一种 ---- */
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        return afterRequest(
+          'bad-response',
+          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          { ms }
+        );
+      }
+      if (parsed && parsed.error) {
+        return afterRequest('bad-response', '模型服务报错（' + ms + 'ms）：' + clip(scrub(errorTextOf(parsed), apiKey), 200), { ms });
+      }
+      const content = contentOfReply(parsed);
+      if (!content) {
+        return afterRequest(
+          'bad-response',
+          '模型的回复里没有 content 字段（' + ms + 'ms）：多半是模型名不认或这个接口不兼容，检查一下模型名',
+          { ms }
+        );
+      }
+
+      /**
+       * ---- ⑨ 解析 + 清洗 ----
+       * 一条都没通过就直接 parse-failed，并把**每条被丢掉的原因**拼进 message：
+       * 用户能看出是「模型乱写」还是「模型给了但格式不符」，而不是只收到一句「解析失败」。
+       */
+      const reply = parseAssertionReply(content);
+      for (const w of reply.warnings) warnings.push(w);
+
+      if (!reply.candidates.length) {
+        return afterRequest(
+          'parse-failed',
+          '模型回了话，但一条能用的断言都没有（' + ms + 'ms）：' + clip(reply.warnings.join('；') || '回复里没有可用的断言', 200) + '。可以再点一次，或者换个模型',
+          { ms }
+        );
+      }
+
+      return finish({
+        ok: true,
+        code: 'ok',
+        message:
+          '模型给了 ' + reply.candidates.length + ' 条候选断言（' + ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：勾了才进流程，不勾不影响这条记录',
+        candidates: reply.candidates,
+        meta: { model: cfg.model || '', ms, hits: hitsLine(hits), warnings }
+      });
+    } catch (err) {
+      const ms = Date.now() - started;
+      const name = err && err.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        return afterRequest(
+          'timeout',
+          '等了 ' + cfg.timeoutMs + 'ms 模型没回应（超时）：这不是「模型说没建议」，是压根没问到。地址对不对、模型是不是在忙、这台机器出不出得去，三选一',
+          { ms }
+        );
+      }
+      return afterRequest('network', '连不上模型服务（' + ms + 'ms）：' + clip(scrub(err && err.message, apiKey), 160), { ms });
+    }
+  });
 }
 
 function clip(s, n) {
@@ -471,6 +709,130 @@ function throughTextOutlet(node, hits) {
     return out;
   }
   return node;
+}
+
+/**
+ * 从一条记录里把「响应」抠出来（断言建议要的就是这一段）。
+ *
+ * 记录形状不统一，所以按字段名挨个试，**不猜结构**：
+ *   响应体：respExample（接口记录的「响应示例」，Apifox 同步过来的）> responseBody > respBody
+ *          > responseSample > respSample > response；`response` 是个对象时再从它的 body/data/text 里取；
+ *   只有 Schema 时（respSchema）也用 —— 规划 §4 阶段 3 的验收里就有「一条返回 Schema」，
+ *   字段路径照 Schema 走，但提示词里会写明「示例值不能当实测值」；
+ *   状态码：respStatus > statusCode > status；
+ *   响应头：respHeaders > responseHeaders（数组 [{name,value}] / 对象 / 原始文本都收）；
+ *   耗时：respMs > elapsedMs > responseTimeMs（只用于告诉模型「这条大概多快」）。
+ *
+ * @returns {{body:string, status:string, headers:string, ms:string, source:'example'|'schema'|''}}
+ *   `body` 是**已经排成文本**的响应体；空串表示这条记录压根没有响应（调用方据此回 no-response）。
+ */
+function pickResponse(data) {
+  const d = data && typeof data === 'object' ? data : {};
+  const box = d.response && typeof d.response === 'object' && !Array.isArray(d.response) ? d.response : null;
+
+  const EXAMPLE_KEYS = ['respExample', 'responseBody', 'respBody', 'responseSample', 'respSample', 'response'];
+  let body = '';
+  let source = '';
+  for (const key of EXAMPLE_KEYS) {
+    // `response` 是个对象时不当正文（里面还混着 status / headers），交给下面的 box 分支拆开取
+    if (key === 'response' && d.response && typeof d.response === 'object' && !Array.isArray(d.response)) continue;
+    const t = asText(d[key]);
+    if (t) {
+      body = t;
+      source = 'example';
+      break;
+    }
+  }
+  if (!body && box) {
+    for (const key of ['body', 'data', 'text', 'content']) {
+      const t = asText(box[key]);
+      if (t) {
+        body = t;
+        source = 'example';
+        break;
+      }
+    }
+  }
+  if (!body) {
+    const schema = asText(d.respSchema);
+    if (schema) {
+      body = schema;
+      source = 'schema';
+    }
+  }
+
+  let status = '';
+  for (const key of ['respStatus', 'statusCode', 'status']) {
+    if (d[key] !== undefined && d[key] !== null && String(d[key]).trim()) {
+      status = String(d[key]).trim();
+      break;
+    }
+  }
+  if (!status && box) {
+    for (const key of ['status', 'statusCode']) {
+      if (box[key] !== undefined && box[key] !== null && String(box[key]).trim()) {
+        status = String(box[key]).trim();
+        break;
+      }
+    }
+  }
+
+  let headers = '';
+  for (const key of ['respHeaders', 'responseHeaders']) {
+    const t = headersText(d[key]);
+    if (t) {
+      headers = t;
+      break;
+    }
+  }
+  if (!headers && box) headers = headersText(box.headers);
+
+  let ms = '';
+  for (const key of ['respMs', 'elapsedMs', 'responseTimeMs']) {
+    const n = Number(d[key]);
+    if (isFinite(n) && n > 0) {
+      ms = String(Math.round(n));
+      break;
+    }
+  }
+
+  return { body, status, headers, ms, source };
+}
+
+/** 任意值 → 可读文本（对象/数组走 JSON，空值走空串） */
+function asText(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value.trim();
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  if (typeof value === 'object') {
+    try {
+      return JSON.stringify(value, null, 2).trim();
+    } catch (e) {
+      return '';
+    }
+  }
+  return '';
+}
+
+/** 响应头 → 一行一个「名字: 值」（数组 [{name,value}] / 对象 / 原始文本三种都收） */
+function headersText(value) {
+  if (value === undefined || value === null) return '';
+  if (typeof value === 'string') return value.trim();
+  const lines = [];
+  if (Array.isArray(value)) {
+    for (const item of value) {
+      if (!item || typeof item !== 'object') continue;
+      const name = String(item.name === undefined ? '' : item.name).trim();
+      if (!name) continue;
+      lines.push(name + ': ' + String(item.value === undefined ? '' : item.value).trim());
+    }
+    return lines.join('\n');
+  }
+  if (typeof value === 'object') {
+    for (const key of Object.keys(value)) lines.push(key + ': ' + String(value[key]));
+    return lines.join('\n');
+  }
+  return '';
 }
 
 /** 断言的预期与实际：记录里可能写成 assertion/assert 对象，也可能就散在 expected/actual */
@@ -550,4 +912,4 @@ function parseModels(provider, text) {
   return list.map((m) => String((m && m.id) || '')).filter(Boolean);
 }
 
-module.exports = { register, parseModels, buildChatUrl, contentOfReply };
+module.exports = { register, parseModels, buildChatUrl, contentOfReply, pickResponse };

@@ -166,7 +166,13 @@ const unit = [
   // v0.85.0：阶段 2 失败原因解释（ai:explain 外发闸门 / prompt 里搜不到原值 / 错误分层 / 审计不落正文）
   'test-ai-explain.cjs',
   // v0.85.0：失败原因解释的界面纯逻辑（三段整形 / 错误码文案 / 复制文本；失败分支不许吃掉 sections）
-  'test-ai-explain-ui.cjs'
+  'test-ai-explain-ui.cjs',
+  // v0.85.0：markdown 渲染换成自研解析器 + 纯 React 渲染（语法正例 / XSS 反例 / 降级不丢内容 / 源码契约）
+  'test-md-render.cjs',
+  // v0.86.0：阶段 3 断言建议（ai:suggestAssertions 外发闸门 / prompt 搜不到原值 / 候选清洗 / 只读不写库 / 审计不落正文）
+  'test-ai-assert.cjs',
+  // v0.86.0：断言建议的界面侧（kind 中文名 / 主体文字 / 三档置信度 / 错误分层 / 只有一份映射 / 0 勾选不提交 / 类名不漂移）
+  'test-ai-assert-ui.cjs'
 ];
 
 /**

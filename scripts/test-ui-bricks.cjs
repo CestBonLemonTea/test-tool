@@ -888,7 +888,19 @@ function createRuntime() {
         if (rel.indexOf('shared/') === 0) return require(hit);
         return load(hit);
       }
-      throw new Error('测试没有为这个依赖准备桩：' + id);
+      /*
+       * 裸包（dayjs 这类）：真 require。
+       *
+       * 这里以前一律抛错，是为了逼人给每个依赖写桩、别偷偷引入新依赖。但 src/utils.ts
+       * 本身用了 dayjs，任何「格式化时间」的组件都会 import 它 —— 于是每加一个这样的组件
+       * 就要在套件桩表里各补一行。相对路径（本地模块）仍走上面的严格分支，只有真 npm 包
+       * 放行；找不到才报「没准备桩」。
+       */
+      try {
+        return require(id);
+      } catch (e) {
+        throw new Error('测试没有为这个依赖准备桩：' + id);
+      }
     };
     new Function('require', 'module', 'exports', code)(requireStub, mod, mod.exports);
     moduleCache.set(abs, mod.exports);
@@ -1507,7 +1519,19 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
           if (rel.indexOf('shared/') === 0) return require(hit);
           return load(hit);
         }
+        /*
+       * 裸包（dayjs 这类）：真 require。
+       *
+       * 这里以前一律抛错，是为了逼人给每个依赖写桩、别偷偷引入新依赖。但 src/utils.ts
+       * 本身用了 dayjs，任何「格式化时间」的组件都会 import 它 —— 于是每加一个这样的组件
+       * 就要在套件桩表里各补一行。相对路径（本地模块）仍走上面的严格分支，只有真 npm 包
+       * 放行；找不到才报「没准备桩」。
+       */
+      try {
+        return require(id);
+      } catch (e) {
         throw new Error('测试没有为这个依赖准备桩：' + id);
+      }
       };
       new Function('require', 'module', 'exports', code)(req, mod, mod.exports);
       cache.set(abs, mod.exports);

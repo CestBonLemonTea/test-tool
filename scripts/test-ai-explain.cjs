@@ -604,7 +604,9 @@ async function main() {
     check('本套件登记进 suites.cjs', /'test-ai-explain\.cjs'/.test(suites), 'not registered');
 
     const ipcUnique = read('scripts/test-ipc-unique.cjs');
-    check('通道总数被抬到 140（140 = 原 139 + ai:explain）', /const EXPECTED_CHANNELS = 140;/.test(ipcUnique), 'channel count');
+    /* 通道数不是本套件的事实源（test-ipc-unique 才是），这里只要求「至少被抬过 139」
+     —— 每加一条 ai 通道都会把这个数字往上顶一次，硬断言具体值等于每加一个通道就要来改这里。 */
+  check('通道总数被抬过 139（139 = ai:explain 之前）', /const EXPECTED_CHANNELS = 1(?:4[0-9]|[5-9]\d);/.test(ipcUnique), 'channel count');
   }
 }
 

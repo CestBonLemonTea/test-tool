@@ -10,8 +10,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v0.85.0** |
-| 测试基线 | **103 个套件**（unit 98 + env 5）；unit 档 9104 项判定（9104 通过 + 12 项显式跳过），本机实测约 90s |
+| 当前版本 | **v0.86.0** |
+| 测试基线 | **106 个套件**（unit 101 + env 5）；unit 档 9600 项判定（9600 通过 + 12 项显式跳过），本机实测约 88s |
 | 运行环境 | Windows 10/11（x64），安装包约 120 MB |
 | 数据位置 | `%APPDATA%\测试工作台\` |
 
@@ -107,7 +107,7 @@
 |---|---|---|
 | **网站管理** | 一个站点挂多个账号，一键打开 + 复制密码 | 否（存在平台的数据库里） |
 | **页面元素** | 表格化维护定位器，**点 ▶ 用你自己的浏览器实时点验**，一键生成 Page Object | 否 |
-| **接口记录** | 从 Apifox 导出文件导入 / 粘 cURL / 手敲 | 否 |
+| **接口记录** | 从 Apifox 导出文件导入 / 粘 cURL / 手敲；详情里可以「生成断言建议」（勾了才进积木） | 否 |
 | **测试执行** | 接口测试 / UI 测试 / 压测，跑一次记一笔；详情里可以「让模型解释一下」为什么不通过（可选） | 否 |
 | **SQL 片段** | 存 SQL 模板，变量填完复制 | 否 |
 | **流程模板** | 接口积木拼的流程存成模板，下次载入 | 否 |
@@ -1612,7 +1612,7 @@ v0.56 修的就是这个：以前平台用「启动的进程是否还活着」�
 | 前端 | React 18.3 + antd 5.29 + TypeScript（esbuild 转译，不跑 tsc） |
 | 数据 | sql.js（WASM SQLite）→ `data.db`，整库重写 + tmp/fsync/rename |
 | 打包 | electron-builder（NSIS） |
-| 测试 | 自研轻量脚本，**103 套件**，分 unit（98）/ env（5）两档 |
+| 测试 | 自研轻量脚本，**106 套件**，分 unit（101）/ env（5）两档 |
 
 ### 常用命令
 
@@ -1623,9 +1623,9 @@ npm install
 node scripts/build.mjs        # 生产构建
 node scripts/build.mjs -- --preview   # 预览构建（含 mock，浏览器可开）
 
-npm test                      # unit 档 103 套件（自检先跑）
+npm test                      # unit 档 106 套件（自检先跑）
 npm run test:env              # env 档 5 套件（需设 4 个目录变量，含 GUI 冒烟）
-npm run test:all              # 全量 108 套件
+npm run test:all              # 全量 111 套件
 npm run test:one -- test-gui-smoke.cjs   # 只跑一个套件（19 路由 + 5 类交互）
 npm run check                 # 只跑提交前自检
 npm run dist:installer        # 打 NSIS 安装包（先跑 npm test，打完自动 verify:asar）
@@ -1673,7 +1673,7 @@ electron/            主进程
   security.js        DPAPI 加解密 + PIN
 shared/              前后端共用（零 Node 依赖的才能进前端）
 src/                 前端（pages / components / mockApi.ts）
-src/assets/brand.ts  侧栏品牌图标的**内联 base64**（换图要同时改 build/brand.png）
+src/assets/brand.ts  侧栏品牌图标只导出路径 `./brand.png`（v0.85.0 起不再内联 base64，省 40 KB）
 build/               打包资源：icon.ico（窗口/安装包）、tray.png（托盘）、brand.png
 scripts/             77 个测试套件（unit 72 + env 5，+2 个工具脚本）+ 构建脚本
 docs/                接续指南（开发者必读）
@@ -1694,7 +1694,7 @@ docs/                接续指南（开发者必读）
 | `build/icon.png` | electron-builder 备选源 | 512×512 |
 | `build/tray.png` | 系统托盘（32px）| 同上，去底部文字条 |
 | `build/brand.png` | 应用内品牌图标的磁盘备份 | 128×128 |
-| `src/assets/brand.ts` | **界面真正显示的那个** | 内联 base64；换图必须和 `build/brand.png` 一起改，否则界面是旧的、磁盘是新的 |
+| `src/assets/brand.ts` | 只是 `./brand.png` 这一行路径 | v0.85.0 起图标走外链文件；**换图只改 `build/brand.png`**，重跑构建即可，别再往 ts 里塞 base64 |
 
 ### 发版流程
 

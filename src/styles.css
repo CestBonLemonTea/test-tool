@@ -2591,7 +2591,12 @@ body {
  * 注意 tpl-table 不是 .jmx-table（模板库抽屉自己那套），两条选择器都得写。
  */
 .jmx-table tbody tr:hover,
-.tpl-table tbody tr:hover {
+.tpl-table tbody tr:hover,
+/* v0.85.0：markdown 内容表格（src/components/Markdown.tsx 产出，类名 .md-table）。
+   以前是 marked→HTML 拼的，压根没有类名，所以「每张表悬停都能看出落在哪行」
+   这条一直覆盖不到它。给它单独一个类名而不是套 .jmx-table，是因为边框/内边距
+   由 .kb-md / .markdown-body 两套容器规则决定 —— 但行悬停得补在这里。 */
+.md-table tbody tr:hover {
   background: var(--fill);
 }
 .jmx-samplers { display: flex; flex-direction: column; gap: 4px; }
@@ -7118,6 +7123,203 @@ body {
   overflow-wrap: anywhere;
 }
 .ai-explain-error-hint {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ================= 26 AI 断言建议（阶段 3） ================= */
+/*
+ * 一样是「常驻只读提示区」：一条横向头部（生成按钮 + 灰字说明 + 右侧主按钮），
+ * 结果原地往下展开，不弹窗、不跳页。
+ *
+ * 这一块的视觉任务只有一件：**让「模型提的」和「手工加的」长得不一样**。
+ * 做法是给每条候选行首一个固定的标位（.ai-assert-origin：虚线边 + 主色浅底 + 「模型」
+ * 两个字），整块顶部再加一条 AiSourceMark。手工加的积木步骤没有这个标位，
+ * 也不会出现这块的底色，所以三个月后一眼就能分清。
+ *
+ * 置信度三档不许只靠颜色：图标本身形状不同（实心勾 / 空心钟 / 问号）+
+ * 文字（高 / 中 / 低）+ 实心点个数（●●● / ●●○ / ●○○），色盲也分得出。
+ */
+.ai-assert {
+  margin-top: var(--sp-3);
+  padding: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  color: var(--text-body);
+}
+.ai-assert-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+}
+/* flex 子项要 min-width: 0，否则长说明会把这一行顶出抽屉（同 .ai-explain-hint） */
+.ai-assert-hint {
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+/* 主按钮靠右：勾选件数就写在它身上，不用回头找 */
+.ai-assert-join {
+  margin-left: auto;
+}
+.ai-assert-body {
+  margin-top: var(--sp-2);
+}
+.ai-assert-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: var(--sp-2);
+}
+.ai-assert-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px var(--sp-2);
+  padding: 3px var(--sp-1);
+  border-left: 3px solid transparent;
+  border-radius: var(--radius-sm);
+}
+/* 勾中的行：左侧竖条 + 浅底，扫一眼就知道哪几条会被带走 */
+.ai-assert-row.is-picked {
+  border-left-color: var(--primary);
+  background: var(--primary-soft);
+}
+/* 类别对不上积木动作的：整行压暗，勾选框禁用（不是假装能勾） */
+.ai-assert-row.is-locked {
+  opacity: 0.7;
+}
+.ai-assert-check {
+  flex: 0 0 auto;
+  align-self: center;
+}
+/* 「这是模型提的」标位：虚线边 + 主色浅底 —— 手工加的步骤没有这个方块 */
+.ai-assert-origin {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px dashed var(--primary-text);
+  border-radius: 3px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+}
+.ai-assert-kind {
+  flex: 0 0 auto;
+  color: var(--text);
+  font-weight: 600;
+}
+/* 主体（字段路径 / 期望值）：能逐字核对的部分用 mono，剩下的用正文字体 */
+.ai-assert-subject {
+  flex: 1 1 160px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ai-assert-conf {
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--fs-xs);
+}
+.ai-assert-conf-text {
+  font-weight: 600;
+}
+.ai-assert-conf-mark {
+  letter-spacing: -1px;
+  opacity: 0.7;
+}
+.ai-assert-conf-high {
+  color: var(--success-text);
+}
+.ai-assert-conf-mid {
+  color: var(--muted);
+}
+.ai-assert-conf-low {
+  color: var(--text-3);
+}
+/* 理由自己占一行、灰字：它是「为什么」，不跟主体抢读数 */
+.ai-assert-reason {
+  flex: 1 1 100%;
+  min-width: 0;
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.ai-assert-locked-note {
+  flex: 0 0 100%;
+  color: var(--danger-text);
+  font-size: var(--fs-xs);
+}
+.ai-assert-empty {
+  margin-top: var(--sp-2);
+  color: var(--muted);
+}
+/* 加入积木的回执：绿底一条，留在原地 —— 弹窗式提示看完就没了，用户会怀疑到底加没加 */
+.ai-assert-receipt {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px var(--sp-2);
+  margin-top: var(--sp-2);
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 3px solid var(--success-line);
+  border-radius: var(--radius-sm);
+  background: var(--success-soft);
+  color: var(--success-text);
+  font-size: var(--fs-xs);
+}
+.ai-assert-receipt-icon {
+  flex: 0 0 auto;
+  align-self: center;
+}
+.ai-assert-receipt-meta {
+  min-width: 0;
+  color: var(--muted);
+}
+.ai-assert-receipt-skip {
+  flex: 1 1 100%;
+  color: var(--warning);
+}
+.ai-assert-note {
+  margin-top: var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+/* 降级路径（warnings 非空）要说出来：用户得知道这次的结果是怎么来的 */
+.ai-assert-warn {
+  margin-top: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 2px solid var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-xs);
+}
+.ai-assert-warn-item {
+  margin-top: 1px;
+}
+/* 失败态：标题说「哪一类问题」，原文一行照显，最后一句「先干嘛」 */
+.ai-assert-error {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-1);
+  border-top: 1px dashed var(--line-soft);
+}
+.ai-assert-error-title {
+  font-weight: 600;
+  color: var(--text);
+}
+.ai-assert-error-msg {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ai-assert-error-hint {
   margin-top: 2px;
   font-size: var(--fs-xs);
   color: var(--text-3);

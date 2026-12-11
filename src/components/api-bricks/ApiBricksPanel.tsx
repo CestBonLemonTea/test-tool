@@ -25,6 +25,7 @@ import {
 import ApiActionParamModal from './ApiActionParamModal';
 import SaveApiFlowModal from './SaveApiFlowModal';
 import { moveAcross, type BrickPhase } from '../../features/api-bricks/moveStep';
+import { useAssertionBricksHandoff } from '../ai/AiAssertionPanel';
 import { useEnv, currentSiteOf } from '../../features/env/store';
 import { siteBaseUrl } from '../../features/env/resolve';
 // 环境变量：变量表归一化 + 注入给流程生成器的替换函数（都是纯函数，可进渲染层）
@@ -163,6 +164,20 @@ export default function ApiBricksPanel(props: Props) {
   const [afterSteps, setAfterSteps] = useState<ApiBricksStep[]>(() =>
     Array.isArray(boot.after) ? boot.after : []
   );
+
+  /*
+   * 阶段 3：断言建议的**取用端**。
+   *
+   * 详情页那边勾选候选、调 assertionToBrick 转成 {actionId, params}，写进交接槽后
+   * 用户切到这一页；这里一次把交接取走（take 只生效一次）并**并到主体段最前面**。
+   *
+   * 为什么放主体段最前、而不是末尾：断言是「这条接口要被测住什么」，
+   * 用户刚在详情页看过响应、挑完候选，心里想的是「这些先测住」；
+   * 排到最后面还得自己拖上来。真不想要，拖走或删掉都比拖过来省事。
+   */
+  useAssertionBricksHandoff((h) => {
+    setSteps((prev) => h.steps.concat(prev));
+  });
   const [baseUrl, setBaseUrl] = useState(() => String(boot.baseUrl || ''));
   /**
    * 用户有没有自己动过 BaseUrl（v0.81.0）。

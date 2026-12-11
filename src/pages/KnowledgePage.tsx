@@ -13,11 +13,11 @@ import {
   CompressOutlined,
   WarningOutlined
 } from '@ant-design/icons';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
 import api from '../api';
 import { toast } from '../msg';
 import StateEmpty from '../components/states/StateEmpty';
+// markdown 渲染：自研解析器（shared/markdown.js）+ 纯 React 渲染，不再产 HTML 字符串
+import Markdown from '../components/Markdown';
 
 /**
  * 可点击容器的键盘通道（Enter / Space 等同点击），和 Sidebar / CasePage / NotesPage 同一套配方。
@@ -185,10 +185,7 @@ export default function KnowledgePage() {
   ];
 
   // 详情里渲染 markdown（按章节切）
-  const renderSection = (s: any) => {
-    const html = DOMPurify.sanitize(marked.parse(s.text || '') as string);
-    return <div className="kb-md" dangerouslySetInnerHTML={{ __html: html }} />;
-  };
+  const renderSection = (s: any) => <Markdown className="kb-md" text={s.text || ''} />;
 
   return (
     <div>
@@ -490,7 +487,7 @@ export default function KnowledgePage() {
                   );
                 })
               ) : (
-                <div className="kb-md" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(detail.body) as string) }} />
+                <Markdown className="kb-md" text={detail.body} />
               )}
             </div>
           </div>

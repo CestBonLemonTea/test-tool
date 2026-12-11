@@ -50,7 +50,8 @@ const ELECTRON_DIR = path.join(__dirname, '..', 'electron');
 /* v0.81.1：加 sites:createFromServers（OpenAPI servers 一键建环境）→ 135 + 1 = 136
  * v0.84.0：加 AI 接入三通道（ai:config / ai:save / ai:test）→ 136 + 3 = 139 */
 /* v0.85.0：加 ai:explain → 139 + 1 = 140 */
-const EXPECTED_CHANNELS = 140;
+/* v0.86.0：加 ai:suggestAssertions → 140 + 1 = 141 */
+const EXPECTED_CHANNELS = 141;
 
 /**
  * 递归列出 electron/ 下所有 .js。

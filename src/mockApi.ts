@@ -1663,6 +1663,62 @@ const mockRunDirs: string[] = [];
       };
     },
 
+    /**
+     * aiSuggestAssertions —— 阶段 3「断言建议」（**mock**：预览模式不联网，候选是人写死的示例）
+     *
+     * 「这个入口该不该出现」必须和真机同一套口径：先 aiMockSnapshot().canCall 判，
+     * 没配好就回 not-configured（预览默认 enabled=false，所以默认就走这条）。
+     * 三条候选故意覆盖三种 kind（json / status / time）+ 三档 confidence ——
+     * 预览里才能同时看到「带来源标记的建议行」在不同置信度下长什么样。
+     */
+    aiSuggestAssertions: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          candidates: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const id = String((payload && payload.id) || '');
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的 3 条示例候选，不是真模型给的（0ms）',
+        candidates: [
+          {
+            kind: 'json',
+            path: '$.code',
+            expect: '0',
+            reason: '业务码是最稳的契约：它不为 0 这条接口就算失败（示例）',
+            confidence: 'high'
+          },
+          {
+            kind: 'status',
+            path: '',
+            expect: '200',
+            reason: 'HTTP 200 是正常返回，先断言它能挡掉一半的环境问题（示例）',
+            confidence: 'mid'
+          },
+          {
+            kind: 'time',
+            path: '',
+            expect: '2000',
+            reason: '耗时上限只能算「看一眼」，机器慢时会误报，所以给 low（示例）',
+            confidence: 'low'
+          }
+        ],
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这 3 条候选是人写死的示例，没有发任何请求' + (id ? '（记录 id=' + id + '）' : '')]
+        }
+      };
+    },
+
     /* ---- Allure 报告（mock）---- */
     allureScan: async () => ({ ok: true, dirs: ['D:/mock/Project/example/allure-results'] }),
     allurePickDir: async () => ({ ok: false, canceled: true }),

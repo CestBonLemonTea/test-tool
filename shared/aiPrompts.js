@@ -1,6 +1,11 @@
 'use strict';
 /**
- * aiPrompts.js —— 「让模型解释一下这次失败」的提示词模板（纯函数、零依赖、可单测）。
+ * aiPrompts.js —— 「AI 建议」的提示词模板与回复解析（纯函数、零依赖、可单测）。
+ *
+ * 现在有两套，各管一个阶段（规划 §4）：
+ *   · 阶段 2「失败原因解释」—— buildExplainMessages / parseExplainReply（三段文本）；
+ *   · 阶段 3「断言建议」    —— buildAssertionMessages / parseAssertionReply（JSON 数组 → 候选断言）。
+ * 两套共用同一套「不做脱敏」的前提与同一套截断工具（clip / textOf），别的互不干扰。
  *
  * ============================================================
  * 这个文件为什么单独存在
@@ -246,11 +251,342 @@ function parseExplainReply(text) {
   }
 }
 
+/* ============================================================
+ * 3. 阶段 3：断言建议（候选断言 → 积木）
+ * ============================================================
+ * 目标不是「让模型说点什么」，而是**给出来的每一条都能直接变成积木参数**。
+ * 所以这一套的所有约束都指向同一件事：宁可少给，不许给一条落不了地的。
+ *
+ * 落不了地的定义（逐条对应下面的清洗规则）：
+ *   · kind 不在这五个里 —— 界面没有对应的积木动作，勾了也没处放；
+ *   · expect 空 —— 断言没有期望值，那就是一句废话；
+ *   · json 的 path 不是 $ 开头 —— JSONPath 认不出来，生成出来就是编译不过的代码；
+ *   · header 的 path（响应头名字）空 —— 不知道断言哪个头；
+ *   · status / time 的 expect 不是数字 —— 模板里是 number 参数，塞字符串生成的就废了。
+ *
+ * 「能落地」这件事还多守一道：下面那张 ASSERTION_ACTION_BY_KIND 表把 kind
+ * 钉在 shared/apiActions.js 的动作 id 上，assertionToBrick 只认这张表。
+ * 模型再活泼也变不出第六种 kind，界面也不用自己再猜一遍映射。
+ */
+
+/**
+ * 允许的断言种类 / 映射表 / 归一函数都住在 `shared/assertionBricks.js`。
+ *
+ * **为什么搬走**：界面只需要 `assertionToBrick` 这一件事，但这个文件是 CJS，
+ * esbuild 摇不了树 —— 实测只 import 一个函数，就会把三套提示词全文（19,231 字节）
+ * 拖进 `dist/app.js`。所以「界面要用的纯逻辑」单独住一个文件，本文件照样 re-export
+ * 同一批名字，主进程和既有测试的 require 一行都不用改。
+ */
+const {
+  ASSERTION_KINDS,
+  ASSERTION_ACTION_BY_KIND,
+  ASSERTION_REQUIRED_PARAMS,
+  ASSERTION_CONFIDENCE,
+  ASSERTION_MAX_COUNT,
+  normKind,
+  normConfidence,
+  assertionToBrick
+} = require('./assertionBricks.js');
+
+/** reason 的长度上限：一句中文就够，别写小作文 */
+const REASON_MAX_CHARS = 200;
+
+/** 短文本截断：只加一个省略号（不写「后面还有 N 字符」，reason 是要直接显示给人看的） */
+function shortText(value, max) {
+  const s = String(value === undefined || value === null ? '' : value).trim();
+  return s.length > max ? s.slice(0, max) + '…' : s;
+}
+
+/** 响应头的长度上限（错误页的响应头能有一屏） */
+const HEADERS_MAX_CHARS = 2000;
+
+const ASSERTION_SYSTEM_PROMPT = [
+  '你是一名接口测试工程师的助手，只看得到下面这一条「已经脱敏」的真实响应。',
+  '你的任务是：从这条响应里挑出几处值得被测住的点，给出能直接变成断言的候选项。',
+  '',
+  '输出格式（必须严格照做，不要开场白、不要解释、不要结语、不要注释）：',
+  '只输出一个 JSON 数组，数组每一项是一个对象，字段就是这五个：',
+  '{"kind": "…", "path": "…", "expect": "…", "reason": "…", "confidence": "…"}',
+  '',
+  'kind 的允许值只有这五个，写别的这次回答就作废：',
+  '- status          断言 HTTP 状态码。path 留空；expect 是三位状态码数字，如 200。',
+  '- json            断言响应体里的某个字段。path 必须是 $ 开头的 JSONPath，如 $.data.orderNo；expect 是该字段应有的值。',
+  '- body-contains   断言响应体原文里包含某段文本。path 留空；expect 是要包含的那段文本，如 success。',
+  '- header          断言某个响应头。path 填响应头名字，如 Content-Type；expect 是它的值。',
+  '- time            断言响应耗时上限。path 留空；expect 是毫秒上限数字（不是实际耗时），如 2000。',
+  'path 只对 json 和 header 有意义，其余三种一律留空字符串。',
+  '',
+  'confidence 只能是 high / mid / low 三个词之一：',
+  '- high  这条值在响应里出现过，而且看起来是接口契约的一部分（业务码、主键、状态枚举）',
+  '- mid   大概率该固定，但值可能随环境或时间变（条数、分页大小、少量时间字段）',
+  '- low   只值得「看一眼」的（长文本、随机 id、IP、游标）',
+  '',
+  '硬性禁令（违反任何一条，这次回答就作废）：',
+  '1. 最多 8 条，宁少不滥。落不了地的一条都不要给。',
+  '2. 不许编字段。path 只能指向响应里真实出现过的字段，没出现的不要给。',
+  '3. 不许给「每次都变」的值提断言（随机 id、uuid、时间戳、traceId、实际耗时），time 这一种除外。',
+  '4. reason 用一句中文说清「为什么值得断言」，不许复述 path 和 expect 的值。',
+  '5. 响应里的值都经过脱敏：`***` 是「原来有值但被抹掉了」，`host-1` 这类是化名后的主机。',
+  '   不要对 `***` 提断言（那个值本来就不该被固定），也不要猜它的原文。',
+  '6. 确实没什么值得断言的就给空数组 []，不许凑数。',
+  '',
+  '语言：中文。'
+].join('\n');
+
+/**
+ * 组装断言建议的 messages。
+ *
+ * @param {object} input
+ *   { collection, title, method, url, status, headers, responseBody, data, ms, source }
+ *   **里面每个字段都必须是调用方已经脱敏过的**（本函数不做任何脱敏，理由同文件头）。
+ *   `responseBody` 为空时才用 `data` 顶上（调用方一般两个都给：前者是提纯的响应，后者是整条记录）；
+ *   `ms` 是这次响应的实测耗时，只当参考（让模型别把上限压到 200ms 这种必炸的值）；
+ *   `source === 'schema'` 时说明「这条记录只有响应 Schema，没有真实样例」，让模型别把示例值当实测值。
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildAssertionMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const fromSchema = textOf(src.source) === 'schema';
+
+  const bodyText = textOf(src.responseBody) || textOf(src.data) || '{}';
+
+  const lines = [];
+  lines.push('下面是一条真实接口响应（已脱敏）。请按系统消息里的格式，给出值得断言的候选项 JSON 数组。');
+  lines.push('');
+  lines.push('所属集合：' + (textOf(src.collection) || '（未提供）'));
+  lines.push('记录标题：' + (textOf(src.title) || '（未提供）'));
+  lines.push('请求方法：' + (textOf(src.method) || '（未提供）'));
+  lines.push('请求地址：' + (textOf(src.url) || '（未提供）'));
+  lines.push('HTTP 状态码：' + (textOf(src.status) || '（记录里没有写状态码）'));
+  lines.push('响应耗时：' + (textOf(src.ms) ? textOf(src.ms) + 'ms（上一次的实测值，只作参考，不是断言值）' : '（记录里没有写）'));
+  lines.push('');
+  lines.push('响应头（已脱敏）：');
+  lines.push(clip(textOf(src.headers) || '（记录里没有响应头）', HEADERS_MAX_CHARS));
+  lines.push('');
+  lines.push(
+    fromSchema
+      ? '响应 Schema（这条记录只有响应结构，没有真实响应样例：字段路径以它为准，示例值不能当实测值）'
+      : '响应体（已脱敏）：'
+  );
+  lines.push(clip(bodyText, DATA_MAX_CHARS));
+
+  return [
+    { role: 'system', content: ASSERTION_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+/* ============================================================
+ * 4. 断言建议的回复解析与清洗
+ * ============================================================
+ * 模型在这里比「解释失败」更容易乱来：它会加解释文字、会用代码围栏、
+ * 会自己发明 kind、会给一个没有期望值的断言。所以这一层的分工是：
+ *   解析器只管「把 JSON 抠出来」；
+ *   清洗只管「把抠出来的每一条判一遍能不能落地」；
+ *   两件事失败都**不抛**，一律回 `candidates: []` + 一条说得清原因的 warning。
+ */
+
+/** kind 归一：大小写、空格、下划线都容忍（`Body_Contains` → `body-contains`） */
+/* normKind / normConfidence 现在由 shared/assertionBricks.js 提供（见文件上方 require）。 */
+
+/**
+ * 期望值 → 积木里的参数值。
+ *
+ * **这里刻意什么都不做**：`assert-json` 的 `value` 是 `literal: true`，
+ * 生成器（shared/apiFlowGen.js 的 javaLiteralFromText / pyLiteralFromText）已经把
+ * 「0 → 0、ok → "ok"」这件事做对了；这一层再提前加一遍引号，就变成两份互相打架的实现。
+ * 所以候选的 `expect` 保持「表单里手填的那个原文」，加引号交给生成器。
+ * （单测里有一步「候选 → 积木 → 真生成器 → 代码」的往返，专门钉这件事。）
+ */
+
+/**
+ * 把回复里的 JSON 抠出来。三种常见形状都认：
+ *   ① markdown 代码围栏（```json … ``` / ``` … ```）；
+ *   ② 前后有解释文字的裸 JSON（取第一个 [ 到最后一个 ]）；
+ *   ③ 裸数组 / 裸对象（同上，没有围栏也走这条路）。
+ * 抠不出来返回空串（调用方据此判「不是 JSON」）。
+ */
+function extractJsonText(text) {
+  const s = String(text === undefined || text === null ? '' : text);
+  const fence = /```[ \t]*(?:json|JSON)?[ \t]*\r?\n?([\s\S]*?)```/.exec(s);
+  if (fence && fence[1] && fence[1].trim()) return fence[1].trim();
+
+  const arrStart = s.indexOf('[');
+  const arrEnd = s.lastIndexOf(']');
+  if (arrStart >= 0 && arrEnd > arrStart) return s.slice(arrStart, arrEnd + 1);
+
+  const objStart = s.indexOf('{');
+  const objEnd = s.lastIndexOf('}');
+  if (objStart >= 0 && objEnd > objStart) return s.slice(objStart, objEnd + 1);
+
+  return '';
+}
+
+/** 从解析结果里挑出候选数组（裸数组 / {candidates|assertions|items:[…]} 都认） */
+function pickCandidateList(parsed) {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    for (const key of ['candidates', 'assertions', 'suggestions', 'items']) {
+      if (Array.isArray(parsed[key])) return parsed[key];
+    }
+  }
+  return null;
+}
+
+/**
+ * 单条清洗。能落地就返回规整后的候选对象，落不了地返回 null 并往 warnings 里记一条原因。
+ * 返回对象的字段顺序就是约定顺序：kind / path / expect / reason / confidence。
+ */
+function cleanCandidate(raw, index, warnings) {
+  const tag = '第 ' + index + ' 条';
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    warnings.push(tag + '不是一个对象（期望 {"kind","path","expect","reason","confidence"}），已丢掉');
+    return null;
+  }
+
+  const kind = normKind(raw.kind);
+  if (ASSERTION_KINDS.indexOf(kind) < 0) {
+    const shown = clip(String(raw.kind === undefined || raw.kind === null ? '（空）' : raw.kind).trim(), 20);
+    warnings.push(tag + '的 kind「' + shown + '」不在允许的五个里（status / json / body-contains / header / time），已丢掉');
+    return null;
+  }
+
+  const rawExpect = raw.expect === undefined || raw.expect === null ? '' : raw.expect;
+  const expect = typeof rawExpect === 'string' ? rawExpect.trim() : rawExpect;
+  if (expect === '' || (typeof expect === 'object' && !Array.isArray(expect))) {
+    warnings.push(tag + '（' + kind + '）没有给 expect（期望值），已丢掉');
+    return null;
+  }
+
+  const reason = shortText(raw.reason, REASON_MAX_CHARS);
+  const confidence = normConfidence(raw.confidence === undefined ? raw.conf : raw.confidence);
+
+  if (kind === 'json') {
+    const path = String(raw.path === undefined || raw.path === null ? '' : raw.path).trim();
+    if (!path) {
+      warnings.push(tag + '（json）没给字段路径 path，已丢掉');
+      return null;
+    }
+    if (path.charAt(0) !== '$') {
+      warnings.push(tag + '（json）的 path「' + clip(path, 40) + '」没以 $ 开头（JSONPath 不认），已丢掉');
+      return null;
+    }
+    return { kind, path, expect: String(expect), reason, confidence };
+  }
+
+  if (kind === 'header') {
+    const name = String(raw.path === undefined || raw.path === null ? '' : raw.path).trim();
+    if (!name) {
+      warnings.push(tag + '（header）没给响应头名字（约定放在 path 里），已丢掉');
+      return null;
+    }
+    return { kind, path: name, expect: String(expect), reason, confidence };
+  }
+
+  if (kind === 'status') {
+    const text = String(expect).trim();
+    if (!/^\d{3}$/.test(text)) {
+      warnings.push(tag + '（status）的 expect「' + clip(text, 20) + '」不是三位状态码数字，已丢掉');
+      return null;
+    }
+    return { kind, path: '', expect: text, reason, confidence };
+  }
+
+  if (kind === 'time') {
+    const num = Number(expect);
+    if (!isFinite(num) || num <= 0) {
+      warnings.push(tag + '（time）的 expect「' + clip(String(expect), 20) + '」不是正的毫秒数，已丢掉');
+      return null;
+    }
+    return { kind, path: '', expect: String(Math.round(num)), reason, confidence };
+  }
+
+  /* body-contains：path 没有意义，一律清空 */
+  return { kind, path: '', expect: String(expect), reason, confidence };
+}
+
+/**
+ * 解析模型回复 → 候选断言。
+ *
+ * @param {string} text 模型回的正文（可能带围栏、带解释文字、可能是空的）
+ * @returns {{candidates:Array<{kind:string,path:string,expect:string,reason:string,confidence:string}>, warnings:string[]}}
+ *   解析不出来 / 一条都没通过清洗时 `candidates` 是空数组，`warnings` 里写明原因。
+ *   **永不抛异常**（含非字符串入参）。
+ */
+function parseAssertionReply(text) {
+  const candidates = [];
+  const warnings = [];
+
+  try {
+    if (typeof text !== 'string' || !text.trim()) {
+      warnings.push('模型没有返回任何内容（回复是空的），这次没有候选断言');
+      return { candidates, warnings };
+    }
+
+    const jsonText = extractJsonText(text);
+    if (!jsonText) {
+      warnings.push('回复里找不到 JSON 数组（模型写的是散文或列表，不是约定的格式），这次没有候选断言');
+      return { candidates, warnings };
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      warnings.push('回复里的 JSON 解析不出来（' + clip(String((e && e.message) || e), 80) + '），这次没有候选断言');
+      return { candidates, warnings };
+    }
+
+    const list = pickCandidateList(parsed);
+    if (!list) {
+      warnings.push('回复是 JSON，但里面没有数组（期望一个数组，每项是一条断言候选）');
+      return { candidates, warnings };
+    }
+    if (!list.length) {
+      warnings.push('模型给的是空数组：这条响应它没有想断言的点');
+      return { candidates, warnings };
+    }
+
+    for (let i = 0; i < list.length; i += 1) {
+      if (candidates.length >= ASSERTION_MAX_COUNT) {
+        warnings.push('超过 ' + ASSERTION_MAX_COUNT + ' 条的部分全丢掉（模型一次给了 ' + list.length + ' 条）');
+        break;
+      }
+      const one = cleanCandidate(list[i], i + 1, warnings);
+      if (one) candidates.push(one);
+    }
+
+    if (!candidates.length) {
+      warnings.push('模型回了 ' + list.length + ' 条，但一条都没通过检查（上面逐条写了原因），所以一条都没给');
+    }
+  } catch (e) {
+    warnings.push('解析回复时出了意外（' + clip(String((e && e.message) || e), 80) + '），这次没有候选断言');
+  }
+
+  return { candidates, warnings };
+}
+
+/*
+ * assertionToBrick 也已搬到 shared/assertionBricks.js（界面只用它，不该被提示词拖累体积），
+ * 这里从上面那个 require 里再导出一次，保持 require 方一行都不用改。
+ */
+
 module.exports = {
   SECTION_TITLES,
   SECTION_KEYS: ['causes', 'next', 'unsure'],
   RAW_FALLBACK_MARK,
   SYSTEM_PROMPT,
   buildExplainMessages,
-  parseExplainReply
+  parseExplainReply,
+  /* ---- 阶段 3：断言建议 ---- */
+  ASSERTION_KINDS,
+  ASSERTION_ACTION_BY_KIND,
+  ASSERTION_REQUIRED_PARAMS,
+  ASSERTION_CONFIDENCE,
+  ASSERTION_MAX_COUNT,
+  ASSERTION_SYSTEM_PROMPT,
+  buildAssertionMessages,
+  parseAssertionReply,
+  assertionToBrick
 };

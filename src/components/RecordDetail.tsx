@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Drawer, Button, Tag, Space, Popconfirm, Select, Tooltip } from 'antd';
 import {
   CopyOutlined,
@@ -14,12 +14,11 @@ import {
   CaretRightOutlined,
   CodeOutlined
 } from '@ant-design/icons';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
 import api from '../api';
 import { toast } from '../msg';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import JsonTableToggle from './JsonTableToggle';
+import Markdown from './Markdown';
 import VarsEditor from './VarsEditor';
 import { EnvVarsView, ENV_VARS_FIELD } from '../features/env/siteFields';
 import { envUrlOf, useEnv, currentSiteOf, toSiteEnv } from '../features/env/store';
@@ -59,24 +58,26 @@ import { previewLocatorCode } from '../../shared/locatorModes';
 // 「接口记录 → 代码生成」的一次性交接槽（S3）：这里只负责**写**，取走是 CodegenPage 的事
 import { setCodegenHandoff } from '../features/codegen/handoff';
 import AiExplainPanel from './ai/AiExplainPanel';
+// 断言建议（阶段 3）：贴着「响应示例」那一行挂，只在接口记录里出现
+import AiAssertionPanel from './ai/AiAssertionPanel';
 import type { OnNavigate } from '../route';
-
-marked.setOptions({ gfm: true, breaks: true });
 
 /**
  * 详情里 markdown 字段的渲染块（F12）。
  *
- * 为什么单独拆出来 + useMemo：
+ * 为什么单独拆出来 + 组件内部 useMemo：
  *   抽屉是常驻挂载的，任何一次父级 setState（展开密码、切复制格式、读回关联、
  *   校验会话每 2.5s 轮询发 state）都会把整个详情体重渲染一遍，
- *   而 `marked.parse + DOMPurify.sanitize` 是同步的重活 —— 一段几千字的
- *   markdown 正文每次都被完整重解析一次，滚动和其它操作就跟着掉帧。
- *   拆成子组件后，parse 只在 text 变化时跑一次；text 不变时直接复用上次的 html，
- *   dangerouslySetInnerHTML 拿到同一个字符串也就不会动 DOM。
+ *   而解析一段几千字的 markdown 是同步的重活 —— 正文每次都被完整重解析一次，
+ *   滚动和其它操作就跟着掉帧。拆成子组件后，解析只在 text 变化时跑一次
+ *   （memo 在 src/components/Markdown.tsx 里，那边是三个页面共用的一套）。
+ *
+ * 这里保留这个壳而不是直接写 <Markdown className="markdown-body" />：
+ * 详情抽屉的容器类名是 `.markdown-body`（知识库/笔记是 `.kb-md`），
+ * 抽屉里的调用点有五处，类名只在这一处出现，改样式口径只改这一行。
  */
 function MarkdownBlock({ text }: { text: string }) {
-  const html = useMemo(() => DOMPurify.sanitize(String(marked.parse(String(text)))), [text]);
-  return <div className="markdown-body" dangerouslySetInnerHTML={{ __html: html }} />;
+  return <Markdown className="markdown-body" text={String(text)} />;
 }
 
 /**
@@ -927,7 +928,7 @@ export default function RecordDetail({
           </Space>
         );
       case 'markdown':
-        // 解析 + 消毒都在 MarkdownBlock 里做一次就够（原来每次渲染重解析，见 F12）
+        // 解析在 MarkdownBlock 内部按 text 记忆一次就够（原来每次渲染重解析，见 F12）
         return <MarkdownBlock text={String(raw)} />;
       case 'datetime':
         return <span className="muted">{fmtTime(Number(raw), true)}</span>;
@@ -1402,6 +1403,29 @@ export default function RecordDetail({
                 <div className="field-value">{renderValue(f)}</div>
               </div>
             );
+          /*
+            断言建议（阶段 3）挂在「响应示例」这一行**正下面**（v0.86.0）。
+
+            为什么选这一处而不是页头右上角：这个按钮要用户看着响应体点 ——
+            他得先确认「这条响应里确实有我关心的字段」，再让模型提候选。
+            放到页头，等于让他先相信一份自己还没看过的东西。
+
+            为什么选 respExample 而不是 respSchema：响应示例才是「真实响应」，
+            Schema 只在没有示例时由主进程兜底（那时通道会自己用 schema 说明）。
+            这一行不吃 hideEmpty（collections 里没标），所以没有响应时它也在，
+            面板照常挂载 —— 「没有响应体」这件事正是它要说的（no-response）。
+
+            面板自己判「AI 配没配」（canCall 为假整块消失），这里不重复判一次；
+            它落在下面那个 ErrorBoundary 内，炸了也只是这一块降级，不影响字段区。
+          */
+          if (f.key === 'respExample' && isApis) {
+            return (
+              <React.Fragment key={'assert-after-' + f.key}>
+                {row}
+                <AiAssertionPanel collection="apis" recordId={recordId} recordTitle={record.title} />
+              </React.Fragment>
+            );
+          }
           /*
             三态 Tag 挂在「结论」这一行**上面**：结论是散记，能不能发是硬判断，
             挨着读才顺。代价只是这一处多一个分支，字段区其它逻辑一行没动。

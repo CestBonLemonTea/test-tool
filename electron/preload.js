@@ -176,12 +176,17 @@ contextBridge.exposeInMainWorld('api', {
    *             界面不传内容；往外发的数据先过外发闸门与脱敏，never 的记录一个字都不出去。
    *             返回 { ok, code, message, sections:{causes,next,unsure}, meta:{model,ms,hits,warnings} }，
    *             ok=false 时 sections 恒为空数组，message 是给人看的一句中文。
-   * 关闭状态下这四个里也只有 aiConfig 会被调用，不会发生任何网络请求。
+   * aiSuggestAssertions(p) 阶段 3「断言建议」：入参同样只有 {collection, id}；**只读记录、只回候选**，
+   *             绝不写库（不勾选时记录一个字节都不变）。返回
+   *             { ok, code, message, candidates:[{kind,path,expect,reason,confidence}], meta:{…} }；
+   *             记录里没有响应体/响应样例就直接回 no-response，一个请求都不发。
+   * 关闭状态下这五个里也只有 aiConfig 会被调用，不会发生任何网络请求。
    */
   aiConfig: () => invoke('ai:config'),
   aiSave: (payload) => invoke('ai:save', payload),
   aiTest: () => invoke('ai:test'),
   aiExplain: (payload) => invoke('ai:explain', payload),
+  aiSuggestAssertions: (payload) => invoke('ai:suggestAssertions', payload),
 
   // ---- Allure 报告 ----
   allureScan: (root) => invoke('allure:scan', { root }),

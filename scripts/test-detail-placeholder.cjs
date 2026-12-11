@@ -395,6 +395,14 @@ const detail = loadTsxModule(DETAIL, {
     recordToText: () => '',
     buildCurl: () => ''
   }),
+  /*
+   * v0.85.x：详情里的 markdown 字段不再走 marked + DOMPurify，
+   * 改成 src/components/Markdown.tsx（自研解析器 + 纯 React 渲染）。
+   * 那个组件内部用真 React hooks，在假 hooks 环境里跑不了；本套件断言的是字段占位符，
+   * 给它一个「只回 props」的桩即可（真实渲染行为由 scripts/test-md-render.cjs 覆盖）。
+   * 不补这一行，本套件在 module load 阶段就会按桩表缺失 SKIP —— 129 项断言全都不再执行。
+   */
+  './Markdown': () => ({ __esModule: true, default: (props) => ({ __comp: 'Markdown', props: props || {} }) }),
   './JsonTableToggle': () => ({ __esModule: true, default: noopComp }),
   './VarsEditor': () => ({ __esModule: true, default: noopComp }),
   './MetricsTable': () => ({ __esModule: true, default: noopComp }),
@@ -408,6 +416,11 @@ const detail = loadTsxModule(DETAIL, {
    * 整套直接 SKIP —— 那就成了「测试没了却没人发现」。
    */
   './ai/AiExplainPanel': () => ({ __esModule: true, default: noopComp }),
+  /*
+   * 阶段 3：详情页「响应示例」下面多了断言建议那块（src/components/ai/AiAssertionPanel）。
+   * 同上给最小桩；它自己的逻辑由 scripts/test-ai-assert-ui.cjs 单独验，不在这里验。
+   */
+  './ai/AiAssertionPanel': () => ({ __esModule: true, default: noopComp }),
   /*
    * RecordDetail 现在自带一层错误边界（一条脏数据不该顶掉整页）和 failed 空状态。
    * 桩：错误边界直接透传 children —— 本套件要断言的是「正常渲染出来的结构」，

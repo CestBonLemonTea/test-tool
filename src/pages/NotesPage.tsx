@@ -13,11 +13,11 @@ import {
   ReadOutlined,
   CompressOutlined
 } from '@ant-design/icons';
-import { marked } from 'marked';
-import DOMPurify from 'dompurify';
 import api from '../api';
 import { toast } from '../msg';
 import StateEmpty from '../components/states/StateEmpty';
+// markdown 渲染：和知识库共用同一份（自研解析器 + 纯 React 渲染，不产 HTML 字符串）
+import Markdown from '../components/Markdown';
 import { DIALOG_W } from '../dialogWidth';
 
 /**
@@ -240,10 +240,7 @@ export default function NotesPage() {
     }
   ];
 
-  const renderSection = (s: any) => {
-    const html = DOMPurify.sanitize(marked.parse(s.text || '') as string);
-    return <div className="kb-md" dangerouslySetInnerHTML={{ __html: html }} />;
-  };
+  const renderSection = (s: any) => <Markdown className="kb-md" text={s.text || ''} />;
 
   const conflictCount = importItems.filter((i) => i.conflict).length;
 
@@ -550,7 +547,7 @@ export default function NotesPage() {
                   );
                 })
               ) : (
-                <div className="kb-md" dangerouslySetInnerHTML={{ __html: DOMPurify.sanitize(marked.parse(detail.body) as string) }} />
+                <Markdown className="kb-md" text={detail.body} />
               )}
             </div>
           </div>

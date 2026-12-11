@@ -103,6 +103,9 @@ if (result.status !== 0) {
 
 const htmlSrc = path.join(root, 'src', 'index.html');
 const cssSrc = path.join(root, 'src', 'styles.css');
+/* 品牌图标：v0.85.0 起不再内联进 app.js，改成一份真实文件跟着走。
+   正式包放 dist/brand.png、预览包放 dist/preview/brand.png（路径都是 ./brand.png）。 */
+const brandPng = path.join(root, 'build', 'brand.png');
 
 if (previewMode) {
   // 预览页从正式 index.html 派生，只换脚本，保证骨架屏 / DOM 结构两边一致
@@ -115,10 +118,14 @@ if (previewMode) {
   writeFileSync(path.join(previewDir, 'preview.html'), previewHtml, 'utf8');
   // 预览页是独立目录，样式表也是相对路径，得跟着放一份
   copyFileSync(cssSrc, path.join(previewDir, 'styles.css'));
+  if (existsSync(brandPng)) copyFileSync(brandPng, path.join(previewDir, 'brand.png'));
+  else console.error('[build] 缺 build/brand.png，预览里侧栏图标会空（不影响构建）');
   console.log(`[build] preview ok in ${Date.now() - started}ms -> dist/preview/ (${formatSize(outfile)})`);
 } else {
   copyFileSync(htmlSrc, path.join(outdir, 'index.html'));
   copyFileSync(cssSrc, path.join(outdir, 'styles.css'));
+  if (existsSync(brandPng)) copyFileSync(brandPng, path.join(outdir, 'brand.png'));
+  else console.error('[build] 缺 build/brand.png，正式包里侧栏图标会空（不影响构建）');
   console.log(`[build] renderer ok in ${Date.now() - started}ms -> dist/ (${formatSize(outfile)})`);
   reportTopModules();
 }

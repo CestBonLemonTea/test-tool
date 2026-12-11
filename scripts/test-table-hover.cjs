@@ -40,6 +40,11 @@ check(
   'no .tpl-table row hover'
 );
 check(
+  '.md-table 的行也有悬停（markdown 内容表格；进了白名单就得真有规则）',
+  /\.md-table\s+tbody\s+tr:hover[\s\S]{0,240}?background:\s*var\(--[\w-]+\)/.test(cssCode),
+  'no .md-table row hover'
+);
+check(
   '行悬停只打在 tbody 上（表头不该跟着亮）',
   !/thead\s+tr:hover/.test(cssCode),
   'thead hover present'
@@ -92,10 +97,21 @@ for (const f of walkTsx(path.join(ROOT, 'src'))) {
 
 check('扫到了表格（不然覆盖度检查是空的、等于没测）', tables.length >= 10, tables.length);
 
-const covered = tables.filter((t) => /(^|\s)(jmx-table|tpl-table)(\s|$)/.test(t.cls));
+/**
+ * 覆盖度口径：应用自己的数据表必须挂 .jmx-table / .tpl-table；
+ * markdown 渲染器产出的内容表格（src/components/Markdown.tsx）挂的是 .md-table，
+ * 和这两条选择器一起算通过。
+ *
+ * 为什么 markdown 表格不挂 .jmx-table：
+ *   .jmx-table 是「数据表」那套（只有下边框 + 行悬停），而 markdown 表格的样式
+ *   由 .kb-md / .markdown-body 两套规则决定（1px 全边框）。
+ *   styles.css 里 .jmx-table 写在 .markdown-body th/td 之后，同一优先级后者被覆盖，
+ *   详情抽屉里的 markdown 表格会突然只剩底线。所以给它单独一个类名。
+ */
+const covered = tables.filter((t) => /(^|\s)(jmx-table|tpl-table|md-table)(\s|$)/.test(t.cls));
 const missed = tables.filter((t) => !covered.includes(t));
 check(
-  '所有 <table> 都挂了 .jmx-table 或 .tpl-table（否则没有行悬停）',
+  '所有 <table> 都挂了 .jmx-table / .tpl-table（markdown 内容表格用 .md-table）',
   missed.length === 0,
   missed.map((t) => t.file + ' :: ' + t.cls)
 );
