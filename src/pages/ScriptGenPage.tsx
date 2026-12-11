@@ -21,6 +21,8 @@ import PageHeader from '../components/PageHeader';
 import StateEmpty from '../components/states/StateEmpty';
 import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
 import CodeBlock from '../components/CodeBlock';
+import type { CodeLintIssue } from '../components/CodeBlock';
+import { lintCode } from '../../shared/codeLint.js';
 import { takeJmxHandoff } from '../features/jmx/handoff';
 import type { JmxHandoff } from '../features/jmx/handoff';
 // 「测试数据」→「脚本生成」的 CSV 交接（文件 / 变量名 / 跳过首行）
@@ -608,6 +610,51 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
     extraElements
       .filter((e) => e.code.trim())
       .map((e) => ({ type: e.type, code: e.code, name: e.name || '' }));
+
+  /**
+   * 附加 JSR223 代码的体检命中行（阶段 1「生成代码体检」）。
+   *
+   * 为什么不拿 jmx 那段直接跑 lintCode：jmx 是 XML，codeLint 只认 java / python，
+   * 拿 XML 去体检只会原样返回空。这一页真正有「javac 一个字不报、一跑就废」风险的是
+   * 用户粘进附加代码里的那段（JSR223 里跑 Groovy，这几条规则和 Java 同一套语法）。
+   *
+   * 行号怎么对上：生成器把附加代码**原样**包进 CDATA（shared/jmxgen.js 的 extraXml），
+   * 所以这段文字在 jmx 字符串里是逐字符存在的。在 jmx 里找到它的起点，
+   * 数一下起点前有几个换行，就得到「它在预览里的第一行」，再把体检行号平移过去。
+   * 找不到（生成完又改了附加代码、或代码里带 ]]> 被拆成多段）就整段跳过 ——
+   * 宁可少标，也不能标到别的行上去。
+   */
+  const jmxLintMarks = useMemo<CodeLintIssue[]>(() => {
+    if (!jmxCode) return [];
+    const out: CodeLintIssue[] = [];
+    let from = 0;
+    for (const e of extraElements) {
+      const snippet = String((e && e.code) || '');
+      if (!snippet.trim()) continue;
+      let at = jmxCode.indexOf(snippet, from);
+      if (at < 0) at = jmxCode.indexOf(snippet.trim(), from);
+      if (at < 0) continue;
+      from = at + 1;
+      const baseLine = jmxCode.slice(0, at).split('\n').length;
+      let found: any[] = [];
+      try {
+        const res: any = (lintCode as any)('java', snippet, {});
+        found = Array.isArray(res) ? res : [];
+      } catch (err) {
+        found = [];
+      }
+      for (const it of found) {
+        const n = Number(it && it.line) || 0;
+        out.push(
+          Object.assign({}, it, {
+            line: n > 0 ? baseLine + n - 1 : baseLine,
+            message: '附加代码：' + String((it && it.message) || '')
+          }) as CodeLintIssue
+        );
+      }
+    }
+    return out;
+  }, [jmxCode, extraElements]);
 
   /* ---------- 附加代码增删改 ---------- */
   const addExtra = () => {
@@ -1649,7 +1696,9 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
               ) : null}
               {jmxCode ? (
                 // jmx 就是 XML：标签/属性/文本分开染色，行号方便对照 JMeter 树
-                <CodeBlock code={jmxCode} lang="xml" copyable={false} maxHeight="none" />
+                // marks：附加 JSR223 代码的体检结果（行号已映射到这份 jmx 的预览行），
+                // 只标行 + 底部汇总，一个字符都不动
+                <CodeBlock code={jmxCode} lang="xml" copyable={false} maxHeight="none" marks={jmxLintMarks} />
               ) : (
                 <StateEmpty
                   kind="no-data"

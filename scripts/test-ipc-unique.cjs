@@ -49,7 +49,8 @@ const ELECTRON_DIR = path.join(__dirname, '..', 'electron');
 /* v0.80.0：加命令行压测两条通道（jmx:run / jmx:runCancel）→ 133 + 2 = 135 */
 /* v0.81.1：加 sites:createFromServers（OpenAPI servers 一键建环境）→ 135 + 1 = 136
  * v0.84.0：加 AI 接入三通道（ai:config / ai:save / ai:test）→ 136 + 3 = 139 */
-const EXPECTED_CHANNELS = 139;
+/* v0.85.0：加 ai:explain → 139 + 1 = 140 */
+const EXPECTED_CHANNELS = 140;
 
 /**
  * 递归列出 electron/ 下所有 .js。

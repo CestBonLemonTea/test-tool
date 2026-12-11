@@ -172,11 +172,16 @@ contextBridge.exposeInMainWorld('api', {
    * aiConfig()  读配置，**永远不含密钥本身**，只有 hasKey:true/false
    * aiSave(p)   写配置；p.apiKey 非空 = 换密钥、p.clearKey=true = 删密钥、都不给 = 不动
    * aiTest()    点「测试连接」才调，单次带超时不重试；没启用/没地址直接回 not-configured
-   * 关闭状态下这三个里也只有 aiConfig 会被调用，不会发生任何网络请求。
+   * aiExplain(p) 阶段 2「让模型解释一下」：入参只有 {collection, id}，**记录由主进程自己读**，
+   *             界面不传内容；往外发的数据先过外发闸门与脱敏，never 的记录一个字都不出去。
+   *             返回 { ok, code, message, sections:{causes,next,unsure}, meta:{model,ms,hits,warnings} }，
+   *             ok=false 时 sections 恒为空数组，message 是给人看的一句中文。
+   * 关闭状态下这四个里也只有 aiConfig 会被调用，不会发生任何网络请求。
    */
   aiConfig: () => invoke('ai:config'),
   aiSave: (payload) => invoke('ai:save', payload),
   aiTest: () => invoke('ai:test'),
+  aiExplain: (payload) => invoke('ai:explain', payload),
 
   // ---- Allure 报告 ----
   allureScan: (root) => invoke('allure:scan', { root }),

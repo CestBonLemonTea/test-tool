@@ -1015,6 +1015,9 @@ export default function BricksPanel(props: Props) {
                 lang={lang === 'python' ? 'python' : 'java'}
                 copyable={false}
                 maxHeight="none"
+                /* 体检：这里才是真正有 steps 的生成路径 —— 「步数对不上」那条规则靠它 */
+                lint
+                lintCtx={{ steps, pomMode, pageName }}
               />
             </div>
           ) : (

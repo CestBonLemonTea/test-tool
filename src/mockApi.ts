@@ -1616,6 +1616,52 @@ const mockRunDirs: string[] = [];
       aiMock.config.enabled && aiMock.config.baseUrl
         ? { ok: false, code: 'preview', message: '预览模式不会真的联网：装到本机后点这里才会发那一次请求' }
         : { ok: false, code: 'not-configured', message: '还没开启 AI 接入，先打开开关' },
+    /**
+     * aiExplain —— 「让模型解释一下」（**mock**：预览模式不联网，下面这段是人写死的示例）
+     *
+     * 但「这个按钮该不该出现」必须和真机一致：先用 aiMockSnapshot().canCall 判，
+     * 没配好就回 not-configured（预览默认 enabled=false，所以默认就走这条），
+     * 于是预览里那个按钮也不会出现 —— 和真机「没配就整个消失，不是灰按钮」对得上。
+     * 预览里想看到三段长什么样：去设置页把开关打开、地址和模型名填上就行。
+     */
+    aiExplain: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          sections: { causes: [], next: [], unsure: [] },
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const id = String((payload && payload.id) || '');
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的示例，不是真模型说的话（0ms）',
+        sections: {
+          causes: [
+            '可能是断言里的预期值写成了字符串 "200"，实际拿到的是数字 200（示例）',
+            '可能是这条执行关联的环境地址指向了一个已经下线的服务（示例）'
+          ],
+          next: [
+            '先在接口记录里用同一个请求跑一次，看状态码和响应体（示例）',
+            '再核对这次执行用的环境和接口记录里选的环境是不是同一个（示例）'
+          ],
+          unsure: [
+            '记录里没写失败发生在哪一秒，偶发还是必现判断不了（示例）',
+            '预览模式没有真实记录，' + (id ? '只拿到 id=' + id : '连 id 都没拿到') + '（示例）'
+          ]
+        },
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这三段是人写死的示例，没有发任何请求']
+        }
+      };
+    },
 
     /* ---- Allure 报告（mock）---- */
     allureScan: async () => ({ ok: true, dirs: ['D:/mock/Project/example/allure-results'] }),

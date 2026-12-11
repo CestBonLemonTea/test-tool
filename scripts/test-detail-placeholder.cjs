@@ -403,6 +403,12 @@ const detail = loadTsxModule(DETAIL, {
   './VarFillModal': () => ({ __esModule: true, default: noopComp }),
   './CaseLinkModal': () => ({ __esModule: true, default: noopComp }),
   /*
+   * 阶段 2：详情页多了「让模型解释一下」那块（src/components/ai/AiExplainPanel）。
+   * 本套件验的是字段占位符，这块给最小桩即可；不登记的话会在 module load 阶段抛，
+   * 整套直接 SKIP —— 那就成了「测试没了却没人发现」。
+   */
+  './ai/AiExplainPanel': () => ({ __esModule: true, default: noopComp }),
+  /*
    * RecordDetail 现在自带一层错误边界（一条脏数据不该顶掉整页）和 failed 空状态。
    * 桩：错误边界直接透传 children —— 本套件要断言的是「正常渲染出来的结构」，
    * 真实边界在没有异常时也确实只返回 children。

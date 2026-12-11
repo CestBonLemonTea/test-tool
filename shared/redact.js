@@ -372,7 +372,218 @@ function maskEverything(collection, data) {
 }
 
 /* ============================================================
- * 6. 一句话摘要
+ * 6. 按字段名打码（v0.85.0）
+ * ============================================================
+ * 为什么需要这一层：maskRecord 只认 collections.js 里声明的 secretPaths，
+ * maskText 只认「值的形状」（11 位数字、eyJ 开头…）。
+ * 字段名叫 `token`、值却是 `abc123` 的，两道都拦不住 —— 这是规划里点名的真洞。
+ *
+ * **故意不塞进 maskEverything**：test-redact.cjs 的 96 项锁着 hit 数量，
+ * 合并进去那批断言必红。需要这一层的调用方（shared/shareForModel.js）自己叠加，
+ * 两类命中分开计数，谁的功劳算谁的。
+ *
+ * 两种真实形状都要盖：
+ *   a) `headers: [{name, value}]`（还有 `{key, value}` / `{name, val}`）—— 按 name 判，
+ *      命中就把**同一项的** value 打成 `***`，name 本身留着（它是选择器不是秘密）；
+ *   b) body / 普通对象里的键名命中 —— 该键的值整体打成 `***`，
+ *      值是对象 / 数组也一起抹平（留着结构等于把「有哪些字段」也发出去了）。
+ */
+
+/**
+ * 命中就打码的字段名。比较前统一小写、去掉 `-` 和 `_`：
+ * 于是 `X-API-Key`、`x_api_key`、`xApiKey` 都归一到同一个词。
+ */
+const SECRET_KEY_WORDS = [
+  'authorization',
+  'cookie',
+  'set-cookie',
+  'token',
+  'access_token',
+  'refresh_token',
+  'secret',
+  'password',
+  'passwd',
+  'pwd',
+  'api-key',
+  'apikey',
+  'session',
+  'sessionid',
+  'csrf',
+  'x-api-key'
+];
+
+/** 归一后的词表（api-key/apikey、set-cookie 重复归一，Set 自动去重） */
+const SECRET_NAME_SET = new Set(SECRET_KEY_WORDS.map((w) => w.toLowerCase().replace(/[-_]/g, '')));
+
+/** header 条目里「名字」可能挂在哪个键上 */
+const HEADER_NAME_KEYS = ['name', 'key'];
+/** header 条目里「值」可能挂在哪个键上 */
+const HEADER_VALUE_KEYS = ['value', 'val'];
+
+/** 字段名归一：小写 + 去掉 `-` / `_`（`X-API-Key` → `xapikey`） */
+function normalizeName(name) {
+  return String(name === undefined || name === null ? '' : name)
+    .toLowerCase()
+    .replace(/[-_]/g, '');
+}
+
+/** 这个字段名是不是密钥类（不区分大小写、忽略 `-` / `_`） */
+function isSecretName(name) {
+  return SECRET_NAME_SET.has(normalizeName(name));
+}
+
+/**
+ * 判断一个对象是不是「header 条目」形状。
+ * @returns {{nameKey:string, valueKey:string}|null} 命中 `{name|key, value|val}` 才返回
+ */
+function headerShapeOf(node) {
+  let nameKey = null;
+  for (const k of HEADER_NAME_KEYS) {
+    if (hasOwn(node, k) && typeof node[k] === 'string') {
+      nameKey = k;
+      break;
+    }
+  }
+  if (!nameKey) return null;
+  for (const k of HEADER_VALUE_KEYS) {
+    if (hasOwn(node, k)) return { nameKey, valueKey: k };
+  }
+  return null;
+}
+
+/**
+ * 递归按名打码（就地改传入的**副本**，调用方给的是 clone 的结果）。
+ * 空值 / 已经是 `***` 的一律跳过 —— 这两条就是本函数的幂等落点。
+ */
+function walkByName(node, trail, hits) {
+  if (Array.isArray(node)) {
+    node.forEach((item, idx) => {
+      const t = trail + '[' + idx + ']';
+      node[idx] = walkByName(item, t, hits);
+    });
+    return node;
+  }
+  if (!isPlainObject(node)) return node;
+
+  const shape = headerShapeOf(node);
+  for (const k of Object.keys(node)) {
+    const childTrail = joinTrail(trail, k);
+    const v = node[k];
+    // 形状 a：整条是 header 条目，且它的 name 命中词表
+    const byHeaderName = !!shape && k === shape.valueKey && isSecretName(node[shape.nameKey]);
+    if (byHeaderName || isSecretName(k)) {
+      if (v === undefined || v === null || v === '') continue;
+      if (v === MASK) continue;
+      node[k] = MASK;
+      hits.push({ path: childTrail, kind: 'secret' });
+      continue;
+    }
+    node[k] = walkByName(v, childTrail, hits);
+  }
+  return node;
+}
+
+/**
+ * 按字段名打码：字段名命中词表就把值打成 `***`（含 headers 的 `{name, value}` 形状）。
+ *
+ * @param {any} data 任意结构（记录 / 一段已解析的响应）
+ * @returns {{value:any, hits:Array<{path:string, kind:string}>}}
+ *   value 是**新对象**，入参一个字节都不动；hits 的 kind 恒为 'secret'，
+ *   path 具体到位置（`headers[0].value`、`body.token`）；幂等。
+ */
+function maskByName(data) {
+  const hits = [];
+  const value = walkByName(clone(data), '', hits);
+  return { value, hits };
+}
+
+/* ============================================================
+ * 7. 路径脱敏（v0.85.0）
+ * ============================================================
+ * 路径本身就是情报：`D:\AI_Workspace\客户A项目\src\Order.java` 一眼看出甲方是谁、
+ * 内部工程叫什么。只给 digest / paste 出口用 —— 记录出口走的是集合脱敏，不掺这个。
+ *
+ * 折叠规则（按规划原文）：
+ *   盘符（或 UNC 的 `\\server\share`）保留不动；
+ *   中间**每一段**换成 `…`；最后两段（父目录 + 文件名含后缀）原样保留。
+ *   剩余段 ≤2 段时没有「中间段」，原样返回 —— 别把 `D:\src\Order.java` 也折了，
+ *   那种路径折完反而没法用。
+ *
+ * 幂等：折完的路径（`D:\…\…\src\Order.java`）再跑一次，折叠结果与原串相同 → 不计数。
+ */
+
+/** 路径尾部可能粘着的标点（`见 D:\a\b\c.java。` 里的句号不是文件名） */
+const PATH_TRAILING_PUNCT = /[.,;:!?)}\]>"'。，；：！？）】」』]+$/;
+
+/**
+ * 文本里疑似 Windows 绝对路径的片段：
+ *   盘符起头 `X:\` / `X:/`，或者 UNC 起头 `\\server\share`。
+ * 尾部吃到空白 / 引号 / 尖括号 / 逗号 / 分号 / 竖线为止（中文标点由 PATH_TRAILING_PUNCT 剥）。
+ *
+ * 开头那个 lookbehind 是必须的：没有它 `https://x/api` 里的 `s:/` 会被当成 `S:` 盘符，
+ * 把 URL 折成 `https:/…/api` —— 地址已经被 maskText 换成 host-N 了，不能再毁一次。
+ */
+const WIN_PATH_RE = /(?<![A-Za-z0-9])(?:[A-Za-z]:[\\/]|\\\\[^\\/\s"'`]+[\\/][^\\/\s"'`]+)[^\s"'`<>,;|]*/g;
+
+/** 折叠 `…` 用这个字符（半个省略号，明确表示「这里被吃掉了」） */
+const PATH_ELLIPSIS = '…';
+
+/**
+ * 折一条「纯路径」字符串。
+ * @param {string} p 例：`D:\a\b\c\Order.java`、`\\srv\share\a\b\c.java`
+ * @returns {string|null} 折好的路径；不需要折（段数太少 / 不是绝对路径）→ null
+ */
+function foldPath(p) {
+  let head = '';
+  let sep = '\\';
+  let body = '';
+  let m;
+
+  if ((m = /^([A-Za-z]:)([\\/])([\s\S]*)$/.exec(p))) {
+    head = m[1];
+    sep = m[2];
+    body = m[3];
+  } else if ((m = /^(\\\\[^\\/]+[\\/][^\\/]+)([\\/]?)([\s\S]*)$/.exec(p))) {
+    // UNC：`\\server\share` 是「谁共享的」，属于前缀，不许动
+    head = m[1];
+    sep = m[2] || '\\';
+    body = m[3];
+  } else {
+    return null;
+  }
+
+  const segs = body.split(/[\\/]+/).filter(Boolean);
+  // 盘符 / `\\server\share` 之外还剩 ≤2 段：没有中间段可换，原样
+  if (segs.length < 3) return null;
+
+  const keep = segs.slice(-2);
+  const middles = segs.slice(0, segs.length - 2).map(() => PATH_ELLIPSIS);
+  return head + sep + middles.concat(keep).join(sep);
+}
+
+/**
+ * 把文本里的 Windows 绝对路径折叠掉（中间段换 `…`，保留盘符 + 最后两段）。
+ * 非路径字符串、非字符串入参原样返回。
+ *
+ * @param {string} text 可以是一整条路径，也可以是夹在文本/命令里的路径
+ * @returns {{value:string, hits:Array<{path:string, kind:string}>}} hits 的 kind 恒为 'path'
+ */
+function maskPath(text) {
+  if (typeof text !== 'string' || !text) return { value: text, hits: [] };
+  const hits = [];
+  const value = text.replace(WIN_PATH_RE, function (m) {
+    const tail = (PATH_TRAILING_PUNCT.exec(m) || [''])[0];
+    const body = tail ? m.slice(0, m.length - tail.length) : m;
+    const folded = foldPath(body);
+    if (!folded || folded === body) return m;
+    hits.push({ path: '', kind: 'path' });
+    return folded + tail;
+  });
+  return { value, hits };
+}
+
+/* ============================================================
+ * 8. 一句话摘要
  * ============================================================ */
 
 const KIND_LABEL = {
@@ -382,11 +593,12 @@ const KIND_LABEL = {
   idcard: '身份证',
   phone: '手机号',
   email: '邮箱',
-  host: '主机名'
+  host: '主机名',
+  path: '路径'
 };
 
-/** 固定顺序：同一批数据每次摘要措辞一致，日志 diff 才看得懂 */
-const KIND_ORDER = ['secret', 'token', 'jwt', 'idcard', 'phone', 'email', 'host'];
+/** 固定顺序：同一批数据每次摘要措辞一致，日志 diff 才看得懂（新 kind 只能追加在末尾） */
+const KIND_ORDER = ['secret', 'token', 'jwt', 'idcard', 'phone', 'email', 'host', 'path'];
 
 /**
  * hits → 一行中文摘要，给 UI 和日志用。
@@ -422,5 +634,7 @@ module.exports = {
   maskUrl,
   maskText,
   maskEverything,
+  maskByName,
+  maskPath,
   summarizeHits
 };

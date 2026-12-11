@@ -58,6 +58,7 @@ import {
 import { previewLocatorCode } from '../../shared/locatorModes';
 // 「接口记录 → 代码生成」的一次性交接槽（S3）：这里只负责**写**，取走是 CodegenPage 的事
 import { setCodegenHandoff } from '../features/codegen/handoff';
+import AiExplainPanel from './ai/AiExplainPanel';
 import type { OnNavigate } from '../route';
 
 marked.setOptions({ gfm: true, breaks: true });
@@ -1430,6 +1431,16 @@ export default function RecordDetail({
       {/* 集合页自带的东西（测试执行 = 报告摘要）插在字段后面，字段区的通用逻辑不动 */}
       {extraBody || null}
 
+      {/*
+        失败原因解释（阶段 2）：只在「执行记录 / 接口记录」详情里出现。
+        位置贴着失败信息 —— 执行记录在报告摘要（通过 / 失败那几行）下面，
+        接口记录在「最近执行」下面。用户是看着报错点它的，不能放到页头右上角去。
+        没配 AI 时组件自己返回 null（整块消失，不是灰按钮），这里不重复判一次。
+      */}
+      {conf.key === 'runs' ? (
+        <AiExplainPanel collection="runs" recordId={recordId} recordTitle={record.title} kindLabel="执行记录" />
+      ) : null}
+
       {isApis ? (
         <div className="run-panel">
           <div className="run-panel-head">
@@ -1476,6 +1487,10 @@ export default function RecordDetail({
             <div className="run-empty muted">还没跑过 —— 在 Apifox 跑完记一笔，以后就能在这看到它挂没挂</div>
           )}
         </div>
+      ) : null}
+
+      {isApis ? (
+        <AiExplainPanel collection="apis" recordId={recordId} recordTitle={record.title} kindLabel="接口记录" />
       ) : null}
 
       {isApis ? (

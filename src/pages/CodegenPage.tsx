@@ -68,9 +68,20 @@ import PageHeader from '../components/PageHeader';
 import { TOOLS } from '../../shared/collections';
 import { useCodegenHandoff } from '../features/codegen/handoff';
 
-/** 渲染代码预览：统一组件（语法高亮 + 行号）；「复制」按钮在工具条上，这里不再出一个 */
-function renderCodePreview(text: string, lang: string) {
-  return <CodeBlockLazy code={text} lang={lang} copyable={false} maxHeight="none" />;
+/**
+ * 渲染代码预览：统一组件（语法高亮 + 行号）；「复制」按钮在工具条上，这里不再出一个。
+ *
+ * `lint` 是阶段 1 的「生成代码体检」：命中行在左侧标记列标出来（严重 / 警告 / 提醒），
+ * 代码块底部再给一条常驻汇总，点汇总里的「第 N 行」会滚过去闪一下。
+ * **只提示，不改一个字符** —— 复制、保存、生成都不拦。
+ *
+ * 注意这里只传语言、不传 ctx：本页这条预览是「按数据源生成」的产物，
+ * 手上没有积木步骤（真正有 steps 的是 BricksPanel 那边，它自己传 lintCtx）。
+ * 所以依赖步骤结构的规则在这里不跑，纯代码规则（选择器形状 / 空方法体 / sleep 滥用…）照跑。
+ * v0.85.0 起本函数允许第三个参数，是为了将来有 ctx 时不必再改源码断言。
+ */
+function renderCodePreview(text: string, lang: string, ctx?: { steps?: any[]; pageName?: string }) {
+  return <CodeBlockLazy code={text} lang={lang} copyable={false} maxHeight="none" lint lintCtx={ctx} />;
 }
 
 /* ==========================================================================

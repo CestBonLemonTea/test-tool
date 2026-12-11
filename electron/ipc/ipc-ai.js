@@ -5,6 +5,12 @@
  * 这一块的存在只是为了「以后平台自己调模型」时有地方填地址和密钥。
  * 它不改变任何现有行为：enabled 不是 true 时，平台仍然一行网络请求都不发。
  *
+ * 通道：ai:config / ai:save / ai:test（配置）+ ai:explain（阶段 2 失败原因解释）。
+ * ai:explain 的三条硬约束（改之前先读）：
+ *   ① 界面只传 `{collection, id}`，**记录由主进程自己读**，不接受界面塞内容；
+ *   ② 往外发的每一字节都过 shared/shareForModel.js 的 forRecord（never 直拦、先脱敏）；
+ *   ③ 落审计只落「问过谁、发了多少、命中几处脱敏」，**不落 prompt 正文与模型回复**。
+ *
  * 密钥怎么存（别改成明文）：
  *   · 明文只在 ai:save 那一次传入，进程内用完就丢；
  *   · 落库的是 electron/security.js 的 encrypt() 结果（safeStorage，绑当前 Windows 账户），
@@ -26,8 +32,41 @@ const {
   canCall
 } = require('../../shared/aiConfig');
 
+const { forRecord, forPaste } = require('../../shared/shareForModel');
+const { buildExplainMessages, parseExplainReply, RAW_FALLBACK_MARK } = require('../../shared/aiPrompts');
+
+/**
+ * summarizeHits 来自 shared/redact.js，但**包一层 try/catch**：
+ * 那个模块要是哪天缺件/导出变了，这里不能连带把整个主进程带崩
+ * （shareForModel 对它的依赖也是这么处理的）。降级只影响摘要措辞，不影响脱敏本身。
+ */
+let summarizeHits = null;
+try {
+  const redact = require('../../shared/redact.js');
+  if (redact && typeof redact.summarizeHits === 'function') summarizeHits = redact.summarizeHits;
+} catch (e) {
+  summarizeHits = null;
+}
+
+/** hits → 一行中文摘要；脱敏库不可用时退回「只报处数」的短句 */
+function hitsLine(hits) {
+  const list = Array.isArray(hits) ? hits.filter(Boolean) : [];
+  if (typeof summarizeHits === 'function') {
+    try {
+      return summarizeHits(list);
+    } catch (e) {
+      /* 落到下面 */
+    }
+  }
+  return list.length ? '已脱敏 ' + list.length + ' 处' : '未发现需要脱敏的内容';
+}
+
 const CONFIG_KEY = 'aiConfig';
 const SECRET_KEY = 'aiKey';
+
+/** 审计键：只记「问过谁 / 发了多少 / 命中几处」，不记 prompt 与回复正文（规划 §8 第 1 条） */
+const LOG_KEY = 'aiExplainLog';
+const LOG_MAX = 20;
 
 function register(deps) {
   const { handle, store, assertUnlocked } = deps;
@@ -153,11 +192,345 @@ function register(deps) {
       return { ok: false, code: 'network', message: '连不上（' + ms + 'ms）：' + clip(e && e.message, 160), ms };
     }
   });
+
+  /**
+   * ============================================================
+   * ai:explain —— 阶段 2「失败原因解释」（第一个真功能）
+   * ============================================================
+   * 入参只有 `{collection, id}`：界面**不传记录内容**，主进程自己读库。
+   * 这不只是为了省事 —— 界面传内容就等于「界面能决定发出去什么」，
+   * 而外发闸门（forRecord）在主进程这一侧，口径只有一个。
+   *
+   * 返回形状见 docs/AI接入规划.md §4 阶段 2 与本仓 scripts/test-ai-explain.cjs：
+   *   { ok, code, message, sections:{causes,next,unsure}, meta:{model,ms,hits,warnings} }
+   * `sections` 的填法（**唯一两处非空**）：
+   *   · `code:'ok'` —— 解析出的三段；
+   *   · `code:'parse-failed'` —— 模型确实回了内容但不是三段，这里放 `aiPrompts` 的原文兜底
+   *     （causes / next 为空，unsure 首行是 `（没能解析成三段，下面是原文）`，后面是原文行），
+   *     `ok` 仍是 false，界面按 ok 判断「这不是结构化结论」。
+   * 其余所有 code（not-configured / blocked / no-record / timeout / network / http-NNN /
+   * bad-response）**三段必须是空数组**：那些情况压根没有内容可显示。
+   * 错误分层（规划 §5 第 3 条）：not-configured / blocked / no-record 是「没问到」，
+   * timeout / network / http-NNN 是「没连上」，bad-response / parse-failed 是「答得不认识」。
+   * 三种文案必须能分清，不许都退化成一句「出错了」。
+   */
+  handle('ai:explain', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    const emptySections = () => ({ causes: [], next: [], unsure: [] });
+    const collection = String((payload && payload.collection) || '').trim();
+    const id = String((payload && payload.id) || '').trim();
+
+    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+
+    /** 没发请求就结束的路径（不落审计：一个字都没出去，没什么可记的） */
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, sections: emptySections() },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine([]), warnings: [] }, meta || {})
+        }
+      );
+
+    /* ---- ① 没配好就不许发（文案照抄 describeState，不另写一套） ---- */
+    if (!canCall({ ...cfg, hasKey })) {
+      return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    }
+
+    /* ---- ② 主进程自己读库 ---- */
+    if (!id) return stop('no-record', '这条记录已经不在了（没带 id），刷新一下列表再试');
+    let rec = null;
+    try {
+      rec = store.get(id, {});
+    } catch (err) {
+      rec = null;
+    }
+    if (!rec) return stop('no-record', '这条记录已经不在了，刷新一下列表');
+    if (collection && rec.collection && rec.collection !== collection) {
+      return stop('no-record', '这条记录已经不在了（集合对不上，期望 ' + collection + ' 实际 ' + rec.collection + '），刷新一下列表');
+    }
+
+    /* ---- ③ 外发闸门：never 直接拦，其余先脱敏 ---- */
+    const realCollection = rec.collection || collection;
+    const share = forRecord(realCollection, rec.data && typeof rec.data === 'object' ? rec.data : {});
+    const warnings = Array.isArray(share.warnings) ? share.warnings.slice() : [];
+    if (!share.allowed || share.blocked) {
+      // 被拦下的内容一个字都不回显：sections 空、message 里也不带原值
+      return stop('blocked', '这条记录标记为「禁止外发」，一个字都没发出去（要解释就在记录里把外发策略改成「脱敏后可外发」）', {
+        warnings,
+        hits: hitsLine([])
+      });
+    }
+
+    /**
+     * ④ 补一道路径折叠。
+     * forRecord 只做「结构字段 + 正文正则」，**不折 Windows 绝对路径**
+     * （规划 §4 阶段 0 把折叠只给了 paste / digest 两个出口）。
+     * 失败记录里偏偏最常见 D:\…\客户A项目\… 这种路径，所以这里把每个字符串叶子
+     * 再过一遍 forPaste（那个出口是「强制脱敏 + 含 maskPath」），不自己写一份打码。
+     */
+    const extraHits = [];
+    const outgoing = throughTextOutlet(share.data, extraHits);
+    const hits = (share.hits || []).concat(extraHits);
+
+    /* ---- ⑤ 密钥只在这一刻解出来，只进请求头 ---- */
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) {
+        return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+      }
+    }
+
+    /* ---- ⑥ 组装请求：单次、带超时、不重试 ---- */
+    const messages = buildExplainMessages({
+      collection: realCollection,
+      title: rec.title || (outgoing && outgoing.name) || '',
+      kind: outgoing && outgoing.kind,
+      result: outgoing && outgoing.result,
+      assertion: pickAssertion(outgoing),
+      data: outgoing
+    });
+
+    const headers = { 'content-type': 'application/json', accept: 'application/json' };
+    if (needsKey(cfg)) headers.authorization = 'Bearer ' + apiKey;
+
+    const body = JSON.stringify({ model: cfg.model, messages, temperature: 0.2, stream: false });
+    const url = buildChatUrl(cfg);
+
+    /** 发出去之后的所有出口都走这里：顺手落一条审计（不含正文）再返回 */
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          collection: realCollection,
+          id: rec.id,
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX) list.shift();
+        store.setMeta(LOG_KEY, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+/**
+     * 发出去之后的失败出口。
+     *
+     * `sections` 默认给空数组 —— 没连上 / 被拦 / 没记录这些情况压根没有内容可显示，
+     * 别为了「形状统一」塞点东西进去（那会被界面当成模型说的话读）。
+     * 唯一的例外是 parse-failed：模型**确实回了内容**，只是不是三段格式，
+     * 那种情况把 aiPrompts 的原文兜底原样透出来（见下面 ⑧），让人至少能读到它说了什么。
+     */
+    const afterRequest = (code, message, meta, sections) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, sections: sections || emptySections() },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
+      });
+      const ms = Date.now() - started;
+      const text = await res.text().catch(() => '');
+
+      if (!res.ok) {
+        return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
+      }
+
+      /* ---- ⑦ 响应体：不是 JSON / 没有 content，都要说清是哪一种 ---- */
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        return afterRequest(
+          'bad-response',
+          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          { ms }
+        );
+      }
+      if (parsed && parsed.error) {
+        return afterRequest('bad-response', '模型服务报错（' + ms + 'ms）：' + clip(scrub(errorTextOf(parsed), apiKey), 200), { ms });
+      }
+      const content = contentOfReply(parsed);
+      if (!content) {
+        return afterRequest(
+          'bad-response',
+          '模型的回复里没有 content 字段（' + ms + 'ms）：多半是模型名不认或这个接口不兼容，检查一下模型名',
+          { ms }
+        );
+      }
+
+      /**
+       * ---- ⑧ 解析：认不出三段就叫 parse-failed ----
+       * 但仍然把 parseExplainReply 自己产出的**原文兜底**塞回 sections（unsure 首行是指定的标记，
+       * 后面是原文行），并保持 ok:false —— 界面看 ok 就知道「这不是结构化结论」，
+       * 同时用户还能读到模型到底说了什么。白等一次请求不给东西是最糟的结果。
+       */
+      const sections = parseExplainReply(content);
+      if (sections.unsure.length && sections.unsure[0] === RAW_FALLBACK_MARK) {
+        return afterRequest(
+          'parse-failed',
+          '模型回了话，但不是三段格式（' + ms + 'ms）：下面显示的是原文，别当结论读。可以再点一次，或者换个模型',
+          { ms },
+          sections
+        );
+      }
+
+      return finish({
+        ok: true,
+        code: 'ok',
+        message: '模型解释完了（' + ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）',
+        sections,
+        meta: { model: cfg.model || '', ms, hits: hitsLine(hits), warnings }
+      });
+    } catch (err) {
+      const ms = Date.now() - started;
+      const name = err && err.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        return afterRequest(
+          'timeout',
+          '等了 ' + cfg.timeoutMs + 'ms 模型没回应（超时）：这不是「模型说不知道」，是压根没问到。地址对不对、模型是不是在忙、这台机器出不出得去，三选一',
+          { ms }
+        );
+      }
+      return afterRequest('network', '连不上模型服务（' + ms + 'ms）：' + clip(scrub(err && err.message, apiKey), 160), { ms });
+    }
+  });
 }
 
 function clip(s, n) {
   const t = String(s || '').replace(/\s+/g, ' ').trim();
   return t.length > n ? t.slice(0, n) + '…' : t;
+}
+
+/**
+ * 把可能出现密钥的文本再抹一层。
+ * 密钥**只在请求头里出现一次**，但服务器回执 / 代理页里可能回显 Authorization，
+ * 而这条文本会进 message 直接显示在界面上 —— 就地吃掉，别赌它不会出现。
+ */
+function scrub(text, apiKey) {
+  let t = String(text === undefined || text === null ? '' : text);
+  t = t.replace(/(Bearer\s+)\S+/gi, '$1***');
+  if (apiKey) t = t.split(String(apiKey)).join('***');
+  return t;
+}
+
+/**
+ * 聊天补全的地址。
+ *
+ * 拼法和 shared/aiConfig.js 的 buildProbeUrl **同一套规则**：
+ * baseUrl（已在 normalizeConfig 里去空白去末尾斜杠）+ 协议自己的路径，不带查询串。
+ * 差别只在路径本身：探活用 /models、/api/tags（便宜），真解释用 chat/completions。
+ *
+ * ollama 走 `/v1/chat/completions` 而不是原生的 `/api/chat`：
+ * 平台只写一套请求体和一套响应解析（`choices[0].message.content`），
+ * ollama 自带这个 OpenAI 兼容端点，混用两种响应形状等于多一份解析要维护。
+ */
+function buildChatUrl(cfg) {
+  const c = normalizeConfig(cfg);
+  if (!c.baseUrl) return '';
+  const path = providerInfo(c.provider).value === 'ollama' ? '/v1/chat/completions' : '/chat/completions';
+  return c.baseUrl + path;
+}
+
+/**
+ * 把结构里每个字符串叶子再过一遍 forPaste（强制脱敏出口，含 Windows 路径折叠）。
+ * 只用它补 forRecord 不做的「路径折叠」，不替代 forRecord。
+ */
+function throughTextOutlet(node, hits) {
+  if (typeof node === 'string') {
+    const r = forPaste(node);
+    for (const h of (r && r.hits) || []) hits.push({ path: '', kind: h.kind });
+    return r ? r.data : node;
+  }
+  if (Array.isArray(node)) return node.map((v) => throughTextOutlet(v, hits));
+  if (node && typeof node === 'object') {
+    const proto = Object.getPrototypeOf(node);
+    if (proto !== Object.prototype && proto !== null) return node;
+    const out = {};
+    for (const k of Object.keys(node)) out[k] = throughTextOutlet(node[k], hits);
+    return out;
+  }
+  return node;
+}
+
+/** 断言的预期与实际：记录里可能写成 assertion/assert 对象，也可能就散在 expected/actual */
+function pickAssertion(data) {
+  const d = data && typeof data === 'object' ? data : {};
+  const inner =
+    (d.assertion && typeof d.assertion === 'object' && d.assertion) ||
+    (d.assert && typeof d.assert === 'object' && d.assert) ||
+    {};
+  const expected = inner.expected !== undefined ? inner.expected : d.expected;
+  const actual = inner.actual !== undefined ? inner.actual : d.actual;
+  return {
+    expected: expected === undefined ? '' : expected,
+    actual: actual === undefined ? '' : actual
+  };
+}
+
+/** HTTP 非 2xx 的一句话：要能看出「是我配错了」还是「对面服务坏了」 */
+function httpMessage(status, ms, text, apiKey) {
+  const tail = clip(scrub(text, apiKey), 160);
+  const suffix = tail ? '：' + tail : '';
+  if (status === 401 || status === 403) return '这个 Key 被拒了（HTTP ' + status + '，' + ms + 'ms）：去设置里核对密钥和权限' + suffix;
+  if (status === 404) return '这个地址上没有接口（HTTP 404，' + ms + 'ms）：服务地址要多填一层 /v1 这类前缀，或者模型名不对' + suffix;
+  if (status === 429) return '被限流了（HTTP 429，' + ms + 'ms）：等一会儿再点，别连击' + suffix;
+  if (status >= 500) return '模型服务自己出错了（HTTP ' + status + '，' + ms + 'ms）：这是对面服务端的问题，不是你的配置' + suffix;
+  return '模型服务回了 HTTP ' + status + '（' + ms + 'ms）' + suffix;
+}
+
+/** 错误响应里的那句话（各家形状不一，能拿到就带上） */
+function errorTextOf(parsed) {
+  const e = parsed && parsed.error;
+  if (!e) return '';
+  if (typeof e === 'string') return e;
+  return e.message || e.msg || JSON.stringify(e);
+}
+
+/**
+ * 从响应体里取回复正文。两种形状都认：
+ *   OpenAI 兼容：{choices:[{message:{content}}]} / {choices:[{text}]}
+ *   ollama 原生：{message:{content}}
+ * 拿不到就返回空串（调用方据此判 bad-response，而不是当成空白回复）。
+ */
+function contentOfReply(parsed) {
+  if (!parsed || typeof parsed !== 'object') return '';
+  const pick = (v) => {
+    if (typeof v === 'string') return v.trim();
+    if (Array.isArray(v)) {
+      return v
+        .map((part) => (typeof part === 'string' ? part : part && typeof part.text === 'string' ? part.text : ''))
+        .join('')
+        .trim();
+    }
+    return '';
+  };
+  const choice = Array.isArray(parsed.choices) ? parsed.choices[0] : null;
+  const fromChoice = choice ? pick(choice.message && choice.message.content) || pick(choice.text) : '';
+  if (fromChoice) return fromChoice;
+  const fromNative = parsed.message ? pick(parsed.message.content) : '';
+  if (fromNative) return fromNative;
+  return pick(parsed.content);
 }
 
 /** 从两种响应里挑出模型名清单；格式不认就返回空数组（不因此判失败）。 */
@@ -177,4 +550,4 @@ function parseModels(provider, text) {
   return list.map((m) => String((m && m.id) || '')).filter(Boolean);
 }
 
-module.exports = { register, parseModels };
+module.exports = { register, parseModels, buildChatUrl, contentOfReply };

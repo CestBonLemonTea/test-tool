@@ -523,7 +523,7 @@ const typeOk = (toks) => toks.every((t) => TYPES.indexOf(t.type) >= 0);
 
   const codegen = read('src/pages/CodegenPage.tsx');
   check('代码生成预览用 CodeBlock（受保护的 require）', /CodeBlockLazy/.test(codegen) && /<CodeBlockLazy/.test(codegen), 'not used');
-  check('代码生成预览带语言（java / python）', /renderCodePreview\(code, previewLang\)/.test(codegen), 'no lang');
+  check('代码生成预览带语言（java / python）', /renderCodePreview\(code, previewLang(?:,\s*\{[^)]*\})?\)/.test(codegen), 'no lang');
 
   const scriptgen = read('src/pages/ScriptGenPage.tsx');
   check('jmx 预览用 CodeBlock + xml', /<CodeBlock code=\{jmxCode\} lang="xml"/.test(scriptgen), 'jmx not wired');

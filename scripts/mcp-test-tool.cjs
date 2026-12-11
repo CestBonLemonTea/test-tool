@@ -268,11 +268,48 @@ function maskData(collection, data) {
   return { data: r.data, hits: r.hits, warnings };
 }
 
+/** 「禁止外发」的统一文案：forRecord 只回 warnings，没有 reason 字段，这里补回去 */
+const BLOCKED_REASON = '这条记录标记为「禁止外发」，已拦截';
+
 /**
  * 一条记录的统一出口：先判能不能外发，再脱敏。
  * 返回 { blocked, reason, data, warnings, hits }
+ *
+ * v0.85.0 起这里**只是 shared/shareForModel.js 的适配层**：判定与打码都收敛到那边，
+ * 本文件不再有第二份实现（「同一逻辑多份实现」正是这个项目的老毛病）。
+ * 下面留着的 checkBlocked / maskData 只走一条路：TT_MCP_FORCE_DEGRADE=1 的强制降级，
+ * 那条是用来**模拟「模块真的缺失」**的，让 forRecord 自己降级反而测不到这段链路。
  */
 function prepareRecord(collection, data) {
+  if (!FORCE_DEGRADE) {
+    let forRecord = null;
+    try {
+      const mod = require('../shared/shareForModel.js');
+      if (typeof mod.forRecord === 'function') forRecord = mod.forRecord;
+    } catch (e) {
+      forRecord = null;
+    }
+    if (forRecord) {
+      let r = null;
+      try {
+        r = forRecord(collection, data);
+      } catch (e) {
+        r = null; // 落到下面的本地兜底，不把异常抛给协议层
+      }
+      if (r && typeof r === 'object') {
+        const blocked = r.blocked === true || r.allowed === false;
+        return {
+          blocked,
+          reason: blocked ? BLOCKED_REASON : '',
+          data: blocked ? null : r.data === undefined ? null : r.data,
+          warnings: Array.isArray(r.warnings) ? r.warnings : [],
+          hits: Array.isArray(r.hits) ? r.hits : []
+        };
+      }
+    }
+  }
+
+  /* ---- 强制降级 / 新模块缺失 / 调用抛错：走 v0.84.0 的老实现（本地兜底） ---- */
   const gate = checkBlocked(data);
   if (gate.blocked) {
     return { blocked: true, reason: gate.reason, data: null, warnings: gate.warnings, hits: [] };

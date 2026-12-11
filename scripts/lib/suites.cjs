@@ -156,7 +156,17 @@ const unit = [
   // v0.83.0：只读 MCP 服务（stdio 握手 / 6 个工具 / 禁止外发被拦 / 密码打码 / 不加锁不改库）
   'test-mcp-server.cjs',
   // v0.83.0：「AI 接入」配置（默认关=不发请求 / 密钥加密存只回 hasKey / 只有测试连接一条路联网）
-  'test-ai-config.cjs'
+  'test-ai-config.cjs',
+  // v0.85.0：外发统一出口（forRecord/forPaste/forDigest 三个语义 + 按名打码 + 路径脱敏）
+  'test-share-for-model.cjs',
+  // v0.85.0：生成代码体检（十条规则 + 三条真实 bug 回归；误报率高的规则不下线不交付）
+  'test-code-lint.cjs',
+  // v0.85.0：体连接线的守卫（CodeBlock 两个 prop / 三个页面传参 / CSS 类名不漂移；不验真实 DOM）
+  'test-code-lint-ui.cjs',
+  // v0.85.0：阶段 2 失败原因解释（ai:explain 外发闸门 / prompt 里搜不到原值 / 错误分层 / 审计不落正文）
+  'test-ai-explain.cjs',
+  // v0.85.0：失败原因解释的界面纯逻辑（三段整形 / 错误码文案 / 复制文本；失败分支不许吃掉 sections）
+  'test-ai-explain-ui.cjs'
 ];
 
 /**
