@@ -402,6 +402,18 @@ check('导航用 scrollTo 不用 scrollIntoView', /scroller\.scrollTo/.test(sett
  * v0.91.2：偏移量改成**实测导航高度** + 12（原来是写死的 navH = 56）。
  * 写死的数字在导航折行或字号变化时就会错位，而且它和「点击后高亮」用的是同一个位置基准。
  */
+/*
+ * v0.91.3 用户批注：运行环境要 **2 行 3 列** 对齐（列1 标题/按钮、列2 Node/Python、列3 java/javac）。
+ * 前提是 java 与 javac 拆成两个独立格子 —— 以前挤在一个多行胶囊里，网格必然对不齐。
+ */
+const cssAll = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+check('运行环境用网格布局（display: grid）', /\.env-strip\s*\{[^}]*display:\s*grid/.test(cssAll), 'not grid');
+check('网格是三列', /\.env-strip\s*\{[^}]*grid-template-columns:\s*auto\s+auto\s+auto/.test(cssAll), 'not 3 columns');
+check(
+  'java / javac 是两个独立格子（不再挤在多行胶囊里）',
+  (pageSrc2.match(/className="env-chip"/g) || []).length === 4 && !/env-chip-col/.test(pageSrc2),
+  'java+javac still merged'
+);
 check(
   '导航偏移量是实测导航高度（不再写死 56）',
   /navEl\.getBoundingClientRect\(\)\.height/.test(settingsSrc2) && !/navH = 56/.test(settingsSrc2),

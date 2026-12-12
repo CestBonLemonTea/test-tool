@@ -372,11 +372,24 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check('设置导航是 sticky', /\.settings-nav\s*\{[^}]*position:\s*sticky/.test(cssCode), 'not sticky');
   check('设置导航有「当前分区」样式', /\.settings-nav-item\.is-active\s*\{[^}]*background:\s*var\(--primary-soft\)/.test(cssCode), 'no active style');
 
-  const settingsSrc = read('src', 'pages', 'SettingsPage.tsx');
-  check('分区清单只有一份（导航与高亮共用 SETTINGS_SECTIONS）', /const SETTINGS_SECTIONS = \[/.test(settingsSrc) && !/sec-dirs', label: '目录配置'\}\s*,\s*\{ id: 'sec-env'/.test(settingsSrc.replace(/const SETTINGS_SECTIONS[\s\S]*?\];/, '')), 'duplicated list');
+  const settingsSrc = read('src', 'pages', 'SettingsPage.tsx');  check('分区清单只有一份（导航与高亮共用 SETTINGS_SECTIONS）', /const SETTINGS_SECTIONS = \[/.test(settingsSrc) && !/sec-dirs', label: '目录配置'\}\s*,\s*\{ id: 'sec-env'/.test(settingsSrc.replace(/const SETTINGS_SECTIONS[\s\S]*?\];/, '')), 'duplicated list');
   check('滚动高亮真的算位置（rAF 节流的 scroll 监听）', /addEventListener\('scroll'/.test(settingsSrc) && /requestAnimationFrame/.test(settingsSrc), 'no scroll spy');
   check('点击导航立刻点亮（不等滚动结束）', /setActiveSec\(it\.id\)/.test(settingsSrc), 'no immediate highlight');
   check('高亮带 aria-current（读屏也能知道在哪一节）', /aria-current=\{activeSec === it\.id/.test(settingsSrc), 'no aria-current');
+
+  /*
+   * 页头右侧竖列（v0.91.3 用户批注：按钮要在整条页头里垂直居中）。
+   * 做法是把 actions + 折叠钮包进 .pg-head-side 绝对定位，上下撑满后居中。
+   */
+  const shellSrc = read('src', 'components', 'shell', 'PageShell.tsx');
+  check('页头右侧竖列存在（actions + 折叠钮同在一个容器里）', /className="pg-head-side"/.test(shellSrc) && /pg-head-side[\s\S]{0,600}?pg-fold/.test(shellSrc), 'no head side');
+  check('竖列绝对定位、上下撑满（这样中线才是整条页头的中线）', /\.pg-head-side\s*\{[^}]*position:\s*absolute[^}]*\}?/.test(cssCode) && /\.pg-head-side\s*\{[^}]*top:\s*0[^}]*bottom:\s*0/.test(cssCode.replace(/\.pg-head-side\s*\{([^}]*)\}/, (m, g) => '.pg-head-side {' + g + '}')), 'not absolute');
+  check('页头给了定位上下文（position: relative）', /\.pg-head\s*\{[^}]*position:\s*relative/.test(cssCode), 'no containing block');
+  check('标题行给右侧留了位置（:has 才加 padding，无按钮的页不多留）', /\.pg-head:has\(\.pg-head-side\)\s+\.pg-head-row\s*\{[^}]*padding-right/.test(cssCode), 'no padding guard');
+
+  /* 折叠箭头必须是图标，不能是 ⌄ 那种字形（字体缺字时会显示成方块） */
+  const collectionSrc2 = read('src', 'components', 'CollectionPage.tsx');
+  check('筛选折叠箭头用 antd 图标（不再用 ⌄ / ⌃ 字形）', /<DownOutlined \/>/.test(collectionSrc2) && !/'\u2304'|'\u2303'/.test(collectionSrc2), 'glyph caret back');
 }
 
 /*

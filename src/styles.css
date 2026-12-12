@@ -751,6 +751,7 @@ body {
  */
 .pg-head {
   flex: 0 0 var(--pg-strip-h);
+  position: relative;
   display: flex;
   flex-direction: column;
   justify-content: center;
@@ -759,6 +760,39 @@ body {
   padding: 0 var(--sp-3);
   background: linear-gradient(90deg, var(--primary-soft) 0%, transparent 62%);
   border-bottom: 1px solid var(--primary-line-soft);
+}
+
+/*
+ * 页头右侧竖列（v0.91.3 用户批注：按钮要在整条页头里垂直居中）。
+ *
+ * 绝对定位到页头右边缘、上下撑满 → align-items: center 就是「整条 72px 的中线」，
+ * 而不是「标题那一行的中线」。右侧半条本来只放工具行的一部分，悬空区域足够。
+ *
+ * 下方 .pg-head-row 的 padding-right 由 :has() 给：
+ * 有动作按钮组留 230px（新增/更多/导出这一档最多就三颗 + 折叠钮），只有折叠钮留 44px。
+ * 不用固定值是因为没有按钮的页（比如设置页）不该平白少 230px 标题宽度。
+ */
+.pg-head-side {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: var(--sp-3);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 2;
+}
+
+.pg-head-side .pg-actions {
+  margin-left: 0;
+}
+
+.pg-head:has(.pg-head-side) .pg-head-row {
+  padding-right: 44px;
+}
+
+.pg-head:has(.pg-head-side .pg-actions) .pg-head-row {
+  padding-right: 230px;
 }
 
 /* 条内第一行：标题（+ 计数 + 描述）→ 推到右边的是页头动作和折叠按钮 */
@@ -3662,20 +3696,40 @@ body {
   gap: 4px;
 }
 /* ===== 运行环境状态条（代码调试页顶部）===== */
+/*
+ * 运行环境块（v0.91.3 用户批注：改成 **2 行 3 列** 网格）。
+ *
+ *   列1：运行环境（标题） / 重新检测（按钮）
+ *   列2：Node.js / Python
+ *   列3：java / javac
+ *
+ * 为什么用 grid 而不是原来的 flex-wrap：flex 下每颗胶囊宽度随路径长度变化，
+ * 右边那列永远对不齐；网格把「列」定死，四颗胶囊各占一格，纵向也齐。
+ * 列宽 auto，长路径照样把列撑开，但同一列的两颗一定等宽。
+ */
 .env-strip {
-  display: flex;
+  display: grid;
+  grid-template-columns: auto auto auto;
+  grid-auto-rows: minmax(20px, auto);
   align-items: center;
-  flex-wrap: wrap;
-  gap: 10px;
+  column-gap: 10px;
+  row-gap: 4px;
   padding: var(--sp-1) var(--sp-2);
   border: 1px dashed var(--line-soft);
   border-radius: var(--radius-md);
   background: var(--bg-subtle);
   font-size: var(--fs-sm);
 }
+
+/* 「重新检测」是第二行第一格：贴左，去掉 type=link 按钮自带的内边距 */
+.env-strip > .ant-btn {
+  justify-self: start;
+  padding-left: 0;
+}
+
 .env-strip-label {
-  flex: 0 0 auto;
   font-size: var(--fs-sm);
+  white-space: nowrap;
 }
 .env-chip {
   display: inline-flex;
@@ -4047,6 +4101,18 @@ body {
   cursor: not-allowed;
 }
 /* ===== 报告分析 ===== */
+/*
+ * 报告分析页的「归档到执行记录」（v0.91.3 用户批注）。
+ * 它从页头工具行搬到了内容区右上角：这是一件「对**已经解析出来的报告**做的事」，
+ * 和页头那一排「选目录 / 扫描 / 解析」（找报告、读报告）不是同一类动作。
+ * 没有解析结果时这块根本不渲染（见 ReportPage），所以这里不用考虑空态留白。
+ */
+.report-archive-row {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: var(--sp-2);
+}
+
 .report-page {
   display: flex;
   flex-direction: column;

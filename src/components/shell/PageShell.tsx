@@ -86,20 +86,28 @@ export default function PageShell({
               </h1>
               {desc ? <div className="pg-desc">{desc}</div> : null}
             </div>
-            {actions ? <div className="pg-actions">{actions}</div> : null}
-            {foldable ? (
-              <button
-                type="button"
-                className="pg-fold"
-                aria-expanded={!folded}
-                aria-controls={folded ? undefined : barId}
-                aria-label={folded ? '展开工具条' : '收起工具条'}
-                title={folded ? '展开工具条' : '收起工具条'}
-                onClick={() => setFolded((v) => !v)}
-              >
-                {folded ? <DownOutlined /> : <UpOutlined />}
-              </button>
-            ) : null}
+            {/*
+          右侧竖列（v0.91.3 用户批注）：动作按钮 + 折叠钮包进一个绝对定位容器，
+          在**整条 72px 页头里垂直居中**。
+          以前它们跟标题同处第一行，而标题行只占上半条 —— 视觉上偏上；
+          右边「工具行」所在的那半边本来就是空的，悬到中线反而更舒展。
+        */}
+        <div className="pg-head-side">
+  {actions ? <div className="pg-actions">{actions}</div> : null}
+              {foldable ? (
+                <button
+                  type="button"
+                  className="pg-fold"
+                  aria-expanded={!folded}
+                  aria-controls={folded ? undefined : barId}
+                  aria-label={folded ? '展开工具条' : '收起工具条'}
+                  title={folded ? '展开工具条' : '收起工具条'}
+                  onClick={() => setFolded((v) => !v)}
+                >
+                  {folded ? <DownOutlined /> : <UpOutlined />}
+                </button>
+              ) : null}
+        </div>
           </div>
           {bar && !folded ? (
             <div className="pg-bar" id={barId}>

@@ -829,6 +829,13 @@ export default function CodeRunnerPage() {
         java 和 javac 分两行显示 —— 只装 JRE 时 java 是绿的、javac 是灰的，
         用户一眼就能看出「需要 JDK 不是 JRE」，而不是等运行时才看到 class not found。
       */}
+      {/*
+        运行环境状态（v0.91.3 用户批注：改成 2 行 3 列对齐）。
+        列1 = 标题 + 重新检测；列2 = Node.js / Python；列3 = java / javac。
+        java 和 javac **必须是两个独立格子**：只装 JRE 时 java 绿、javac 灰，
+        用户一眼看出「需要 JDK 不是 JRE」，而不是等运行时才 class not found。
+        以前它们挤在一个多行胶囊里，网格对不齐，右边还会随路径长度抖动。
+      */}
       <div className="env-strip">
         <span className="env-strip-label muted">运行环境</span>
 
@@ -840,30 +847,29 @@ export default function CodeRunnerPage() {
           </span>
         </span>
 
+        <span className="env-chip" title={javaPath || '没有找到 java'}>
+          <i className={'env-dot' + (javaOk ? ' env-dot-ok' : '')} />
+          <span>java</span>
+          <span className="env-path muted">{javaOk ? shortPath(javaPath) : missText}</span>
+        </span>
+
+        <Button size="small" type="link" icon={<ReloadOutlined />} onClick={refreshDetect} loading={detecting}>
+          重新检测
+        </Button>
+
         <span className="env-chip" title={pythonPath || '没有找到 Python'}>
           <i className={'env-dot' + (pythonOk ? ' env-dot-ok' : '')} />
           <span>Python</span>
           <span className="env-path muted">{pythonOk ? shortPath(pythonPath) : missText}</span>
         </span>
 
-        <span className="env-chip env-chip-col" title={'java：' + (javaPath || '未找到') + '\njavac：' + (javacPath || '未找到')}>
-          <span className="env-io">
-            <i className={'env-dot' + (javaOk ? ' env-dot-ok' : '')} />
-            <span>java</span>
-            <span className="env-path muted">{javaOk ? shortPath(javaPath) : missText}</span>
-          </span>
-          <span className="env-io">
-            <i className={'env-dot' + (javacOk ? ' env-dot-ok' : javaOk ? ' env-dot-warn' : '')} />
-            <span>javac</span>
-            <span className="env-path muted">
-              {javacOk ? shortPath(javacPath) : javaOk ? '未找到（需要 JDK 不是 JRE）' : missText}
-            </span>
+        <span className="env-chip" title={javacPath || '没有找到 javac'}>
+          <i className={'env-dot' + (javacOk ? ' env-dot-ok' : javaOk ? ' env-dot-warn' : '')} />
+          <span>javac</span>
+          <span className="env-path muted">
+            {javacOk ? shortPath(javacPath) : javaOk ? '未找到（需要 JDK 不是 JRE）' : missText}
           </span>
         </span>
-
-        <Button size="small" type="link" icon={<ReloadOutlined />} onClick={refreshDetect} loading={detecting}>
-          重新检测
-        </Button>
       </div>
     </>
   );

@@ -78,7 +78,17 @@ check(
 check('交接过来的 kind 优先于猜测', /kind \|\| \(jmxReports\.some/.test(reportPage), 'kind not honored');
 check('下拉分组含「压测跑批（JMeter）」', /压测跑批（JMeter）/.test(reportPage), 'group missing');
 check('下拉仍标注 allure-results', /allure-results/.test(reportPage), 'allure label lost');
-check('压测模式下不渲染 Allure 归档按钮', /mode === 'allure' \? <AllureArchive/.test(reportPage), 'archive always rendered');
+/*
+ * v0.91.3：守卫从「只按 mode」升级成「mode + 真的有解析结果」。
+ * 用户批注：没报告内容时不该出现一颗永远灰着的归档按钮。
+ */
+check(
+  '压测模式不渲染归档按钮，且 Allure 模式没有解析结果时也不渲染',
+  /\{mode === 'allure' && summary \? \(/.test(reportPage) &&
+    /<AllureArchive dir=\{dir\} summary=\{summary\} ready=\{resultIsCurrent\}/.test(reportPage) &&
+    !/mode === 'allure' \? <AllureArchive/.test(reportPage),
+  'archive render guard changed'
+);
 check('压测模式渲染 JmxReportSummary', /<JmxReportSummary report=\{jmx\.data\}/.test(reportPage), 'no summary');
 check('能打开原文件目录', /api\.jmxReveal\(jmx\.dir\)/.test(reportPage), 'no reveal');
 check('能打开 HTML 报告', /api\.jmxOpenFile\(jmx\.data\.files\.htmlIndex\)/.test(reportPage), 'no html open');

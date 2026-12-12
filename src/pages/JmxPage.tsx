@@ -1319,7 +1319,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
         <div>
           <h1 className="page-title">压测脚本</h1>
           <div className="page-desc">
-            只读索引 jmx（{data && data.root ? data.root : '未配置目录'}），解析线程组 / 采样器 / CSV / 断言；默认只读，局部编辑要显式展开 + 确认才写回
+            只读索引 jmx（{data && data.root ? data.root : '未配置目录'}），解析线程组 / 采样器 / CSV / 断言
           </div>
         </div>
         <div className="page-head-right">

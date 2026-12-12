@@ -768,11 +768,18 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
    */
   const reportActions = (
     <>
-<Space size={8} wrap>
+{/*
+        这一整行现在住在页头右侧（v0.91.2）。两点跟页头有关：
+          ① `wrap` 会让 antd 自己折行，而折行后的那一行是**左对齐**的 ——
+             归档按钮会被甩到第二行最左边（用户截图指出的位置错误）。
+             所以补 justifyContent: flex-end，折行时也贴着右边。
+          ② 报告目录下拉从 420 收到 300：420 加四个按钮在 1264 窗口一行放不下。
+      */}
+      <Space size={8} wrap style={{ width: '100%', justifyContent: 'flex-end' }}>
           <span className="muted">报告目录</span>
           <Select
             size="small"
-            style={{ width: 420 }}
+            style={{ width: 240 }}
             /*
              * 别直接传 value={dir}：dir 初值是空串，antd 会把「''」当成「已经选了一个空值」，
              * 于是 placeholder 永远不显示，首屏看着像坏了（踩坑 #6，同 JmxPage.tsx:220）。
@@ -829,7 +836,6 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
             两者可能对不上（换到解析失败的目录）。不门禁的话点下去 = 新目录名 + 旧统计，
             而主进程优先采用前端传的 passCount → 脏数据直接落库（P0）。
           */}
-          {mode === 'allure' ? <AllureArchive dir={dir} summary={summary} ready={resultIsCurrent} onNavigate={onNavigate} /> : null}
         </Space>
     </>
   );
@@ -837,6 +843,17 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
   return (
     <div className="report-page">
       <PageHeader title={TOOL.name} desc={TOOL.desc} actions={reportActions} />
+      {/*
+        归档按钮（v0.91.3 用户批注）：不再挤在页头工具行里，放到内容区右上角；
+        而且**没有解析结果时整块不渲染** —— 一颗永远灰着的按钮只会让人以为坏了。
+        `summary` 为空 = 还没有任何成功解析；`ready` 为空 = 解析过但当前目录换了，
+        那种情况仍要显示（灰掉），因为它提示的是「先点解析」，不是「没内容」。
+      */}
+      {mode === 'allure' && summary ? (
+        <div className="report-archive-row">
+          <AllureArchive dir={dir} summary={summary} ready={resultIsCurrent} onNavigate={onNavigate} />
+        </div>
+      ) : null}
 
 
       {/*

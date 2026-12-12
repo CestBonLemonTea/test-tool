@@ -19,7 +19,9 @@ import {
   FileTextOutlined,
   SettingOutlined,
   CodeOutlined,
-  InboxOutlined
+  InboxOutlined,
+  DownOutlined,
+  UpOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
@@ -2337,7 +2339,9 @@ export default function CollectionPage({
         */}
         <span className="collection-filter-toggle" aria-hidden="true">
           {filterOpen ? '收起' : '展开'}
-          <span className="collection-filter-caret">{filterOpen ? '⌃' : '⌄'}</span>
+          <span className="collection-filter-caret">
+            {filterOpen ? <UpOutlined /> : <DownOutlined />}
+          </span>
         </span>
         {/*
           口径提示（折叠时也在）：这是对**当前已载入记录**的统计。
