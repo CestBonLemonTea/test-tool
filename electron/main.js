@@ -125,6 +125,10 @@ const DEFAULT_SETTINGS = {
   weatherFx: 'none',
   // 密度百分比：100 = 与 v0.88.0 之前完全一致（老用户不动就是老观感）
   weatherFxDensity: 100,
+  // 右下角提示条的停留时长（**秒**，3~20）与是否画倒计时绿条（v0.90.0）。
+  // 8 秒 = 提示条一直以来的默认值；绿条默认开（关掉不影响自动消失，见 src/tip.ts）
+  tipDurationSeconds: 8,
+  tipShowBar: true,
   pin: null
 };
 

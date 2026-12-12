@@ -10,9 +10,10 @@
  *   3. 让 `showTip` 在没有 DOM 的 node 环境里也能调用 —— 逻辑（默认时长、超过 3 条截断、
  *      同 id 覆盖）可以脱离界面单测，不用起浏览器。
  *
- * 与 src/msg.ts 的 toast 的区别：
- *   toast 是 antd 的一次性轻提示（1.8~6 秒、无进度、不能更新）；
- *   这里是「停一会儿、还能带着倒计时看」的常驻提示，支持同 id 更新（比如进度推进）。
+ * 与 src/msg.ts 的 toast 的关系（v0.90.0 起是「同一个东西」）：
+ *   以前 toast 是 antd 的 message（顶部居中），跟这里的右下角提示条是两套观感 ——
+ *   用户看到的就是「一条在顶上、一条在右下角」，同一个动作弹两次还长得不一样。
+ *   现在 `toast()` 内部直接调 `showTip()`，带 light:true 标记；消息仓库只剩这一份。
  *
  * 谁来渲染：src/components/TipBar.tsx（默认导出 TipBarHost，App 根挂一次）。
  */
@@ -26,13 +27,19 @@ export type TipOptions = {
   detail?: string;
   /** 默认 'info' */
   type?: TipType;
-  /** 默认 8000；0 或 sticky:true 表示不自动收。对外暴露的是**生效值**（sticky 的会读成 0） */
+  /** 不给时用偏好里的「停留时长」（默认 8000）；0 或 sticky:true 表示不自动收。对外暴露的是**生效值**（sticky 的会读成 0） */
   durationMs?: number;
   sticky?: boolean;
   /** 0-100；给了就不按时间收，绿条固定成这个宽度 */
   progress?: number;
   /** 给了就是同 id 覆盖更新，不给则自动生成 */
   id?: string;
+  /**
+   * 轻提示标记（v0.90.0）：全局 `toast()` 转过来的那种「已保存 / 已复制」。
+   * 只有一行字、没有 detail，渲染侧据此把卡片内边距收窄一点，
+   * 免得一行字下面空出一块（详情卡才需要那个高度）。
+   */
+  light?: boolean;
 };
 
 /** 同时最多显示几条（新的在上，超出的挤掉最老的） */
@@ -40,6 +47,93 @@ export const MAX_TIPS = 3;
 
 /** 默认自动收起时长（毫秒） */
 export const DEFAULT_DURATION_MS = 8000;
+
+/* ============================================================
+ * 偏好：停留时长 + 要不要画倒计时条（v0.90.0，设置 → 外观 → 提示）
+ *
+ * 为什么放在这个模块而不是塞进 React state：
+ *   1. `showTip()` 在调用方没给 durationMs 时要能拿到用户设置的值 ——
+ *      它是个纯函数式的 store 入口，拿不到组件树里的 context；
+ *   2. 纯数据、没有 DOM 依赖，node 里能直接单测（scripts/test-tip-bar.cjs）。
+ * 谁来写：App 启动时按 boot.settings 灌一次，之后设置一变就再灌一次；
+ *         SkinCard 里滑杆/开关改完也会（经由 settings 回执）走到同一条路。
+ * ============================================================ */
+
+export type TipPrefs = {
+  /** 调用方没指定时长时的默认停留时长（毫秒，夹在 3000~20000） */
+  durationMs: number;
+  /**
+   * 是否渲染底部那条倒计时绿条。
+   *
+   * **关掉它不会关掉自动消失** —— 这是这一对设置里最容易踩的一脚：
+   * 用户以为「不要进度条了」= 「提示别自己走」，结果两件事被绑一起，
+   * 关掉进度条后提示反而全赖着不走（还得一条条点叉）。
+   * 所以这里只管「画不画」，多久收由上面的 durationMs 决定，两者互不牵连。
+   */
+  showBar: boolean;
+};
+
+/** 停留时长下限（毫秒）：设置页的滑杆是 3~20 秒，这里与之对齐 */
+export const TIP_DURATION_MIN_MS = 3000;
+/** 停留时长上限（毫秒） */
+export const TIP_DURATION_MAX_MS = 20000;
+
+/** 当前偏好（**对象引用只在真的变了时才换**，useSyncExternalStore 靠这个判变化） */
+let prefs: TipPrefs = { durationMs: DEFAULT_DURATION_MS, showBar: true };
+const prefListeners = new Set<() => void>();
+
+/**
+ * 把任意脏值收成合法偏好。
+ *
+ * 回落规则：durationMs 不是正数（null / NaN / 0 / 负数）一律回默认 8000 再夹 3~20 秒。
+ * 注意 0 在这里**不**等于「不自动消失」——「durationMs:0 = 常驻」是 showTip 调用方
+ * 的契约（见 effectiveDuration），不是设置项的语义。设置里存了 0 说明这份配置坏了，
+ * 用户并不是想让所有提示永远赖在屏幕上。
+ */
+export function normalizeTipPrefs(raw: any): TipPrefs {
+  const src = raw && typeof raw === 'object' ? raw : {};
+  const n = Number(src.durationMs);
+  const ms = isFinite(n) && n > 0 ? Math.round(n) : DEFAULT_DURATION_MS;
+  return {
+    durationMs: Math.max(TIP_DURATION_MIN_MS, Math.min(TIP_DURATION_MAX_MS, ms)),
+    // 只有明确的 false 才算关；缺键 / "true" / 脏值都按开（老配置没这个键 = 保持老观感）
+    showBar: src.showBar !== false
+  };
+}
+
+/**
+ * 写入偏好。值没变就什么都不做（不通知、不换引用），
+ * 免得 App 每次重渲染都让整条提示栈跟着重画一遍。
+ *
+ * 只会影响**之后新弹**的提示：已经弹出来的那条按它入栈时的时长走完 ——
+ * 用户拖完滑杆突然看见眼前所有提示一起改命，比不生效还困惑。
+ */
+export function setTipPrefs(p: TipPrefs): void {
+  const next = normalizeTipPrefs(p);
+  if (next.durationMs === prefs.durationMs && next.showBar === prefs.showBar) return;
+  prefs = next;
+  for (const fn of Array.from(prefListeners)) {
+    try {
+      fn();
+    } catch (e) {
+      /* 单个订阅者出错不能连累其它订阅者 */
+    }
+  }
+}
+
+/** 当前偏好快照（useSyncExternalStore 的 getSnapshot） */
+export function getTipPrefs(): TipPrefs {
+  return prefs;
+}
+
+/** 订阅偏好变化；返回取消订阅函数。只通知「变了」，参数就是 getTipPrefs 的快照 */
+export function subscribeTipPrefs(fn: () => void): () => void {
+  if (typeof fn !== 'function') return () => {};
+  prefListeners.add(fn);
+  return () => {
+    prefListeners.delete(fn);
+  };
+}
 
 type Listener = (list: TipOptions[]) => void;
 
@@ -56,14 +150,17 @@ const timers = new Map<string, any>();
  *
  * 三种「不收」的来源故意收在一处，免得多处各判一遍、判出三种结果：
  *   sticky:true       → 明确要常驻
- *   durationMs <= 0   → 调用方显式给 0
+ *   durationMs <= 0   → 调用方显式给 0（v0.90.0 起这条契约照旧，先于偏好判断）
  *   只给了 progress    → 进度模式自己管宽度，按时间收会跟固定宽度打架
+ *
+ * 什么都没给时用**用户的偏好**（设置 → 外观 → 提示 → 停留时长），
+ * 不再是写死的 DEFAULT_DURATION_MS —— 用户改了 12 秒，页面调的 showTip 也该是 12 秒。
  */
 function effectiveDuration(o: TipOptions): number {
   if (o.sticky) return 0;
   if (typeof o.durationMs === 'number' && isFinite(o.durationMs)) return Math.max(0, o.durationMs);
   if (typeof o.progress === 'number') return 0;
-  return DEFAULT_DURATION_MS;
+  return prefs.durationMs;
 }
 
 function normalizeType(t: any): TipType {
@@ -86,6 +183,7 @@ function normalize(raw: TipOptions, id: string): TipOptions {
     type: normalizeType(raw && raw.type),
     durationMs: effectiveDuration(raw || ({} as TipOptions)),
     sticky: !!(raw && raw.sticky),
+    light: !!(raw && raw.light),
     progress: p === undefined ? undefined : Math.max(0, Math.min(100, p))
   };
 }

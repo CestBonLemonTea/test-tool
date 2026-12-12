@@ -6,7 +6,7 @@ import {
   ExclamationCircleFilled,
   InfoCircleFilled
 } from '@ant-design/icons';
-import { dismissTip, getTips, subscribeTips } from '../tip';
+import { dismissTip, getTipPrefs, getTips, subscribeTipPrefs, subscribeTips } from '../tip';
 import type { TipOptions, TipType } from '../tip';
 // 样式在 src\styles.css 末尾的「通用提示条（TipBar）」那一段，这里**不 import .css**。
 // 原因是构建侧只拷 styles.css（scripts\build.mjs:105/117/121），import 出来的
@@ -27,6 +27,11 @@ import type { TipOptions, TipType } from '../tip';
  *   durationMs > 0 → 宽度按剩余时间从 100% 收到 0（100ms 一拍，配 CSS 的 .1s linear 过渡）
  *   只给 progress  → 宽度固定为 progress，不自动收
  * 两条都给了 → 按时间收（durationMs 说了算），这是契约里写死的优先级。
+ *
+ * 设置里的「显示倒计时条」（prefs.showBar，v0.90.0）：
+ *   关掉时**整条 .tip-bar 的 DOM 都不出现**（不是 width:0 留个空元素 ——
+ *   那样卡片底部还会剩下 4px 的透明占位，看着像没对齐）。
+ *   **注意：关它不影响自动消失**，多久收仍由 durationMs 决定，两件事互不绑定。
  */
 const TYPE_ICON: Record<TipType, React.ReactNode> = {
   info: <InfoCircleFilled />,
@@ -53,6 +58,14 @@ export default function TipBarHost() {
    * 首帧和服务端值之间来回跳（React 会对两者做一致性检查）。
    */
   const list = useSyncExternalStore(subscribeTips, getTips, getTips);
+  /**
+   * 偏好（停留时长 / 要不要画绿条）也是模块级 store，同一个模式订阅。
+   * 这样设置页改了「显示倒计时条」，这里立刻跟着改，不用父组件把 props 传进来
+   * （TipBarHost 挂在 App 根，props 那条路要穿过整棵树）。
+   */
+  const prefs = useSyncExternalStore(subscribeTipPrefs, getTipPrefs, getTipPrefs);
+  /** 关掉进度条 = 不渲染那条 DOM；**不影响自动消失**（定时器在 tip.ts 里，跟这里无关） */
+  const showBar = prefs.showBar;
 
   /**
    * 倒计时是**渲染侧**的事：store 只负责到点把条目删掉（它才是唯一事实源），
@@ -78,7 +91,8 @@ export default function TipBarHost() {
     }
   }, [list]);
 
-  const ticking = list.some((t) => (Number(t.durationMs) || 0) > 0);
+  // 没绿条要画就不用每 100ms 叫醒一次渲染进程
+  const ticking = showBar && list.some((t) => (Number(t.durationMs) || 0) > 0);
   useEffect(() => {
     if (!ticking) return;
     const timer = setInterval(() => setNow(Date.now()), 100);
@@ -92,8 +106,19 @@ export default function TipBarHost() {
       {list.map((t) => {
         const type: TipType = t.type || 'info';
         const rec = startedRef.current.get(String(t.id));
+        /*
+         * 两个「收边距」的修饰类：
+         *   --light  只有一行字的轻提示（toast 转来的）：上下内边距收到 8px，
+         *            免得一行字下面空一块（那是给 detail 留的高度）
+         *   --nobar  没画绿条：底部那 12px 里有一半是给 4px 绿条让位的，收回到 10px
+         */
+        const cardClass =
+          'tip-card tip-card--' +
+          type +
+          (t.light ? ' tip-card--light' : '') +
+          (showBar ? '' : ' tip-card--nobar');
         return (
-          <div key={t.id} className={'tip-card tip-card--' + type}>
+          <div key={t.id} className={cardClass}>
             <span className="tip-icon" aria-hidden="true">
               {TYPE_ICON[type]}
             </span>
@@ -109,11 +134,13 @@ export default function TipBarHost() {
             >
               <CloseOutlined />
             </button>
-            <div
-              className="tip-bar"
-              aria-hidden="true"
-              style={{ width: widthOf(t, rec ? rec.at : 0, now) }}
-            />
+            {showBar ? (
+              <div
+                className="tip-bar"
+                aria-hidden="true"
+                style={{ width: widthOf(t, rec ? rec.at : 0, now) }}
+              />
+            ) : null}
           </div>
         );
       })}

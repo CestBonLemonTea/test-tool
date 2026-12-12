@@ -53,8 +53,28 @@ function publicSettings(settings) {
     // 特效密度（v0.88.0）：归一收口在这里 —— 脏值 / 越界值一律回落 100，
     // 界面拿到的永远是个 30~200 的整数（滑杆不用自己再夹一次）
     weatherFxDensity: resolveWeatherDensity(settings.weatherFxDensity),
+    /*
+     * 提示条（v0.90.0）：停留时长按**秒**存（界面滑杆就是 3~20 秒），
+     * 归一收口在这里 —— 脏值（没存过 / 手改过的 state / "12" 这种字符串）回落 8，
+     * 越界夹进 3~20，保证前端拿到的永远是个可以直接显示的整数秒。
+     * 换算成毫秒只在前端喂 tip.ts 那一处做（tipDurationSeconds * 1000）。
+     */
+    tipDurationSeconds: resolveTipSeconds(settings.tipDurationSeconds),
+    // 只有明确的 false 才算关；缺键 / "false" 字符串 / 脏值都按开（老配置没这个键 = 保持老观感）
+    tipShowBar: settings.tipShowBar !== false && settings.tipShowBar !== 'false',
     hasPin: !!settings.pin
   };
+}
+
+/** 提示停留时长（秒，3~20）：脏值回落 8，和 DEFAULT_SETTINGS / 前端 normalizeTipPrefs 对齐 */
+const TIP_SECONDS_MIN = 3;
+const TIP_SECONDS_MAX = 20;
+const TIP_SECONDS_DEFAULT = 8;
+
+function resolveTipSeconds(raw) {
+  const n = Math.round(Number(raw));
+  if (!isFinite(n) || n <= 0) return TIP_SECONDS_DEFAULT;
+  return Math.max(TIP_SECONDS_MIN, Math.min(TIP_SECONDS_MAX, n));
 }
 
 /**

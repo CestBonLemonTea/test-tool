@@ -697,6 +697,9 @@ export function installMockIfNeeded() {
     weatherFx: 'none',
     // 特效密度（v0.88.0）：100 = 老观感；预览里调到 200 能直接看到更密的雪
     weatherFxDensity: 100,
+    // 提示条（v0.90.0）：停留时长按秒存，默认 8 秒；倒计时绿条默认开
+    tipDurationSeconds: 8,
+    tipShowBar: true,
     bgImage: '',
     bgOpacity: 85,
     bgTextMode: 'auto',
@@ -1034,6 +1037,9 @@ const mockRunDirs: string[] = [];
         weatherFx: settings.weatherFx,
         // 同理：密度漏了的表现是「滑杆拖到 200、粒子数一点没变」
         weatherFxDensity: settings.weatherFxDensity,
+        // 提示条（v0.90.0）：这两个键漏了的表现是「预览里拖了停留时长 / 关了绿条，一点反应都没有」
+        tipDurationSeconds: settings.tipDurationSeconds,
+        tipShowBar: settings.tipShowBar,
         bgImage: settings.bgImage,
         bgOpacity: settings.bgOpacity,
         bgTextMode: settings.bgTextMode,
@@ -1079,6 +1085,14 @@ const mockRunDirs: string[] = [];
        */
       const n = Math.floor(Number(settings.backupKeep));
       settings.backupKeep = isFinite(n) && n > 0 ? Math.max(1, Math.min(100, n)) : 10;
+      /*
+       * 提示停留时长同理（v0.90.0）：真机的 settings:set 之后由 publicSettings 的
+       * resolveTipSeconds 收成 3~20 的整数秒，预览也得一样收 ——
+       * 否则「预览里能拖到 0 秒、真机上被悄悄纠正」这种差异最难查。
+       */
+      const tipSeconds = Math.round(Number(settings.tipDurationSeconds));
+      settings.tipDurationSeconds =
+        isFinite(tipSeconds) && tipSeconds > 0 ? Math.max(3, Math.min(20, tipSeconds)) : 8;
       return { ...settings };
     },
     /**

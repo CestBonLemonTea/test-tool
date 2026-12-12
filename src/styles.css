@@ -6086,7 +6086,21 @@ body {
 .tip-stack {
   position: fixed;
   right: 16px;
+  /* 兜底值（不支持 calc 的场景 / 老断言盯着这一行）；下面那行才是真正生效的 */
   bottom: 16px;
+  /*
+   * 让开底部 26px 的状态栏（.pg-status：「本周新增 / 上次同步」就在那里）。
+   * 原来是 bottom:16px，最后一条卡片正好压在那行字上 ——
+   * 用户看到的就是「提示一弹出来，状态栏的字就被盖住了」。
+   *
+   * 三段加起来才是真正要的高度（实测过，别只看 26px）：
+   *   26px            .pg-status 自身高度（flex: 0 0 26px）
+   *   var(--sp-3)     .main 的 padding-bottom（12px）—— 状态栏并没贴着窗口底边，
+   *                   实测状态栏顶边距窗口底 37px，只让 34px 会压上去 3px
+   *   var(--sp-2)     卡片和状态栏之间留 8px 呼吸
+   * 合计 46px，实测间距 9px（preview 1280×720 下量的）。
+   */
+  bottom: calc(26px + var(--sp-3) + var(--sp-2));
   z-index: 1050;
   width: min(420px, calc(100vw - 32px));
   display: flex;
@@ -6192,6 +6206,22 @@ body {
   background: linear-gradient(90deg, var(--success), var(--success-light));
   transition: width 0.1s linear;
   border-radius: 0 2px 2px 0;
+}
+
+/*
+ * 两个修饰类（v0.90.0，全局 toast 统一到 TipBar 之后加的）：
+ *   --light  轻提示只有一行字（没有 .tip-detail），上下内边距收一收，
+ *            否则一行字下面会空出给说明文字留的那块高度
+ *   --nobar  设置里关掉了倒计时条：底部原本留 12px 是给 4px 绿条让位的，收回到 10px
+ * 两者可以同时存在，所以 --light 写在后面（同优先级时后写的赢，最终 8px）。
+ */
+.tip-card--nobar {
+  padding-bottom: 10px;
+}
+
+.tip-card--light {
+  padding-top: 8px;
+  padding-bottom: 8px;
 }
 
 /* ---- 四档配色：只换底色 / 边线 / 文字色 / 徽标色，结构完全一样 ---- */

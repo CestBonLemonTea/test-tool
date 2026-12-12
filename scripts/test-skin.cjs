@@ -360,8 +360,7 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check('减少动态效果时保留淡入（不是彻底不动）', /prefers-reduced-motion[\s\S]{0,160}?animation:\s*detail-fade/.test(cssCode), 'reduced-motion kills all motion');
   check('有 detail-fade 关键帧（只动透明度）', /@keyframes\s+detail-fade/.test(cssCode), 'no fade keyframes');
 
-  const collectionSrc = read('src', 'components', 'CollectionPage.tsx');
-  check('详情按记录 id 作 key（换记录才重放动画）', /className="collection-detail-body"\s+key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no key');
+  const collectionSrc = read('src', 'components', 'CollectionPage.tsx');  check('详情按记录 id 作 key（换记录才重放动画）', /className="collection-detail-body"\s+key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no key');
   check('空态也有 key（空 → 有记录时同样走动画）', /'empty'/.test(collectionSrc), 'no empty key');
 }
 
@@ -372,6 +371,41 @@ check('PageShell 不读写设置库（折叠状态不落库）', !/window\.api|s
 check('折叠按钮挂在条右端（.pg-fold）', /className="pg-fold"/.test(shellSrc), 'no fold button');
 check('折叠后挂 .pg--folded 类', /pg--folded/.test(shellSrc), 'no folded class');
 check('顶部条是 .pg-surface 的第一个子元素（渐变被卡片圆角裁住）', /<section className="pg-surface">[\s\S]{0,80}<header className="pg-head">/.test(shellSrc), 'head not inside surface');
+
+/* ============================================================
+ * 12. 提示设置（v0.90.0）：停留时长 + 显示倒计时条
+ *
+ * 这两个键必须**四处**都有，少一处就是「设置了没反应」：
+ *   ① ipc-settings.js 的 allowed 白名单（漏了 = 根本存不进去）
+ *   ② main.js 的 DEFAULT_SETTINGS（漏了 = 新装机器读不到默认值）
+ *   ③ shared-helpers.js 的 publicSettings 归一（漏了 = 脏值原样送到界面）
+ *   ④ mockApi 的默认值 + init 回执（漏了 = 浏览器预览里改了没反应，踩坑 #100）
+ * ============================================================ */
+const ipcSettingsSrc = read('electron', 'ipc', 'ipc-settings.js');
+const helpersSrc = read('electron', 'shared-helpers.js');
+const mockSrc = read('src', 'mockApi.ts');
+
+check('① allowed 含 tipDurationSeconds', /'tipDurationSeconds'/.test(ipcSettingsSrc), 'not allowed');
+check('① allowed 含 tipShowBar', /'tipShowBar'/.test(ipcSettingsSrc), 'not allowed');
+check('② DEFAULT_SETTINGS 有 tipDurationSeconds: 8', /tipDurationSeconds:\s*8/.test(mainSrc), 'no default');
+check('② DEFAULT_SETTINGS 有 tipShowBar: true', /tipShowBar:\s*true/.test(mainSrc), 'no default');
+check('③ publicSettings 归一 tipDurationSeconds（夹 3~20 秒）', /tipDurationSeconds:\s*resolveTipSeconds\(settings\.tipDurationSeconds\)/.test(helpersSrc), 'not normalized');
+check('③ 归一函数把脏值回落 8', /TIP_SECONDS_DEFAULT = 8/.test(helpersSrc) && /!isFinite\(n\)\s*\|\|\s*n <= 0\)\s*return TIP_SECONDS_DEFAULT/.test(helpersSrc), 'no fallback');
+check('③ publicSettings 归一 tipShowBar', /tipShowBar:\s*settings\.tipShowBar !== false/.test(helpersSrc), 'not normalized');
+check('④ mockApi 默认值有这两个键', /tipDurationSeconds:\s*8/.test(mockSrc) && /tipShowBar:\s*true/.test(mockSrc), 'mock defaults missing');
+check(
+  '④ mockApi init 回执带上这两个键（漏了就是「预览里改了没反应」）',
+  /tipDurationSeconds:\s*settings\.tipDurationSeconds/.test(mockSrc) && /tipShowBar:\s*settings\.tipShowBar/.test(mockSrc),
+  'mock init receipt missing'
+);
+/* 界面：滑杆是原生 range（不引 rc-slider），两条都静默保存 */
+check('SkinCard 有「提示停留时长」滑杆（原生 range，3~20 秒）', /提示停留时长/.test(skinSrc) && /type="range"/.test(skinSrc), 'no range');
+check('SkinCard 用 tip.ts 的 3~20 秒常量（不写死数字）', /TIP_DURATION_MIN_MS/.test(skinCode) && /TIP_DURATION_MAX_MS/.test(skinCode), 'hardcoded bounds');
+check('SkinCard 有「显示倒计时条」开关', /显示倒计时条/.test(skinSrc) && /<Switch/.test(skinCode), 'no switch');
+check('停留时长静默保存（第二个参数 true，不刷 toast）', /\{ tipDurationSeconds: draft \}, true/.test(skinSrc), 'not silent');
+check('倒计时条开关静默保存', /\{ tipShowBar: v \}, true/.test(skinSrc), 'not silent');
+check('滑杆防抖 400ms（不每次 onChange 都存）', /setTimeout\([\s\S]{0,200}?400\)/.test(skinSrc), 'no debounce');
+check('松手 / 失焦立即 flush', /onPointerUp=\{[a-zA-Z]+\.flush\}/.test(skinCode) && /onBlur=\{[a-zA-Z]+\.flush\}/.test(skinCode), 'no flush');
 
 const failed = results.filter((r) => !r.ok);
 console.log('===== 皮肤收口测试（主题色 5 选 1 + 观感复兴） =====');

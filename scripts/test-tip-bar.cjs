@@ -264,6 +264,215 @@ check('正数 durationMs 原样保留', getTips()[0].durationMs === 5000, getTip
   check('App 引入 TipBarHost', /import TipBarHost from '\.\/components\/TipBar'/.test(app), 'no import');
   check('App 渲染 <TipBarHost /> 一次', (app.match(/<TipBarHost \/>/g) || []).length === 1, 'render count != 1');
 
+  /* ============================================================
+   * 14. 偏好：停留时长 + 要不要画绿条（v0.90.0）
+   *
+   * 为什么这两条必须单测：设置项写错的代价不是报错，而是「设置了没反应」或者
+   * 更糟 —— 「关掉进度条，提示全赖着不走」（用户最容易把两件事绑一起）。
+   * ============================================================ */
+  const {
+    normalizeTipPrefs,
+    setTipPrefs,
+    getTipPrefs,
+    subscribeTipPrefs,
+    TIP_DURATION_MIN_MS,
+    TIP_DURATION_MAX_MS
+  } = tipMod.exports;
+  const tipSrc = read('src/tip.ts');
+  const msgSrc = read('src/msg.ts');
+
+  check('导出 normalizeTipPrefs', typeof normalizeTipPrefs === 'function', typeof normalizeTipPrefs);
+  check('导出 setTipPrefs', typeof setTipPrefs === 'function', typeof setTipPrefs);
+  check('导出 getTipPrefs', typeof getTipPrefs === 'function', typeof getTipPrefs);
+  check('导出 subscribeTipPrefs（TipBar 靠 useSyncExternalStore 订阅它）', typeof subscribeTipPrefs === 'function', typeof subscribeTipPrefs);
+  check('偏好下限是 3000ms（与设置页滑杆 3 秒对齐）', TIP_DURATION_MIN_MS === 3000, TIP_DURATION_MIN_MS);
+  check('偏好上限是 20000ms（与设置页滑杆 20 秒对齐）', TIP_DURATION_MAX_MS === 20000, TIP_DURATION_MAX_MS);
+  check(
+    '默认偏好是 8000ms / 画绿条（老观感）',
+    (() => {
+      const p = normalizeTipPrefs(undefined);
+      return p.durationMs === 8000 && p.showBar === true;
+    })(),
+    JSON.stringify(normalizeTipPrefs(undefined))
+  );
+  check('脏时长（200ms）夹到下限 3000', normalizeTipPrefs({ durationMs: 200 }).durationMs === 3000, normalizeTipPrefs({ durationMs: 200 }).durationMs);
+  check('超长时长（99 秒）夹到上限 20000', normalizeTipPrefs({ durationMs: 99000 }).durationMs === 20000, normalizeTipPrefs({ durationMs: 99000 }).durationMs);
+  check(
+    '设置里的 0 / NaN / 字符串脏值一律回落 8000（设置项的 0 不是「常驻」）',
+    normalizeTipPrefs({ durationMs: 0 }).durationMs === 8000 &&
+      normalizeTipPrefs({ durationMs: NaN }).durationMs === 8000 &&
+      normalizeTipPrefs({ durationMs: 'abc' }).durationMs === 8000,
+    JSON.stringify([normalizeTipPrefs({ durationMs: 0 }), normalizeTipPrefs({ durationMs: NaN })])
+  );
+  check('showBar:false 原样保留', normalizeTipPrefs({ showBar: false }).showBar === false, normalizeTipPrefs({ showBar: false }).showBar);
+  check(
+    'showBar 只有「布尔 false」才算关（"false" 字符串 / 缺键都按开）',
+    normalizeTipPrefs({ showBar: 'false' }).showBar === true && normalizeTipPrefs({}).showBar === true,
+    JSON.stringify(normalizeTipPrefs({ showBar: 'false' }))
+  );
+
+  // 偏好 → showTip 的生效时长
+  dismissTip();
+  setTipPrefs({ durationMs: 12000, showBar: true });
+  check('getTipPrefs 回读刚设的值', getTipPrefs().durationMs === 12000 && getTipPrefs().showBar === true, JSON.stringify(getTipPrefs()));
+  showTip({ content: '没给时长' });
+  check('showTip 未指定 durationMs 时用偏好值', getTips()[0].durationMs === 12000, getTips()[0].durationMs);
+  dismissTip();
+  showTip({ content: '显式 0', durationMs: 0 });
+  check('偏好再大也压不住「durationMs:0 = 不自动消失」这条老契约', getTips()[0].durationMs === 0, getTips()[0].durationMs);
+  dismissTip();
+  showTip({ content: '进度模式', progress: 10 });
+  check('偏好不影响「只给 progress = 不自动收」', getTips()[0].durationMs === 0, getTips()[0].durationMs);
+  dismissTip();
+
+  // 偏好通知：TipBar 的 useSyncExternalStore 靠它重渲染
+  check('无变更时偏好快照引用不变（useSyncExternalStore 的前提）', getTipPrefs() === getTipPrefs(), 'new reference');
+  let prefCalls = 0;
+  const unsubPref = subscribeTipPrefs(() => {
+    prefCalls += 1;
+  });
+  setTipPrefs({ durationMs: 9000, showBar: true });
+  check('setTipPrefs 变更会通知订阅者', prefCalls === 1, prefCalls);
+  setTipPrefs({ durationMs: 9000, showBar: true });
+  check('值没变不通知（免得 App 每次重渲染都重画整条栈）', prefCalls === 1, prefCalls);
+  unsubPref();
+  setTipPrefs({ durationMs: 8000, showBar: true });
+  check('退订后不再收到通知', prefCalls === 1, prefCalls);
+
+  /* ---- 关掉绿条 ≠ 关掉自动消失（这一条必须真跑一遍定时器） ---- */
+  dismissTip();
+  setTipPrefs({ durationMs: 3000, showBar: false });
+  showTip({ content: '关了绿条也自己走', durationMs: 40 });
+  await sleep(90);
+  check('showBar:false 时提示到点照样自动移除（关绿条 ≠ 关自动消失）', getTips().length === 0, getTips().length);
+  setTipPrefs({ durationMs: 8000, showBar: true });
+
+  /* ---- 源码接线：TipBar 只按偏好决定「画不画」，不动定时器 ---- */
+  check(
+    'TipBar 订阅偏好（useSyncExternalStore + subscribeTipPrefs/getTipPrefs）',
+    /useSyncExternalStore\(subscribeTipPrefs,\s*getTipPrefs/.test(bar),
+    'prefs not subscribed'
+  );
+  check(
+    'showBar 为 false 时 .tip-bar 整条 DOM 都不渲染（不是 width:0 留个空元素）',
+    /\{showBar \? \([\s\S]{0,120}?className="tip-bar"/.test(bar),
+    'bar not conditional'
+  );
+  check('没绿条要画时不再每 100ms 叫醒渲染', /ticking = showBar &&/.test(bar), 'ticker not gated by showBar');
+  check('轻提示专用类（一行字不空一块）', /tip-card--light/.test(bar) && /\.tip-card--light\s*\{/.test(css), 'no light class');
+  check('关绿条时底部不留 12px 空位', /tip-card--nobar/.test(bar) && /\.tip-card--nobar\s*\{[^}]*padding-bottom:\s*10px/.test(css), 'no nobar class');
+
+  /* ---- 位置：让开底部 26px 的状态栏 ---- */
+  /*
+   * 不只比对字符串，真算一遍像素：
+   * 只写 calc(26px + 8px) 是**不够**的 —— .pg-status 并没有贴着窗口底边，
+   * .main 还有 12px 的 padding-bottom，实测 34px 会压上去 3px（preview 720px 高量的）。
+   */
+  const stackRule = (css.match(/\.tip-stack\s*\{[^}]*\}/) || [''])[0];
+  const bottomCalc = (/bottom:\s*calc\((.+?)\);/.exec(stackRule) || ['', ''])[1];
+  const SP_TOKENS = { '--sp-1': 4, '--sp-2': 8, '--sp-3': 12, '--sp-4': 16, '--sp-5': 20, '--sp-6': 24 };
+  const resolvePx = (expr) => {
+    let sum = 0;
+    for (const raw of String(expr).split('+')) {
+      const part = raw.trim();
+      const tok = /^var\((--sp-\d)\)$/.exec(part);
+      if (tok && SP_TOKENS[tok[1]] !== undefined) {
+        sum += SP_TOKENS[tok[1]];
+        continue;
+      }
+      const px = /^(\d+)px$/.exec(part);
+      if (!px) return NaN;
+      sum += Number(px[1]);
+    }
+    return sum;
+  };
+  const stackBottomPx = resolvePx(bottomCalc);
+  check('tip 栈底部让开状态栏：26px 状态栏 + 8px 留白 + .main 下边距（≥34px）', stackBottomPx >= 26 + 8, bottomCalc + ' -> ' + stackBottomPx + 'px');
+  check('让开的高度里点名了 26px 的 .pg-status', /26px/.test(bottomCalc), bottomCalc);
+
+  /* ---- 全局 toast 统一到 TipBar ---- */
+  check('toast() 内部走 showTip', /export function toast\([\s\S]{0,400}?showTip\(\{/.test(msgSrc), 'not showTip');
+  check(
+    'msg.ts 里不再有 antd message 的 open / holder',
+    !/\.open\(/.test(msgSrc) && !/holder/.test(msgSrc) && !/bindMessage/.test(msgSrc),
+    'antd message still wired'
+  );
+  check('toast 带 light:true 标记（轻提示只有一行字）', /light:\s*true/.test(msgSrc), 'no light flag');
+  check(
+    '停留时长 = max(1200, min(按字数算的毫秒, 设置上限))',
+    /export const TOAST_MIN_MS = 1200;/.test(msgSrc) && /Math\.max\(TOAST_MIN_MS,\s*Math\.min\(/.test(msgSrc),
+    'clamp missing'
+  );
+  check('时长上限来自 getTipPrefs（不是写死 8 秒）', /getTipPrefs\(\)\.durationMs/.test(msgSrc), 'cap not from prefs');
+
+  /* ---- toast 的时长行为：真跑 msg.ts（tip 用上面同一份模块实例） ---- */
+  const msgOut = esbuild.transformSync(msgSrc, { loader: 'ts', format: 'cjs' });
+  const msgMod = { exports: {} };
+  const fakeRequire = (id) => (id === './tip' ? tipMod.exports : require(id));
+  new Function('module', 'exports', 'require', msgOut.code)(msgMod, msgMod.exports, fakeRequire);
+  const { toast, toastDurationMs, toastDuration } = msgMod.exports;
+
+  setTipPrefs({ durationMs: 8000, showBar: true });
+  dismissTip();
+  toast('已保存');
+  const shortTip = getTips()[0];
+  check('「已保存」这种短提示按字数只停 1.8 秒（不跟着设置变成 8 秒）', shortTip.durationMs === 1800, shortTip.durationMs);
+  check('toast 传给 TipBar 的内容原样保留', shortTip.content === '已保存', shortTip.content);
+  check('toast 带 light 标记', shortTip.light === true, String(shortTip.light));
+  check('toast 的 type 落到卡片配色上（默认 success）', shortTip.type === 'success', shortTip.type);
+
+  dismissTip();
+  toast('失败', 'error');
+  check('错误类走同一套时长规则（不特殊对待）', getTips()[0].durationMs === 1800 && getTips()[0].type === 'error', JSON.stringify(getTips()[0]));
+
+  check('设置把上限压低时长提示跟着变短', toastDurationMs('x'.repeat(300), 4000) === 4000, toastDurationMs('x'.repeat(300), 4000));
+  check('设置调大也不会把短提示拖长', toastDurationMs('已复制', 15000) === 1800, toastDurationMs('已复制', 15000));
+  check('下限 1200ms 兜底（上限比它更小时）', toastDurationMs('x'.repeat(300), 700) === 1200, toastDurationMs('x'.repeat(300), 700));
+  check('按字数伸缩的老规则还在（长提示最长 6 秒）', toastDuration('x'.repeat(300)) === 6 && toastDuration('short') === 1.8, toastDuration('x'.repeat(300)));
+  dismissTip();
+
+  /* ---- App 启动/变更时把设置喂给 tip store ---- */
+  check(
+    'App 把 tipDurationSeconds / tipShowBar 灌进 setTipPrefs',
+    /setTipPrefs\(\{/.test(app) && /tipDurationSeconds/.test(app) && /tipShowBar/.test(app),
+    'prefs not fed'
+  );
+  check('msg.ts 不再 import antd（bindMessage 死代码已删）', !/from 'antd'/.test(msgSrc) && !/require\('antd'\)/.test(msgSrc), 'antd import left');
+
+  /*
+   * 全站只有一个提示出口（v0.90.0）。
+   *
+   * 统一到 TipBar 之后，antd 的**静态** message API 就是第二个出口 —— 它固定弹在顶部居中，
+   * 且不受「提示位置 / 停留时长 / 去掉绿条」这些设置管辖。这两处漏网是靠人肉扫出来的
+   * （src/features/env/siteFields.tsx），所以把它钉成断言：src 里出现 message.xxx( 就红。
+   *
+   * 注意只查静态 API：`message` 作 prop 名 / 数据字段（AiAccessCard、AllureArchive 都有）
+   * 是合法的，不能误伤。
+   */
+  {
+    const walk = (dir, out) => {
+      for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, e.name);
+        if (e.isDirectory()) walk(full, out);
+        else if (/\.tsx?$/.test(e.name)) out.push(full);
+      }
+      return out;
+    };
+    const files = walk(path.join(__dirname, '..', 'src'), []);
+    const offenders = [];
+    for (const f of files) {
+      const src = fs.readFileSync(f, 'utf8');
+      // 去掉注释再查，免得「注释里写了 message.error」被误判
+      const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+      if (/\bmessage\.(error|success|warning|info|open|loading|destroy)\s*\(/.test(code)) {
+        offenders.push(path.relative(path.join(__dirname, '..'), f).replace(/\\/g, '/'));
+      }
+      if (/\buseMessage\s*\(/.test(code)) offenders.push(path.relative(path.join(__dirname, '..'), f).replace(/\\/g, '/'));
+    }
+    check('src 里没有第二个提示出口（antd 静态 message / useMessage）', offenders.length === 0, offenders);
+    check('扫描面不是空的（否则上一条是假绿）', files.length > 80, files.length);
+  }
+
   /* ---------- 汇总（run-unit 按 "X/Y passed" 判分，别改成中文） ---------- */
   const failed = results.filter((r) => !r.ok);
   console.log('===== 通用提示条（TipBar）测试 =====');

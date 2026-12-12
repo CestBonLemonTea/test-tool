@@ -2,12 +2,12 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { App as AntApp, ConfigProvider } from 'antd';
 import zhCN from 'antd/locale/zh_CN';
 import api from './api';
-import { bindMessage } from './msg';
 import Sidebar from './components/Sidebar';
 import LockScreen, { type UnlockResult } from './components/LockScreen';
 import ErrorBoundary from './components/feedback/ErrorBoundary';
 import WeatherLayer from './components/WeatherLayer';
 import TipBarHost from './components/TipBar';
+import { setTipPrefs } from './tip';
 import CollectionPage from './components/CollectionPage';
 import StateEmpty from './components/states/StateEmpty';
 import BootLoading from './components/states/BootLoading';
@@ -191,20 +191,6 @@ function useSkin(settings: any) {
 }
 
 /**
- * 把 antd 的 message 实例接到全局（msg.ts 里 callMessage 用）。
- *
- * useApp 必须在 <AntApp> 内部调用，所以单独抽出来挂一个空组件；
- * 它自己不留 DOM，只做接线。
- */
-function MessageBridge() {
-  const { message } = AntApp.useApp();
-  useEffect(() => {
-    bindMessage(message);
-  }, [message]);
-  return null;
-}
-
-/**
  * 应用根节点：只负责「主题色 → antd 主题」这一层。
  *
  * ConfigProvider / AntApp 为什么放在这里而不在 main.tsx：
@@ -212,11 +198,31 @@ function MessageBridge() {
  *   静态常量，切主题后 antd 组件永远停在紫色（本次修的 bug 就是这么来的）。
  *   挪进来之后 CSS 变量和 antd token 用的是同一份颜色，单一数据源。
  *   页面主体交给 AppBody，它的状态和渲染逻辑完全不用知道主题层的存在。
+ *
+ * v0.90.0 起这里不再有 MessageBridge：全局 toast 已经改走右下角的 TipBar
+ * （src/msg.ts → src/tip.ts），antd 的 message 实例没有调用方了，
+ * 留着那条接线只会让人以为「toast 还是 antd 弹的」。
  */
 export default function App() {
   const [boot, setBoot] = useState<any>(null);
   // 应用皮肤（只主题色）：CSS 变量 + antd token 都从这一个返回值取色
   const skin = useSkin(boot && boot.settings);
+  /**
+   * 提示偏好（设置 → 外观 → 提示）：停留时长（秒）→ 毫秒，以及倒计时条开关。
+   *
+   * 为什么要在这里喂一次，而不是让 TipBar 自己去读设置：
+   *   tip.ts 是模块级纯数据 store，拿不到组件树里的 boot；页面调的 showTip()
+   *   在「没指定时长」时要用用户设置的值，只能在启动/变更时推给它。
+   * 为什么放在 App 而不是 SettingsPage：设置页卸载之后提示还在弹，
+   *   偏好得跟着这个进程活着 —— 跟皮肤注入 --primary 是同一类活。
+   * boot.settings 会在设置保存后由 onChanged 重新拉一遍（api.init），所以这里也就是「变更后同步」。
+   */
+  const tipSeconds = boot && boot.settings ? Number(boot.settings.tipDurationSeconds) : 0;
+  const tipShowBar = !(boot && boot.settings && boot.settings.tipShowBar === false);
+  useEffect(() => {
+    // 0 / NaN 交给 normalizeTipPrefs 回落默认 8 秒，这里不重复判一遍
+    setTipPrefs({ durationMs: tipSeconds > 0 ? tipSeconds * 1000 : 0, showBar: tipShowBar });
+  }, [tipSeconds, tipShowBar]);
   /**
    * antd 主题：跟着主题色现算。
    *
@@ -231,15 +237,7 @@ export default function App() {
 
   return (
     <ConfigProvider locale={zhCN} theme={antdTheme}>
-      {/*
-        top: 56 是因为页头多了一条**吸顶**的环境条（v0.81.1）。
-        antd 的 message 默认贴顶居中，会正好压在环境条上 ——
-        切环境时弹的那句「当前环境：xxx」把用户刚点的开关挡住，纯属自己遮自己。
-        56px ≈ 16px 页边距 + 40px 环境条，落在它正下方。
-      */}
-      <AntApp message={{ top: 56 }}>
-        {/* message 接线必须挂在 AntApp 内部 */}
-        <MessageBridge />
+      <AntApp>
         <AppBody boot={boot} setBoot={setBoot} skin={skin} />
       </AntApp>
     </ConfigProvider>
@@ -654,7 +652,9 @@ function AppBody({
       />
       {/*
         通用提示条（src/tip.ts + src/components/TipBar.tsx）：全应用挂一次。
-        position: fixed + z-index 900，压在 antd 弹窗 / 抽屉（1000+）之下，不挡 Modal。
+        position: fixed + z-index 1050（压过 Modal / Drawer / antd message），位于右下角、
+        并让开底部 26px 的状态栏（见 styles.css 的 .tip-stack）。
+        v0.90.0 起全局 toast 也走这里，所以它是**全站唯一的提示出口**。
         挂在 .app 里的理由是「跟页面同一棵 React 树」—— 主题变量、错误边界都在，
         但它自己不吃布局（fixed 脱离文档流），所以放这儿不会挤动侧栏。
       */}

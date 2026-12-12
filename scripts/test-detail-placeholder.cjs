@@ -285,6 +285,14 @@ const codegenHandoff = loadHandoff();
  */
 const envSiteFields = realModule(path.join(ROOT, 'src', 'features', 'env', 'siteFields.tsx'));
 
+/*
+ * v0.90.0：siteFields 增加了两条提示（「这段里没认出变量」/「导入 N 个变量」），走 src/msg.ts。
+ * 本套件只验字段占位符，不需要真的弹提示；登记一个空壳，别把真的 tip store 拖进来
+ * （真 store 会挂定时器，跑起来还会在别处留下未清理的 timer）。
+ * 纯逻辑模块才用 realModule()，这里刻意用桩。
+ */
+REAL_MODULES[pathKey(path.join(ROOT, 'src', 'msg.ts'))] = () => ({ __esModule: true, toast: () => {} });
+
 /** PageElementsEditor：要它真的 parseElements / normalizeMode，不自己再写一份解析 */
 let editor;
 try {

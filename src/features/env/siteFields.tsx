@@ -1,7 +1,8 @@
 import React, { useMemo, useState } from 'react';
-import { Input, Button, Checkbox, Tooltip, Modal, message } from 'antd';
+import { Input, Button, Checkbox, Tooltip, Modal } from 'antd';
 import { PlusOutlined, DeleteOutlined, ImportOutlined } from '@ant-design/icons';
 import { parseKeyValueText } from '../../../shared/envResolve';
+import { toast } from '../../msg';
 
 /**
  * 「网站管理」记录上的两个环境字段（v0.81.0）的**渲染**部分：
@@ -182,7 +183,7 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
   const importPaste = () => {
     const parsed = parseKeyValueText(pasteText);
     if (!parsed.length) {
-      message.error('这段里没认出变量：一行一个 KEY=VALUE，# 开头的行会被跳过');
+      toast('这段里没认出变量：一行一个 KEY=VALUE，# 开头的行会被跳过', 'error');
       return;
     }
     const taken = new Set(rows.map((r) => r.key));
@@ -199,7 +200,7 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
     if (added.length) update(rows.concat(added));
     setPasteOpen(false);
     setPasteText('');
-    message.success(
+    toast(
       skipped ? '导入 ' + added.length + ' 个变量，跳过 ' + skipped + ' 个重名' : '导入 ' + added.length + ' 个变量'
     );
   };
