@@ -157,71 +157,76 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     check('进度回调受轮次号保护（晚到的进度不许改界面）', (settingsSrc.match(/downloadSeq\.current !== seq/g) || []).length >= 3, 'no seq guard');
   }
 
-  /* ---------- 9. 「先退出，再装」（v0.88.1 引入，v0.89.1 改批处理 + 启动握手）----------
+  /* ---------- 9. 「先退出，再装」（v0.88.1 起，v0.89.4 定稿）----------
    *
-   * 两轮真实反馈拼出来的：
-   *    v0.88.1 之前：安装器先起、进程还在 → 安装包自己弹「平台还在运行」；
-   *    v0.88.1 之后：点了「退出并安装」，**程序退了但安装器没起来** ——
-   *      spawn('powershell.exe', …) 失败只发 'error' 事件，没监听就是「静默成功」。
+   * 三轮真实反馈拼出来的，别把结论推翻：
+   *   ① `shell.openPath` + 延时退出  → 安装器先起、进程还在 → 安装包弹「平台还在运行」；
+   *   ② `powershell -Command Wait-Process` → spawn 失败只发 error，没监听 = 静默成功 → 「只退不装」；
+   *   ③ 批处理 + `tasklist | find` → tasklist 在 detached 隐藏控制台里卡死；
+   *   ④ 自己的 Node（process.execPath + ELECTRON_RUN_AS_NODE）当等待器 →
+   *      等到了、也拉起了，但**安装包依旧弹「平台还在运行」**：
+   *      NSIS 的判断是按路径（Get-CimInstance ... $_.Path.StartsWith('$INSTDIR')），
+   *      而那个等待器就是 $INSTDIR\test-tool.exe，等于自己举报自己。
    *
-   * 现在：批处理 + 环境变量传参 + **启动握手**（批处理先写一行日志，主进程等它出现
-   * 才认为 helper 起来了；起不来就退回立刻拉起安装包）。
-   *
-   * 这一节除了读源码，还有一段**真跑**：用一个睡着的 node 进程假装「我们自己」，
-   * 让批处理真的等它退出、再启动一个只会写标记文件的假安装器。机制对不对，跑一遍就知道。
+   * 定稿：**cmd 当载体**（在 System32，路径不命中）+ 循环里用 PowerShell 查存活（cmd 的子进程）。
+   * 本节除了读源码，还有两段**真跑**：机制本身、以及「父进程退出后等待器还活着」。
    */
   {
     const fs = require('fs');
     const os = require('os');
     const path = require('path');
     const { spawn } = require('child_process');
-    const { buildWaiterScript } = require('../electron/updater.js');
+    const { buildWaiterBatch } = require('../electron/updater.js');
 
-    const waiter = buildWaiterScript('C:\\Users\\me\\AppData\\Local\\Temp\\test-tool-update\\test-tool-Setup-1.2.3-x64.exe');
-    check('等待器是 JS（自己的 Node 跑，不用 PowerShell / 不吃执行策略）', /'use strict'/.test(waiter) && /process\.kill/.test(waiter), waiter.slice(0, 120));
-    check('参数走环境变量（不把中文路径拼进命令行）', /TT_WAIT_TARGET/.test(waiter) && /TT_WAIT_PID/.test(waiter) && /TT_WAIT_LOG/.test(waiter), 'no env');
-    check('存活判断用 process.kill(pid, 0)（不用 tasklist —— 它会在隐藏控制台里卡死）', /process\.kill\(p, 0\)/.test(waiter) && !/tasklist/.test(waiter), 'tasklist back');
-    check('EPERM 也算活着（无权限杀不等于进程没了）', /EPERM/.test(waiter), 'no EPERM');
-    check('先写日志再干活（握手依据）', waiter.indexOf('waiter started') < waiter.indexOf('pid gone'), waiter.slice(0, 400));
-    check('有超时兜底（不会永远等下去）', /120000/.test(waiter) && /timeout waiting/.test(waiter), 'no timeout');
-    check('拉起安装包时清掉 ELECTRON_RUN_AS_NODE（否则 exe 会被当成 node 跑）', /delete env\.ELECTRON_RUN_AS_NODE/.test(waiter), 'env leak');
-    check('等待器源码里没有 CRLF 之外的非 ASCII 依赖（内容本身可以是中文，但只出现在注释里）', /'use strict'/.test(waiter), 'bad shape');
+    const batch = buildWaiterBatch('C:\\Users\\me\\AppData\\Local\\Temp\\test-tool-update\\test-tool-Setup-1.2.3-x64.exe');
+    check('等待器用 PowerShell 查进程存活', /powershell -NoProfile[\s\S]{0,200}?Get-Process -Id %TT_WAIT_PID%/.test(batch), batch.slice(0, 240));
+    check('**不许用 tasklist**（它在 detached 隐藏控制台里会卡死）', !/tasklist/.test(batch), 'tasklist came back');
+    check('批处理是纯 ASCII（按 ascii 写盘，中文路径走环境变量）', /^[\x09\x0a\x0d\x20-\x7e]*$/.test(batch), 'non-ascii');
+    check('参数走环境变量（不把中文路径拼进命令行）', /%TT_WAIT_TARGET%/.test(batch) && /%TT_WAIT_LOG%/.test(batch), 'no env');
+    check('先写日志再干活（握手依据）', batch.indexOf('waiter start') < batch.indexOf(':wait'), batch);
+    check('最后才 start 安装包', /start "" "%TT_WAIT_TARGET%"/.test(batch), batch);
+    check('有轮询上限（不会永远等下去）', /polls% gtr 240/.test(batch), 'no cap');
+    check('留了测试钩子 TT_WAIT_NOOP（生产不设，测试里不能真弹安装包）', /TT_WAIT_NOOP/.test(batch), 'no noop hook');
 
     const updaterSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'updater.js'), 'utf8');
+    const launchBlock = updaterSrc.slice(updaterSrc.indexOf('function launchWhenExited'), updaterSrc.indexOf('async function install'));
+    check(
+      '**等待器不是安装目录里的 exe**（用 ComSpec/cmd，别用 process.execPath —— NSIS 按路径判「在运行」）',
+      /spawn\(process\.env\.ComSpec \|\| 'cmd\.exe'/.test(launchBlock) && !/spawn\(process\.execPath/.test(launchBlock),
+      'waiter still runs as app exe'
+    );
+    check('launchWhenExited 接住 spawn 的 error 事件', /child\.on\('error'/.test(launchBlock), 'no error handler');
+    check('launchWhenExited 有启动握手（等日志文件出现）', /statSync\(logPath\)/.test(launchBlock), 'no handshake');
+    check('握手有上限（不会把 IPC 卡死）', /LAUNCH_HANDSHAKE_MS/.test(updaterSrc), 'no deadline');
+
     const installBlock = updaterSrc.slice(updaterSrc.indexOf('async function install'), updaterSrc.indexOf('module.exports'));
     check('install() 走「等待退出后再装」', /launchWhenExited\(target\)/.test(installBlock), 'not deferred');
-    check('install() 返回 deferred 标记（日志能区分两条路径）', /deferred:\s*true/.test(installBlock) && /deferred:\s*false/.test(installBlock), 'no flag');
+    check('install() 返回 deferred 标记', /deferred:\s*true/.test(installBlock) && /deferred:\s*false/.test(installBlock), 'no flag');
     check('兜底仍在：等待器没起来时改为立刻拉起安装包', /shell\.openPath\(target\)/.test(installBlock), 'no fallback');
     check('兜底时把原因带回去（不再静默）', /等待进程没起来/.test(installBlock), 'silent fallback');
     check('四道闸一个没少', /isInsideDownloadDir\(target\)/.test(installBlock) && /safeAssetName\(/.test(installBlock) && /UNVERIFIED/.test(installBlock) && /verifyFileSha512\(target, expected\)/.test(installBlock), 'gate removed');
-
-    const launchBlock = updaterSrc.slice(updaterSrc.indexOf('function launchWhenExited'), updaterSrc.indexOf('async function install'));
-    check('launchWhenExited 接住 spawn 的 error 事件（v0.88.1 就栽在这）', /child\.on\('error'/.test(launchBlock), 'no error handler');
-    check('launchWhenExited 有启动握手（等日志文件出现）', /statSync\(logPath\)/.test(launchBlock), 'no handshake');
-    check('握手有上限（不会把 IPC 卡死）', /LAUNCH_HANDSHAKE_MS/.test(updaterSrc), 'no deadline');
-    check('等待器用 process.execPath + ELECTRON_RUN_AS_NODE 启动', /spawn\(process\.execPath/.test(launchBlock) && /ELECTRON_RUN_AS_NODE/.test(launchBlock), 'wrong spawn');
 
     const miscSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'ipc', 'ipc-misc.js'), 'utf8');
     const installIpc = miscSrc.slice(miscSrc.indexOf("handle('update:install'"), miscSrc.indexOf("handle('apis:sync'"));
     check('IPC 在 ok 后置 isQuitting 再 quit（绕过托盘）', /app\.isQuitting = true/.test(installIpc) && /app\.quit\(\)/.test(installIpc), 'no quit');
     check('退出延时 150ms（不再等安装器先起）', /150\)/.test(installIpc), 'still 600ms');
 
-    /* ---- 真跑一遍机制：等一个真进程消失，然后走到「启动安装器」那一步 ---- */
+    /* ---- 真跑一：机制本身（等一个真进程消失） ---- */
     await (async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-upd-'));
-      const waiterPath = path.join(dir, 'waiter.js');
+      const batchPath = path.join(dir, 'wait.cmd');
       const logPath = path.join(dir, 'launcher.log');
-      // 故意给一个不存在的安装包：走到 spawn 会失败并在日志里留痕，正好证明「它到过那一步」
-      const missing = path.join(dir, 'no-such-setup.exe');
-      fs.writeFileSync(waiterPath, buildWaiterScript(missing), 'utf8');
+      fs.writeFileSync(batchPath, buildWaiterBatch('C:/no/such/setup.exe'), 'ascii');
 
       const sleeper = spawn(process.execPath, ['-e', 'setTimeout(function(){}, 60000)'], { stdio: 'ignore' });
-      spawn(process.execPath, [waiterPath], {
+      spawn(process.env.ComSpec || 'cmd.exe', ['/c', batchPath], {
         stdio: 'ignore',
+        windowsHide: true,
         env: Object.assign({}, process.env, {
           TT_WAIT_PID: String(sleeper.pid),
-          TT_WAIT_TARGET: missing,
-          TT_WAIT_LOG: logPath
+          TT_WAIT_TARGET: 'C:/no/such/setup.exe',
+          TT_WAIT_LOG: logPath,
+          TT_WAIT_NOOP: '1'
         })
       });
 
@@ -236,21 +241,18 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
         const end = Date.now() + ms;
         while (Date.now() < end) {
           if (fn()) return true;
-          await new Promise((r) => setTimeout(r, 100));
+          await new Promise((r) => setTimeout(r, 150));
         }
         return false;
       };
 
-      const started = await waitFor(() => readLog().indexOf('waiter started') >= 0, 4000);
-      check('【真跑】等待器启动后立刻写第一行日志（握手的依据）', started, readLog().slice(0, 200));
-
-      await new Promise((r) => setTimeout(r, 900));
-      check('【真跑】目标进程还活着时，绝口不提「启动安装器」', readLog().indexOf('pid gone') < 0, readLog());
+      check('【真跑】等待器启动后立刻写第一行日志', await waitFor(() => readLog().indexOf('waiter start') >= 0, 5000), readLog().slice(0, 200));
+      await new Promise((r) => setTimeout(r, 2200));
+      check('【真跑】目标进程还活着时，绝口不提「启动安装包」', readLog().indexOf('pid gone') < 0, readLog());
 
       try { sleeper.kill(); } catch (e) { /* ignore */ }
-      const reached = await waitFor(() => /pid gone|setup launched|spawn setup failed/.test(readLog()), 8000);
-      check('【真跑】目标进程退出一死，立刻走到「启动安装器」那一步', reached, readLog());
-      check('【真跑】安装包不存在时留下明确日志（不是静默）', /spawn setup failed|setup launched/.test(readLog()), readLog());
+      check('【真跑】目标一死就走到启动那一步', await waitFor(() => /pid gone/.test(readLog()), 12000), readLog());
+      check('【真跑】noop 钩子生效（测试里不会真弹安装包）', /noop mode/.test(readLog()), readLog());
 
       try {
         fs.rmSync(dir, { recursive: true, force: true });
@@ -259,34 +261,27 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
       }
     })();
 
-    /*
-     * ---- 真跑第二段：**父进程退出后，等待器还活着吗** ----
-     *
-     * 用户遇到的就是这一步出问题：程序退了、安装器没起。所以让一个「替身父进程」起完等待器
-     * 就立刻退出，再让替身目标进程死掉：日志里出现「pid gone」= 等待器熬过了父进程退出。
-     */
+    /* ---- 真跑二：「父进程退出后等待器还活着」——用户踩的就是这一步 ---- */
     await (async () => {
       const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tt-upd2-'));
-      const waiterPath = path.join(dir, 'waiter.js');
+      const batchPath = path.join(dir, 'wait.cmd');
       const logPath = path.join(dir, 'launcher.log');
-      const missing = path.join(dir, 'no-such-setup.exe');
-      fs.writeFileSync(waiterPath, buildWaiterScript(missing), 'utf8');
+      fs.writeFileSync(batchPath, buildWaiterBatch('C:/no/such/setup.exe'), 'ascii');
 
       const sleeper = spawn(process.execPath, ['-e', 'setTimeout(function(){}, 60000)'], { stdio: 'ignore' });
+      const env = Object.assign({}, process.env, {
+        TT_WAIT_PID: String(sleeper.pid),
+        TT_WAIT_TARGET: 'C:/no/such/setup.exe',
+        TT_WAIT_LOG: logPath,
+        TT_WAIT_NOOP: '1'
+      });
 
-      // 替身父进程：起完 detached 等待器立刻退出（模拟我们自己 app.quit()）
+      // 替身父进程：起完 detached cmd 立刻退出（模拟 app.quit()）
       const parentScript =
         'const {spawn}=require("child_process");' +
-        'spawn(process.execPath,[process.argv[1]],{detached:true,stdio:"ignore",windowsHide:true,env:process.env});' +
+        'spawn(process.env.ComSpec||"cmd.exe",["/c",process.argv[1]],{detached:true,stdio:"ignore",windowsHide:true,env:process.env});' +
         'process.exit(0);';
-      const parent = spawn(process.execPath, ['-e', parentScript, waiterPath], {
-        stdio: 'ignore',
-        env: Object.assign({}, process.env, {
-          TT_WAIT_PID: String(sleeper.pid),
-          TT_WAIT_TARGET: missing,
-          TT_WAIT_LOG: logPath
-        })
-      });
+      const parent = spawn(process.execPath, ['-e', parentScript, batchPath], { stdio: 'ignore', env });
       await new Promise((r) => parent.on('exit', r));
 
       const readLog = () => {
@@ -300,20 +295,17 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
         const end = Date.now() + ms;
         while (Date.now() < end) {
           if (fn()) return true;
-          await new Promise((r) => setTimeout(r, 100));
+          await new Promise((r) => setTimeout(r, 150));
         }
         return false;
       };
 
-      const started = await waitFor(() => readLog().indexOf('waiter started') >= 0, 4000);
-      check('【真跑·存活】替身父进程已退出，等待器仍然写下了第一行日志', started, readLog().slice(0, 200));
-
-      await new Promise((r) => setTimeout(r, 900));
-      check('【真跑·存活】目标进程还活着时仍不启动安装器', readLog().indexOf('pid gone') < 0, readLog());
+      check('【真跑·存活】替身父进程已退出，等待器仍然写下了第一行日志', await waitFor(() => readLog().indexOf('waiter start') >= 0, 5000), readLog().slice(0, 200));
+      await new Promise((r) => setTimeout(r, 2200));
+      check('【真跑·存活】目标活着时不启动', readLog().indexOf('pid gone') < 0, readLog());
 
       try { sleeper.kill(); } catch (e) { /* ignore */ }
-      const reached = await waitFor(() => /pid gone|setup launched|spawn setup failed/.test(readLog()), 8000);
-      check('【真跑·存活】**父进程退出后等待器依然活着**：目标一死就走到启动那一步', reached, readLog());
+      check('【真跑·存活】**父进程退出后等待器依然活着**：目标一死就走到启动那一步', await waitFor(() => /pid gone/.test(readLog()), 12000), readLog());
 
       try {
         fs.rmSync(dir, { recursive: true, force: true });

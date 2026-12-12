@@ -813,64 +813,69 @@ function isInsideDownloadDir(p) {
   return target.toLowerCase().startsWith(prefix.toLowerCase());
 }
 
+'use strict';
 /**
- * 等待器脚本（v0.89.1 最终方案：用我们自己的 Node 当等待器，内容可单测）。
+ * 等待器批处理（v0.89.4 最终方案：cmd 当载体 + PowerShell 查进程）。
  *
  * ============================================================
- * 为什么绕了这一大圈（两轮真实反馈换出来的）
+ * 为什么绕了三圈（三轮真实反馈，每一圈都记在这儿）
  * ============================================================
- * 第一版 `powershell -Command Wait-Process`：用户实测「点了退出并安装，程序退了但安装器没起来」。
- * 第二版批处理 + `tasklist | find` 轮询：**诊断发现 tasklist 在 detached 隐藏控制台里会卡住** ——
- *   日志停在第一行，目标进程死了也不往下走（helper 活着，但一步没往前）。
+ * 第一版 `shell.openPath` + 延时退出：安装器先起、进程还在 → 安装包弹「平台还在运行」。
+ * 第二版 `powershell -Command Wait-Process`：spawn 失败只发 error 事件，没监听 = 静默成功 → 「只退不装」。
+ * 第三版批处理 + `tasklist | find`：tasklist 在 detached 隐藏控制台里不返回 → helper 活着但卡死。
+ * 第四版用我们自己的 Node（`process.execPath` + ELECTRON_RUN_AS_NODE）当等待器：
+ *   **它确实等到了、也确实拉起了安装器，但安装包还是弹「平台还在运行」** ——
+ *   因为等待器本身就是一个 `$INSTDIR\test-tool.exe`！
+ *   NSIS 的判断不是按名字，是按**路径**：
+ *     Get-CimInstance Win32_Process | ? { $_.Path.StartsWith('$INSTDIR') }
+ *   等待器一跑，这条就命中，于是安装器认为「程序还在运行」。
  *
- * 实测三种启动方式「父进程退出后谁还活着」：直接 spawn 的 cmd 活着；`start` 与 `Start-Process` 都死。
- * 结论：**别绕外面的壳，直接 spawn 我们自己的可执行文件跑一段 JS** —— Electron 主进程里
- * 那就是 app.exe + `ELECTRON_RUN_AS_NODE=1`。不用 PowerShell（不吃执行策略、没代码页问题），
- * 不用 tasklist（就是它卡住的），存活判断用 `process.kill(pid, 0)`（纯 Node 语义）。
+ * 所以等待器必须**不是安装目录里的 exe**，同时还必须**熬得过主进程退出**。
+ * 实测结论：
+ *   · 直接 spawn `cmd /c 批处理`  → 活下去（cmd 是控制台宿主，父进程退出不影响它）
+ *   · 直接 spawn `powershell.exe` → 跟着父进程一起死（连第一行都没写出来）
+ *   · `start` / `Start-Process` 中转 → 也死
+ * 于是：**cmd 当载体**（System32 里，路径不命中 NSIS 那条判断），
+ * 循环里再调 `powershell -Command "Get-Process ..."` 查存活（它是 cmd 的子进程，不需要自己存活）。
+ * 顺带避开了 tasklist（会卡）和代码页（批处理内容全 ASCII，参数走环境变量）。
  *
- * 参数走环境变量（`TT_WAIT_*`）：安装包路径可能带中文和空格，拼命令行就是引号地狱。
+ * `TT_WAIT_NOOP` 只给自动化测试用：置 1 时不真的启动安装包，只写日志。
+ * 生产代码永远不设它 —— 测试里 `start` 一个假安装包会弹窗，不能那么干。
  *
  * @param {string} target 安装包绝对路径（只写进注释，实际值运行时从 env 读）
- * @returns {string} 等待器 JS 源码
+ * @returns {string} 批处理文本（纯 ASCII）
  */
-function buildWaiterScript(target) {
-  const note = String(target || '').replace(/[\r\n]/g, ' ');
+function buildWaiterBatch(target) {
+  // 注释里只留 ASCII：整份批处理要按 ascii 写盘（中文路径由环境变量传，不落进文件）
+  const note = String(target || '')
+    .replace(/[\r\n]/g, ' ')
+    .replace(/[^\x20-\x7e]/g, '?');
   return [
-    "'use strict';",
-    '// test-tool updater waiter (v0.89.1) - wait for the app to exit, then start the setup.',
-    '// target: ' + note,
-    "const fs = require('fs');",
-    "const { spawn } = require('child_process');",
-    "const log = process.env.TT_WAIT_LOG || '';",
-    "const target = process.env.TT_WAIT_TARGET || '';",
-    'const pid = Number(process.env.TT_WAIT_PID);',
-    'function say(msg) {',
-    "  try { fs.appendFileSync(log, '[' + new Date().toISOString() + '] ' + msg + '\\n'); } catch (e) {}",
-    '}',
-    'function alive(p) {',
-    "  try { process.kill(p, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }",
-    '}',
-    'say("waiter started, waiting pid=" + pid);',
-    'if (!target || !Number.isFinite(pid) || pid <= 0) { say("bad args, abort"); process.exit(2); }',
-    'const deadline = Date.now() + 120000;',
-    'const tick = () => {',
-    '  if (!alive(pid)) {',
-    '    say("pid gone, starting setup");',
-    '    const env = Object.assign({}, process.env);',
-    '    delete env.ELECTRON_RUN_AS_NODE;',
-    '    try {',
-    '      const c = spawn(target, [], { detached: true, stdio: "ignore", env: env });',
-    "      c.on('error', (e) => say('spawn setup failed: ' + e.message));",
-    "      c.unref();",
-    "      say('setup launched');",
-    '    } catch (e) { say("spawn setup threw: " + e.message); }',
-    '    setTimeout(() => process.exit(0), 1500);',
-    '    return;',
-    '  }',
-    '  if (Date.now() > deadline) { say("timeout waiting; give up"); process.exit(3); }',
-    '  setTimeout(tick, 250);',
-    '};',
-    'tick();',
+    '@echo off',
+    'setlocal',
+    'rem test-tool updater waiter (v0.89.4). target: ' + note,
+    'rem NOTE: keep this file pure ASCII - it is written with encoding=ascii.',
+    '>>"%TT_WAIT_LOG%" echo [%TIME%] waiter start pid=%TT_WAIT_PID%',
+    'set /a polls=0',
+    ':wait',
+    'set /a polls+=1',
+    'if %polls% gtr 240 (',
+    '  >>"%TT_WAIT_LOG%" echo [%TIME%] give up after 240 polls',
+    '  exit /b 3',
+    ')',
+    'powershell -NoProfile -NonInteractive -Command "if (Get-Process -Id %TT_WAIT_PID% -ErrorAction SilentlyContinue) { exit 1 } else { exit 0 }"',
+    'if errorlevel 1 (',
+    '  ping -n 2 127.0.0.1 >nul',
+    '  goto wait',
+    ')',
+    '>>"%TT_WAIT_LOG%" echo [%TIME%] pid gone, launching setup',
+    'if defined TT_WAIT_NOOP (',
+    '  >>"%TT_WAIT_LOG%" echo [%TIME%] noop mode, skip launch',
+    ') else (',
+    '  start "" "%TT_WAIT_TARGET%"',
+    '  >>"%TT_WAIT_LOG%" echo [%TIME%] launch issued',
+    ')',
+    'endlocal',
     ''
   ].join('\r\n');
 }
@@ -879,14 +884,14 @@ function buildWaiterScript(target) {
 const LAUNCH_HANDSHAKE_MS = 1200;
 
 /**
- * 起一个脱手的等待器（自己的 Node 进程）去装；**等到它写下第一行日志才算成功**，
+ * 起一个脱手的等待器（cmd 批处理）去装；**等到它写下第一行日志才算成功**，
  * 起不来就让调用方退回「直接拉起安装包」。
  * @param {string} target 安装包绝对路径
  * @returns {{ ok: boolean, message?: string, log?: string }}
  */
 function launchWhenExited(target) {
   const dir = downloadDir();
-  const waiterPath = path.join(dir, 'wait-and-install.js');
+  const batchPath = path.join(dir, 'wait-and-install.cmd');
   const logPath = path.join(dir, 'launcher.log');
   try {
     try {
@@ -894,16 +899,14 @@ function launchWhenExited(target) {
     } catch (e) {
       /* 上次的日志，删掉免得握手误判 */
     }
-    fs.writeFileSync(waiterPath, buildWaiterScript(target), 'utf8');
+    fs.writeFileSync(batchPath, buildWaiterBatch(target), 'ascii');
 
     let spawnError = '';
-    const child = spawn(process.execPath, [waiterPath], {
+    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/c', batchPath], {
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
       env: Object.assign({}, process.env, {
-        // Electron 主进程里 process.execPath 是 app.exe：带上它才按 Node 跑脚本
-        ELECTRON_RUN_AS_NODE: '1',
         TT_WAIT_PID: String(process.pid),
         TT_WAIT_TARGET: target,
         TT_WAIT_LOG: logPath
@@ -936,14 +939,6 @@ function launchWhenExited(target) {
   }
 }
 
-/**
- * 启动安装器。
- *
- * 老实现只要文件存在就 `shell.openPath` —— 等于「传什么执行什么」。
- * 现在：只接受下载目录内、文件名过白名单、且刚刚通过 sha512 校验的那个文件。
- *
- * @param {string} exePath
- */
 async function install(exePath) {
   const target = String(exePath === undefined || exePath === null ? '' : exePath).trim();
   if (!target) return { ok: false, code: 'BAD_PATH', message: '缺少安装包路径' };
@@ -1024,8 +1019,8 @@ module.exports = {
   downloadDir,
   // 「中断必须让 Promise 落地」的接线（v0.87.1 取消后卡死的根因，单测直接钉）
   wireAbortSettle,
-  // 「先退出再装」的等待器（v0.88.1 引入；v0.89.1 换成自己的 Node 进程 + 启动握手）
-  buildWaiterScript,
+  // 「先退出再装」的等待器（v0.89.4：cmd 当载体 + PowerShell 查进程，见函数头那圈演进）
+  buildWaiterBatch,
   launchWhenExited,
   DOWNLOAD_PREFIX,
   ASSET_NAME_RE,
