@@ -464,12 +464,12 @@ const mockSrc = read('src', 'mockApi.ts');
 
 check('① allowed 含 tipDurationSeconds', /'tipDurationSeconds'/.test(ipcSettingsSrc), 'not allowed');
 check('① allowed 含 tipShowBar', /'tipShowBar'/.test(ipcSettingsSrc), 'not allowed');
-check('② DEFAULT_SETTINGS 有 tipDurationSeconds: 8', /tipDurationSeconds:\s*8/.test(mainSrc), 'no default');
+check('② DEFAULT_SETTINGS 有 tipDurationSeconds: 5（v0.91.7 从 8 下调）', /tipDurationSeconds:\s*5/.test(mainSrc), 'no default');
 check('② DEFAULT_SETTINGS 有 tipShowBar: true', /tipShowBar:\s*true/.test(mainSrc), 'no default');
 check('③ publicSettings 归一 tipDurationSeconds（夹 3~20 秒）', /tipDurationSeconds:\s*resolveTipSeconds\(settings\.tipDurationSeconds\)/.test(helpersSrc), 'not normalized');
-check('③ 归一函数把脏值回落 8', /TIP_SECONDS_DEFAULT = 8/.test(helpersSrc) && /!isFinite\(n\)\s*\|\|\s*n <= 0\)\s*return TIP_SECONDS_DEFAULT/.test(helpersSrc), 'no fallback');
+check('③ 归一函数把脏值回落 5', /TIP_SECONDS_DEFAULT = 5/.test(helpersSrc) && /!isFinite\(n\)\s*\|\|\s*n <= 0\)\s*return TIP_SECONDS_DEFAULT/.test(helpersSrc), 'no fallback');
 check('③ publicSettings 归一 tipShowBar', /tipShowBar:\s*settings\.tipShowBar !== false/.test(helpersSrc), 'not normalized');
-check('④ mockApi 默认值有这两个键', /tipDurationSeconds:\s*8/.test(mockSrc) && /tipShowBar:\s*true/.test(mockSrc), 'mock defaults missing');
+check('④ mockApi 默认值有这两个键（秒数也是 5）', /tipDurationSeconds:\s*5/.test(mockSrc) && /tipShowBar:\s*true/.test(mockSrc), 'mock defaults missing');
 check(
   '④ mockApi init 回执带上这两个键（漏了就是「预览里改了没反应」）',
   /tipDurationSeconds:\s*settings\.tipDurationSeconds/.test(mockSrc) && /tipShowBar:\s*settings\.tipShowBar/.test(mockSrc),

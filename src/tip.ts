@@ -27,7 +27,7 @@ export type TipOptions = {
   detail?: string;
   /** 默认 'info' */
   type?: TipType;
-  /** 不给时用偏好里的「停留时长」（默认 8000）；0 或 sticky:true 表示不自动收。对外暴露的是**生效值**（sticky 的会读成 0） */
+  /** 不给时用偏好里的「停留时长」（默认 5000）；0 或 sticky:true 表示不自动收。对外暴露的是**生效值**（sticky 的会读成 0） */
   durationMs?: number;
   sticky?: boolean;
   /** 0-100；给了就不按时间收，绿条固定成这个宽度 */
@@ -46,7 +46,7 @@ export type TipOptions = {
 export const MAX_TIPS = 3;
 
 /** 默认自动收起时长（毫秒） */
-export const DEFAULT_DURATION_MS = 8000;
+export const DEFAULT_DURATION_MS = 5000;
 
 /* ============================================================
  * 偏好：停留时长 + 要不要画倒计时条（v0.90.0，设置 → 外观 → 提示）
@@ -85,7 +85,7 @@ const prefListeners = new Set<() => void>();
 /**
  * 把任意脏值收成合法偏好。
  *
- * 回落规则：durationMs 不是正数（null / NaN / 0 / 负数）一律回默认 8000 再夹 3~20 秒。
+ * 回落规则：durationMs 不是正数（null / NaN / 0 / 负数）一律回默认 5000 再夹 3~20 秒。
  * 注意 0 在这里**不**等于「不自动消失」——「durationMs:0 = 常驻」是 showTip 调用方
  * 的契约（见 effectiveDuration），不是设置项的语义。设置里存了 0 说明这份配置坏了，
  * 用户并不是想让所有提示永远赖在屏幕上。

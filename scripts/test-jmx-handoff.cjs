@@ -367,8 +367,13 @@ function makeJmx(opts) {
   check('JmxPage 的交接 toast 不写死参数清单', /carried\.push\('断言'\)|carried\.push\(h\.elements\.length/.test(jmxPage), 'hardcoded');
 
   const msg = read('src/msg.ts');
-  check('toast 时长按字数伸缩（不再固定 1.8s）', /export function toastDuration/.test(msg) && /duration: toastDuration\(content\)/.test(msg), 'fixed duration');
-  check('短提示仍是 1.8s（不为了长提示把短提示也拖慢）', /if \(len <= 14\) return 1\.8;/.test(msg), 'no fast path');
+  
+  /*
+ * v0.91.7：语义反转 —— 提示停留时长由**设置**决定（滑杆 3~20 秒，默认 5）。
+ * 原来这两条把「按字数伸缩 + 短提示固定 1.8 秒」当契约，正是用户「拉了滑杆没反应」的根源。
+ */
+check('toast 时长取设置里的值（不再自己按字数算）', /durationMs: getTipPrefs\(\)\.durationMs/.test(msg), 'not from prefs');
+check('按字数伸缩那一套已删除（注释之外不许再出现）', !/toastDurationMs|toastDuration\(|TOAST_MIN_MS/.test(msg.replace(/\/\*[\s\S]*?\*\//g, '')), 'old duration logic back');
 }
 
 /* ============================================================

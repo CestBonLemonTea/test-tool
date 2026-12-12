@@ -66,10 +66,10 @@ function publicSettings(settings) {
   };
 }
 
-/** 提示停留时长（秒，3~20）：脏值回落 8，和 DEFAULT_SETTINGS / 前端 normalizeTipPrefs 对齐 */
+/** 提示停留时长（秒，3~20）：脏值回落 5（v0.91.7 从 8 下调），和 DEFAULT_SETTINGS / 前端 normalizeTipPrefs 对齐 */
 const TIP_SECONDS_MIN = 3;
 const TIP_SECONDS_MAX = 20;
-const TIP_SECONDS_DEFAULT = 8;
+const TIP_SECONDS_DEFAULT = 5;
 
 function resolveTipSeconds(raw) {
   const n = Math.round(Number(raw));

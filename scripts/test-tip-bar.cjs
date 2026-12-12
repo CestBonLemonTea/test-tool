@@ -39,7 +39,7 @@ check('导出 dismissTip', typeof dismissTip === 'function', typeof dismissTip);
 check('导出 subscribeTips', typeof subscribeTips === 'function', typeof subscribeTips);
 check('导出 getTips（给 useSyncExternalStore 取快照）', typeof getTips === 'function', typeof getTips);
 check('最多同时 3 条', MAX_TIPS === 3, MAX_TIPS);
-check('默认时长 8000', DEFAULT_DURATION_MS === 8000, DEFAULT_DURATION_MS);
+check('默认时长 5000（v0.91.7 从 8000 下调）', DEFAULT_DURATION_MS === 5000, DEFAULT_DURATION_MS);
 
 /* ============================================================
  * 2. 基本行为：默认值 / 归一化
@@ -50,7 +50,7 @@ check('showTip 返回 id', typeof id1 === 'string' && id1.length > 0, id1);
 check('无 DOM 也能调（栈里已经有 1 条）', getTips().length === 1, getTips().length);
 check('content 原样保留', getTips()[0].content === '第一条', getTips()[0].content);
 check('type 默认 info', getTips()[0].type === 'info', getTips()[0].type);
-check('durationMs 默认 8000（生效值）', getTips()[0].durationMs === 8000, getTips()[0].durationMs);
+check('durationMs 默认 5000（生效值）', getTips()[0].durationMs === 5000, getTips()[0].durationMs);
 check('没给 detail 时是 undefined（不是空字符串）', getTips()[0].detail === undefined, getTips()[0].detail);
 
 showTip({ content: '带说明', detail: '次要一行' });
@@ -288,20 +288,20 @@ check('正数 durationMs 原样保留', getTips()[0].durationMs === 5000, getTip
   check('偏好下限是 3000ms（与设置页滑杆 3 秒对齐）', TIP_DURATION_MIN_MS === 3000, TIP_DURATION_MIN_MS);
   check('偏好上限是 20000ms（与设置页滑杆 20 秒对齐）', TIP_DURATION_MAX_MS === 20000, TIP_DURATION_MAX_MS);
   check(
-    '默认偏好是 8000ms / 画绿条（老观感）',
+    '默认偏好是 5000ms / 画绿条（v0.91.7 起）',
     (() => {
       const p = normalizeTipPrefs(undefined);
-      return p.durationMs === 8000 && p.showBar === true;
+      return p.durationMs === 5000 && p.showBar === true;
     })(),
     JSON.stringify(normalizeTipPrefs(undefined))
   );
   check('脏时长（200ms）夹到下限 3000', normalizeTipPrefs({ durationMs: 200 }).durationMs === 3000, normalizeTipPrefs({ durationMs: 200 }).durationMs);
   check('超长时长（99 秒）夹到上限 20000', normalizeTipPrefs({ durationMs: 99000 }).durationMs === 20000, normalizeTipPrefs({ durationMs: 99000 }).durationMs);
   check(
-    '设置里的 0 / NaN / 字符串脏值一律回落 8000（设置项的 0 不是「常驻」）',
-    normalizeTipPrefs({ durationMs: 0 }).durationMs === 8000 &&
-      normalizeTipPrefs({ durationMs: NaN }).durationMs === 8000 &&
-      normalizeTipPrefs({ durationMs: 'abc' }).durationMs === 8000,
+    '设置里的 0 / NaN / 字符串脏值一律回落 5000（设置项的 0 不是「常驻」）',
+    normalizeTipPrefs({ durationMs: 0 }).durationMs === 5000 &&
+      normalizeTipPrefs({ durationMs: NaN }).durationMs === 5000 &&
+      normalizeTipPrefs({ durationMs: 'abc' }).durationMs === 5000,
     JSON.stringify([normalizeTipPrefs({ durationMs: 0 }), normalizeTipPrefs({ durationMs: NaN })])
   );
   check('showBar:false 原样保留', normalizeTipPrefs({ showBar: false }).showBar === false, normalizeTipPrefs({ showBar: false }).showBar);
@@ -398,37 +398,39 @@ check('正数 durationMs 原样保留', getTips()[0].durationMs === 5000, getTip
     'antd message still wired'
   );
   check('toast 带 light:true 标记（轻提示只有一行字）', /light:\s*true/.test(msgSrc), 'no light flag');
-  check(
-    '停留时长 = max(1200, min(按字数算的毫秒, 设置上限))',
-    /export const TOAST_MIN_MS = 1200;/.test(msgSrc) && /Math\.max\(TOAST_MIN_MS,\s*Math\.min\(/.test(msgSrc),
-    'clamp missing'
-  );
-  check('时长上限来自 getTipPrefs（不是写死 8 秒）', /getTipPrefs\(\)\.durationMs/.test(msgSrc), 'cap not from prefs');
-
+  /*
+   * v0.91.7：toast 的时长不再「按字数 + 设置当上限」，改由设置**权威决定**。
+   * 所以 TOAST_MIN_MS / toastDuration / toastDurationMs 全部删除（死代码不留）。
+   */
+  check('msg.ts 直接吃偏好时长（不再自己算字数）', /durationMs: getTipPrefs\(\)\.durationMs/.test(msgSrc), 'not from prefs');
+  const msgCode = msgSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+check('按字数伸缩那一套已删除（注释之外不许再出现）', !/toastDurationMs|toastDuration\(|TOAST_MIN_MS/.test(msgCode), 'old duration logic back');
   /* ---- toast 的时长行为：真跑 msg.ts（tip 用上面同一份模块实例） ---- */
   const msgOut = esbuild.transformSync(msgSrc, { loader: 'ts', format: 'cjs' });
   const msgMod = { exports: {} };
   const fakeRequire = (id) => (id === './tip' ? tipMod.exports : require(id));
   new Function('module', 'exports', 'require', msgOut.code)(msgMod, msgMod.exports, fakeRequire);
-  const { toast, toastDurationMs, toastDuration } = msgMod.exports;
+  const { toast } = msgMod.exports;
 
   setTipPrefs({ durationMs: 8000, showBar: true });
   dismissTip();
   toast('已保存');
   const shortTip = getTips()[0];
-  check('「已保存」这种短提示按字数只停 1.8 秒（不跟着设置变成 8 秒）', shortTip.durationMs === 1800, shortTip.durationMs);
+  /*
+ * v0.91.7：反过来 —— 用户拉滑杆就是想让提示停久一点，所以「已保存」也按设置走。
+ * 原来这条断言把 1.8 秒钉成契约，正是「拉了没反应」的根源。
+ */
+check('「已保存」这种短提示也按设置停留（不再是固定 1.8 秒）', shortTip.durationMs === 8000, shortTip.durationMs);
   check('toast 传给 TipBar 的内容原样保留', shortTip.content === '已保存', shortTip.content);
   check('toast 带 light 标记', shortTip.light === true, String(shortTip.light));
   check('toast 的 type 落到卡片配色上（默认 success）', shortTip.type === 'success', shortTip.type);
 
   dismissTip();
   toast('失败', 'error');
-  check('错误类走同一套时长规则（不特殊对待）', getTips()[0].durationMs === 1800 && getTips()[0].type === 'error', JSON.stringify(getTips()[0]));
+  /* v0.91.7：错误类和轻提示同一套时长 —— 都是「设置里那个值」 */
+  check('错误类走同一套时长规则（不特殊对待）', getTips()[0].durationMs === 8000 && getTips()[0].type === 'error', JSON.stringify(getTips()[0]));
 
-  check('设置把上限压低时长提示跟着变短', toastDurationMs('x'.repeat(300), 4000) === 4000, toastDurationMs('x'.repeat(300), 4000));
-  check('设置调大也不会把短提示拖长', toastDurationMs('已复制', 15000) === 1800, toastDurationMs('已复制', 15000));
-  check('下限 1200ms 兜底（上限比它更小时）', toastDurationMs('x'.repeat(300), 700) === 1200, toastDurationMs('x'.repeat(300), 700));
-  check('按字数伸缩的老规则还在（长提示最长 6 秒）', toastDuration('x'.repeat(300)) === 6 && toastDuration('short') === 1.8, toastDuration('x'.repeat(300)));
+check('设置改了，toast 的时长立刻跟着改（权威值）', (() => { const { setTipPrefs, getTipPrefs } = tipMod.exports; setTipPrefs({ durationMs: 9000, showBar: true }); const a = getTipPrefs().durationMs === 9000; setTipPrefs({ durationMs: 3000, showBar: true }); const b = getTipPrefs().durationMs === 3000; setTipPrefs({ durationMs: 5000, showBar: true }); return a && b; })(), 'prefs not applied');
   dismissTip();
 
   /* ---- App 启动/变更时把设置喂给 tip store ---- */

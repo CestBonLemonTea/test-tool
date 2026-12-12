@@ -127,7 +127,7 @@ const DEFAULT_SETTINGS = {
   weatherFxDensity: 100,
   // 右下角提示条的停留时长（**秒**，3~20）与是否画倒计时绿条（v0.90.0）。
   // 8 秒 = 提示条一直以来的默认值；绿条默认开（关掉不影响自动消失，见 src/tip.ts）
-  tipDurationSeconds: 8,
+  tipDurationSeconds: 5,
   tipShowBar: true,
   pin: null
 };

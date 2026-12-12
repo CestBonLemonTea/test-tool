@@ -698,7 +698,7 @@ export function installMockIfNeeded() {
     // 特效密度（v0.88.0）：100 = 老观感；预览里调到 200 能直接看到更密的雪
     weatherFxDensity: 100,
     // 提示条（v0.90.0）：停留时长按秒存，默认 8 秒；倒计时绿条默认开
-    tipDurationSeconds: 8,
+    tipDurationSeconds: 5,
     tipShowBar: true,
     bgImage: '',
     bgOpacity: 85,
