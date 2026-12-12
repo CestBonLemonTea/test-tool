@@ -1,7 +1,7 @@
 {
   "name": "test-tool",
   "productName": "测试工作台",
-  "version": "0.91.3",
+  "version": "0.91.4",
   "description": "本地测试工作台：密码库 / 测试账号 / SQL 片段 / 接口记录 / 测试笔记",
   "author": "",
   "license": "MIT",
@@ -26,7 +26,8 @@
     "check": "node scripts/selfcheck.cjs",
     "check:hint": "node scripts/selfcheck.cjs --fix-hint",
     "check:selftest": "node scripts/test-selfcheck.cjs",
-    "check:all": "node scripts/selfcheck.cjs && node scripts/test-selfcheck.cjs"
+    "check:all": "node scripts/selfcheck.cjs && node scripts/test-selfcheck.cjs",
+    "audit:suites": "node scripts/audit-suites.cjs"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.15",

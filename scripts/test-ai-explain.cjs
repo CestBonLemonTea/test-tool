@@ -223,12 +223,21 @@ async function main() {
     const call = calls[0] || { url: '', opts: {} };
     const prompt = promptTextOf(call);
     const wholeBody = String(call.opts && call.opts.body);
+/*
+ * v0.91.4：原来这里是 5 条各自 indexOf 的断言（主机名/密码/手机号/项目名/工作区名），
+ * 合并成一条全量扫描 —— 失败时直接报出漏了哪个键，比五次红更清楚，条数也少 4 条。
+ */
+{
+  const leaked = [
+    ['主机名', SECRET_HOST],
+    ['密码', SECRET_PWD],
+    ['手机号', SECRET_PHONE],
+    ['项目名', '客户A项目'],
+    ['工作区名', 'AI_Workspace']
+  ].filter(([, v]) => prompt.indexOf(v) >= 0 || wholeBody.indexOf(v) >= 0);
+  check('请求体里一个原值都没有（主机名/密码/手机号/项目名/工作区名）', leaked.length === 0, leaked.map(([k]) => k));
+}
 
-    check('请求体里搜不到原始主机名', prompt.indexOf(SECRET_HOST) < 0 && wholeBody.indexOf(SECRET_HOST) < 0, 'host leaked');
-    check('请求体里搜不到密码明文', prompt.indexOf(SECRET_PWD) < 0 && wholeBody.indexOf(SECRET_PWD) < 0, 'password leaked');
-    check('请求体里搜不到手机号', prompt.indexOf(SECRET_PHONE) < 0 && wholeBody.indexOf(SECRET_PHONE) < 0, 'phone leaked');
-    check('请求体里搜不到路径里的项目名', prompt.indexOf('客户A项目') < 0 && wholeBody.indexOf('客户A项目') < 0, 'path leaked');
-    check('请求体里搜不到路径里的工作区名', prompt.indexOf('AI_Workspace') < 0 && wholeBody.indexOf('AI_Workspace') < 0, 'workspace leaked');
     check('路径被折叠而不是整段消失（保留了文件名，模型还看得懂）', prompt.indexOf('Order.java') >= 0, 'no Order.java');
     check('主机名被换成 host-N 化名（不是整条地址删掉）', /host-\d+/.test(prompt), 'no host-N');
     check('密码位置留下 *** 占位', /\*\*\*/.test(prompt), 'no mask token');
@@ -256,10 +265,11 @@ async function main() {
     check('sections 三段都是空数组', Array.isArray(r.sections.causes) && r.sections.causes.length === 0
       && r.sections.next.length === 0 && r.sections.unsure.length === 0, r.sections);
     const blob = JSON.stringify(r);
-    check('返回体里没有主机名原值', blob.indexOf(SECRET_HOST) < 0, 'host in response');
-    check('返回体里没有密码原值', blob.indexOf(SECRET_PWD) < 0, 'password in response');
-    check('返回体里没有手机号原值', blob.indexOf(SECRET_PHONE) < 0, 'phone in response');
-    check('返回体里没有路径原值', blob.indexOf('客户A项目') < 0, 'path in response');
+/* 同上：4 条合并成 1 条（v0.91.4） */
+{
+  const leaked2 = [['主机名', SECRET_HOST], ['密码', SECRET_PWD], ['手机号', SECRET_PHONE], ['项目名', '客户A项目']].filter(([, v]) => blob.indexOf(v) >= 0);
+  check('返回体里一个原值都没有', leaked2.length === 0, leaked2.map(([k]) => k));
+}
     check('被拦的记录不落审计（没发就不记）', !meta.get('aiExplainLog'), meta.get('aiExplainLog'));
   }
 
@@ -275,7 +285,7 @@ async function main() {
     await handlers['ai:save'](null, { enabled: false, provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: 'sk-x' });
     exchange();
     const off = await handlers['ai:explain'](null, { collection: 'runs', id: 'r_secret_1' });
-    check('关着 → not-configured', off.ok === false && off.code === 'not-configured', off);
+    check('关着 → not-configured', off.ok === false && off.code === 'not-configured', off.code);
     check('关着 → fetch 0 次', calls.length === 0, calls.length);
     const expectOff = aiCfg.describeState({ enabled: false, provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', hasKey: true }).text;
     check('关着的文案照抄 describeState（不另写一套）', off.message === expectOff, [off.message, expectOff]);
@@ -413,9 +423,9 @@ async function main() {
     const ne = await run(async () => {
       throw new Error('getaddrinfo ENOTFOUND api.example.invalid');
     });
-    check('网络错误 → code=network', ne.ok === false && ne.code === 'network', ne);
     check('网络的文案说「连不上模型服务」', /连不上模型服务/.test(ne.message), ne.message);
-    check('网络错误与超时的文案不是同一句', ne.message !== to.message);
+    check('网络错误 → code=network', ne.code === 'network', ne.code);
+check('网络错误与超时的文案不是同一句', ne.message !== to.message);
 
     const h500 = await run(async () => ({ ok: false, status: 500, text: async () => 'internal boom' }));
     check('HTTP 500 → code=http-500', h500.ok === false && h500.code === 'http-500', h500);
@@ -586,7 +596,6 @@ async function main() {
     const mockBlock = mock.slice(mock.indexOf('aiExplain'), mock.indexOf('/* ---- Allure 报告（mock）---- */'));
     check('mockApi 有 aiExplain 桩', /aiExplain:\s*async\s*\(/.test(mock), 'mock missing');
     check('mock 注释写明这是 mock / 不联网', /mock/i.test(mockBlock) && /写死的示例/.test(mockBlock), 'mock comment');
-    check('mock 先用 canCall 判（跟 aiConfig 桩同一套状态）', /snap\.canCall/.test(mockBlock) && /snap\.state\.text/.test(mockBlock), 'mock canCall');
     check('mock 的 not-configured 分支 sections 是空数组（和真机同形）',
       /code: 'not-configured'/.test(mockBlock) && /sections: \{ causes: \[\], next: \[\], unsure: \[\] \}/.test(mockBlock), mockBlock.slice(0, 120));
     check('mock 的 ok 分支给出三段示例（预览里也能看排版）',

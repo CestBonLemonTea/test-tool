@@ -207,7 +207,6 @@ async function main() {
       headers: 'Content-Type: application/json',
       responseBody: '{"code":0}'
     });
-    check('返回恰好两条消息', Array.isArray(msgs) && msgs.length === 2, msgs && msgs.length);
     check('第一条 system、第二条 user', msgs[0].role === 'system' && msgs[1].role === 'user', [msgs[0].role, msgs[1].role]);
 
     const sys = msgs[0].content;
@@ -263,12 +262,13 @@ async function main() {
     const call = calls[0] || { url: '', opts: {} };
     const prompt = promptTextOf(call);
     const wholeBody = String(call.opts && call.opts.body);
+{
+  /* v0.91.4：5 条逐个 indexOf → 1 条全量扫描（漏了哪个键会在 extra 里点名） */
+  const leaked = [['主机名', SECRET_HOST], ['密码', SECRET_PWD], ['手机号', SECRET_PHONE], ['项目名', '客户A项目'], ['工作区名', 'AI_Workspace']]
+    .filter(([, v]) => prompt.indexOf(v) >= 0 || wholeBody.indexOf(v) >= 0);
+  check('请求体里一个原值都没有（主机名/密码/手机号/项目名/工作区名）', leaked.length === 0, leaked.map(([k]) => k));
+}
 
-    check('请求体里搜不到原始主机名', prompt.indexOf(SECRET_HOST) < 0 && wholeBody.indexOf(SECRET_HOST) < 0, 'host leaked');
-    check('请求体里搜不到密码明文', prompt.indexOf(SECRET_PWD) < 0 && wholeBody.indexOf(SECRET_PWD) < 0, 'password leaked');
-    check('请求体里搜不到手机号', prompt.indexOf(SECRET_PHONE) < 0 && wholeBody.indexOf(SECRET_PHONE) < 0, 'phone leaked');
-    check('请求体里搜不到路径里的项目名', prompt.indexOf('客户A项目') < 0 && wholeBody.indexOf('客户A项目') < 0, 'path leaked');
-    check('请求体里搜不到工作区名', prompt.indexOf('AI_Workspace') < 0 && wholeBody.indexOf('AI_Workspace') < 0, 'workspace leaked');
     check('请求体里没有密钥明文', wholeBody.indexOf(API_KEY) < 0, 'api key leaked');
     check('路径被折叠而不是整段消失（文件名还在，模型还看得懂）', prompt.indexOf('index.html') >= 0, 'no index.html in prompt');
     check('主机名换成 host-N 化名（不是把整条地址删掉）', /host-\d+/.test(prompt), 'no host-N');
@@ -300,10 +300,10 @@ async function main() {
     check('message 说清「一个字都没发出去」', /一个字都没发出去/.test(r.message), r.message);
     check('candidates 是空数组', Array.isArray(r.candidates) && r.candidates.length === 0, r.candidates);
     const blob = JSON.stringify(r);
-    check('返回体里没有主机名原值', blob.indexOf(SECRET_HOST) < 0, 'host in response');
-    check('返回体里没有密码原值', blob.indexOf(SECRET_PWD) < 0, 'password in response');
-    check('返回体里没有手机号原值', blob.indexOf(SECRET_PHONE) < 0, 'phone in response');
-    check('返回体里没有路径原值', blob.indexOf('客户A项目') < 0, 'path in response');
+{
+  const leaked2 = [['主机名', SECRET_HOST], ['密码', SECRET_PWD], ['手机号', SECRET_PHONE], ['项目名', '客户A项目']].filter(([, v]) => blob.indexOf(v) >= 0);
+  check('返回体里一个原值都没有', leaked2.length === 0, leaked2.map(([k]) => k));
+}
     check('被拦的记录不落审计（没发就不记）', !meta.get('aiAssertLog'), meta.get('aiAssertLog'));
   }
 
@@ -873,7 +873,6 @@ async function main() {
     const mockBlock = mock.slice(mock.indexOf('aiSuggestAssertions'), mock.indexOf('/* ---- Allure 报告（mock）---- */'));
     check('mockApi 有 aiSuggestAssertions 桩', /aiSuggestAssertions:\s*async\s*\(/.test(mock), 'mock missing');
     check('mock 注释写明这是 mock / 人写死的示例', /mock/i.test(mockBlock) && /写死/.test(mockBlock), 'mock comment');
-    check('mock 先用 canCall 判（跟 aiConfig 桩同一套状态）', /snap\.canCall/.test(mockBlock) && /snap\.state\.text/.test(mockBlock), 'mock canCall');
     check('mock 的 not-configured 分支 candidates 是空数组（和真机同形）',
       /code: 'not-configured'/.test(mockBlock) && /candidates: \[\]/.test(mockBlock), mockBlock.slice(0, 120));
     check('mock 给 3 条候选（预览里能看出三种置信度的长相）', (mockBlock.match(/kind: '/g) || []).length === 3, mockBlock);

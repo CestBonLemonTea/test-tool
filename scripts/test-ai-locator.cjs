@@ -294,12 +294,13 @@ async function main() {
     const call = calls[0] || { url: '', opts: {} };
     const prompt = promptTextOf(call);
     const wholeBody = String(call.opts && call.opts.body);
+{
+  /* v0.91.4：5 条逐个 indexOf → 1 条全量扫描 */
+  const leaked = [['主机名', SECRET_HOST], ['令牌', SECRET_TOKEN], ['手机号', SECRET_PHONE], ['项目名', '客户A项目'], ['工作区名', 'AI_Workspace']]
+    .filter(([, v]) => prompt.indexOf(v) >= 0 || wholeBody.indexOf(v) >= 0);
+  check('请求体里一个原值都没有（主机名/令牌/手机号/项目名/工作区名）', leaked.length === 0, leaked.map(([k]) => k));
+}
 
-    check('请求体里搜不到原始主机名', prompt.indexOf(SECRET_HOST) < 0 && wholeBody.indexOf(SECRET_HOST) < 0, 'host leaked');
-    check('请求体里搜不到令牌明文', prompt.indexOf(SECRET_TOKEN) < 0 && wholeBody.indexOf(SECRET_TOKEN) < 0, 'token leaked');
-    check('请求体里搜不到手机号', prompt.indexOf(SECRET_PHONE) < 0 && wholeBody.indexOf(SECRET_PHONE) < 0, 'phone leaked');
-    check('请求体里搜不到路径里的项目名', prompt.indexOf('客户A项目') < 0 && wholeBody.indexOf('客户A项目') < 0, 'path leaked');
-    check('请求体里搜不到工作区名', prompt.indexOf('AI_Workspace') < 0 && wholeBody.indexOf('AI_Workspace') < 0, 'workspace leaked');
     check('请求体里没有密钥明文', wholeBody.indexOf(API_KEY) < 0, 'api key leaked');
     check('脱敏不是整段抹掉：稳定的结构化信息还在', prompt.indexOf('name="username"') >= 0, 'structure lost');
     check('页面里的可见文字还在（模型要靠它判断元素）', prompt.indexOf('登录') >= 0, 'label lost');
