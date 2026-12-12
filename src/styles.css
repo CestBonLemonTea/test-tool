@@ -6327,19 +6327,25 @@ body {
   overflow: hidden;
 }
 
-/* 详情内容切换时的过渡（v0.89.2）：换一条记录不该「啪」地闪一下换掉 */
+/*
+ * 详情内容切换时的过渡（v0.89.2 首版 → v0.89.3 两轮调慢）。
+ *
+ * 演进：0.18s/4px（用户：肉眼没感觉）→ 0.32s/8px（用户：还要再慢）→ **0.45s/10px**。
+ * 曲线仍是缓出（起手快、收尾慢）：慢的如果配线性，会觉得「卡」而不是「顺」。
+ * 位移跟着放大到 10px —— 时间拉长而距离不变，观感会更像「淡入」而不是「推上来」。
+ */
 .collection-detail-body {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  animation: detail-in 0.18s ease both;
+  animation: detail-in 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) both;
 }
 
 @keyframes detail-in {
   from {
     opacity: 0;
-    transform: translateY(4px);
+    transform: translateY(10px);
   }
   to {
     opacity: 1;
@@ -6347,9 +6353,24 @@ body {
   }
 }
 
+/*
+ * 系统开了「减少动态效果」时：**不再彻底不动，而是只保留淡入**。
+ *
+ * 原先是 animation: none —— 结果这类用户点哪一行都像瞬间替换，和「没做过渡」一样。
+ * 淡入不产生位移（不会引起前庭不适），但足以让人感觉到内容换了。
+ */
 @media (prefers-reduced-motion: reduce) {
   .collection-detail-body {
-    animation: none;
+    animation: detail-fade 0.24s ease both;
+  }
+}
+
+@keyframes detail-fade {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
   }
 }
 

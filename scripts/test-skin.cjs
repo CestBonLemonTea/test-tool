@@ -343,7 +343,22 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   const body = ruleBody('.collection-detail-body') || '';
   check('详情容器挂了入场动画', /animation:\s*detail-in/.test(body), body);
   check('有 detail-in 关键帧', /@keyframes\s+detail-in/.test(cssCode), 'no keyframes');
-  check('减少动态效果时取消动画', /prefers-reduced-motion[\s\S]{0,120}?\.collection-detail-body\s*\{[^}]*animation:\s*none/.test(cssCode), 'no reduced-motion');
+  /*
+   * v0.89.3：用户反馈 0.18s「肉眼没感觉到」。这条钉住「不许再调回看不见的速度」——
+   * 时长必须 ≥0.3s，位移必须 ≥6px。
+   */
+  const durMatch = /animation:\s*detail-in\s+([\d.]+)s/.exec(body);
+  const dur = durMatch ? Number(durMatch[1]) : 0;
+  check(`入场时长 ≥0.4s（太短就看不见；实际 ${dur}s）`, dur >= 0.4, dur);
+  const keyBody = (cssCode.match(/@keyframes\s+detail-in\s*\{[\s\S]*?\n\}/) || [''])[0];
+  const shift = /translateY\((\d+)px\)/.exec(keyBody);
+  check(`入场位移 ≥8px（太小等于没动；实际 ${shift ? shift[1] : 0}px）`, !!shift && Number(shift[1]) >= 8, shift ? shift[1] : 'none');
+  /*
+   * 减少动态效果时必须**还有淡入**，不能 animation:none ——
+   * 那样这类用户点哪一行都像瞬间替换，等于白做。
+   */
+  check('减少动态效果时保留淡入（不是彻底不动）', /prefers-reduced-motion[\s\S]{0,160}?animation:\s*detail-fade/.test(cssCode), 'reduced-motion kills all motion');
+  check('有 detail-fade 关键帧（只动透明度）', /@keyframes\s+detail-fade/.test(cssCode), 'no fade keyframes');
 
   const collectionSrc = read('src', 'components', 'CollectionPage.tsx');
   check('详情按记录 id 作 key（换记录才重放动画）', /className="collection-detail-body"\s+key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no key');
