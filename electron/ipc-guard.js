@@ -179,6 +179,12 @@ function isScanChannel(channel) {
  * @param {() => void} deps.assertUnlocked 锁定态会抛 code='LOCKED' 的函数
  * @returns {(channel: string, fn: Function) => void}
  */
+/**
+ * 创建唯一的通道注册入口。
+ *
+ * @param {{ ipcMain: any, assertUnlocked: () => void }} deps
+ * @returns {(channel: string, fn: (...args: any[]) => any) => any}
+ */
 function createHandle(deps) {
   const { ipcMain, assertUnlocked } = deps || {};
   if (!ipcMain || typeof ipcMain.handle !== 'function') {

@@ -257,6 +257,8 @@
    */
   --pg-strip-h: 72px;
   --pg-strip-h-folded: 36px;
+  /** 矮屏（@media max-height:800px）两套页头共用的压缩高度：56px = 标题 22 + 工具行 24 + 间距 */
+  --pg-strip-h-compact: 56px;
   /**
    * 一页除正文以外、由上到下占掉的固定高度合计（页头 + 标签栏 + 状态栏），
    * 用于「右栏钉在视口里、正文自己滚」那类 calc()。
@@ -1138,11 +1140,24 @@ body {
 }
 
 @media (max-height: 800px) {
-  /* 矮屏（1366×768 这种）：普通页面页头压到 40px。
-     PageShell 那条 72px 顶部条不再跟着压 —— 它已经把原来 44+4+40=88 的两层
-     并成一层，本来就比旧结构矮 16px，再压就会把工具行挤没。 */
+  /*
+   * 矮屏（1366×768 这种）：**两套页头压到同一个高度 56px**（v0.92.1）。
+   *
+   * 原来只压 .page-head 到 40px、.pg-head 保持 72px —— 从集合页切到设置页时
+   * 页头 72↔40 横跳，正是 v0.91.1 想消灭的「像换了个软件」。
+   *
+   * 为什么取 56 而不是 40：.pg-head 里住两行（标题 22px + 工具行 24px + 4px 间距），
+   * 压到 40 会把工具行挤没。56 刚好放得下两行，而且比 72 明显省地方。
+   */
   .page-head {
-    min-height: 40px;
+    min-height: var(--pg-strip-h-compact);
+  }
+  .pg-head {
+    flex-basis: var(--pg-strip-h-compact);
+  }
+  /* 工具行跟着瘦一档，否则 56px 里上下两行贴太死 */
+  .pg-bar {
+    min-height: 20px;
   }
   .pg-status {
     flex-basis: 24px;

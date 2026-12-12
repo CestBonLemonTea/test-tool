@@ -81,6 +81,24 @@ function main() {
     for (const [k, list] of seen) if (list.length > 1) intra.push({ suite: f, key: k, count: list.length });
   }
 
+  /*
+   * 断言质量（P1-13）：光数条数会被「凑数」骗。
+   *   · regexPct —— 判定式里出现 /…/.test( 的比例，这类断言读的是源码文本：
+   *     改个变量名就红、真出语义 bug 却照绿；
+   *   · reverse  —— 源码里有没有「造坏样本证明护栏能抓」的痕迹（反向验证）。
+   * 两个数都不该被当 KPI，但趋势能看出「绿灯含金量」在涨还是在跌。
+   */
+  for (const row of perSuite) {
+    const text = fs.readFileSync(path.join(DIR, row.suite), "utf8");
+    const blocks = text.split(/\bcheck\s*\(/).slice(1);
+    let regexHit = 0;
+    for (const b of blocks) {
+      if (/\/[^/\n]{2,}\/[gimsuy]*\.test\(/.test(b)) regexHit += 1;
+    }
+    row.regexPct = blocks.length ? Math.round((regexHit / blocks.length) * 100) : 0;
+    row.reverse = /(坏样本|反例|故意写坏|应当报|应该报|negative case|bad case)/.test(text);
+  }
+
   const total = perSuite.reduce((s, x) => s + x.count, 0);
   console.log('=== 规模 ===');
   console.log('套件 ' + files.length + ' 个 / 具名断言 ' + total + ' 条');
@@ -92,6 +110,18 @@ function main() {
     .slice(0, 10)
     .forEach((x) => console.log('  ' + String(x.count).padStart(4) + '  ' + x.suite + '  (' + x.kb + 'KB)'));
   console.log('');
+  console.log('=== 断言质量：源码正则占比最高的 8 个套件 ===');
+  console.log('  （占比高 = 主要在读源码文本；不是错，但重构就会红，需要人看出真假）');
+  perSuite
+    .slice()
+    .sort((a, b) => b.regexPct - a.regexPct)
+    .slice(0, 8)
+    .forEach((x) => console.log('  ' + String(x.regexPct).padStart(3) + '%  ' + x.suite + '  (' + x.count + ' 条)'));
+  const withReverse = perSuite.filter((x) => x.reverse).length;
+  console.log('  有反向验证（造坏样本证明确能抓）的套件：' + withReverse + ' / ' + perSuite.length);
+  const regexy = perSuite.filter((x) => x.regexPct >= 60).length;
+  console.log('  源码正则占比 ≥60% 的套件：' + regexy + ' 个（这些套件改实现就会红，需人工判断真假）');
+
   console.log('=== 跨套件重复（同一句断言写在多个套件里）===');
   console.log('  共 ' + cross.length + ' 组；前 15 组：');
   cross.slice(0, 15).forEach((c) => console.log('  · ' + c.suites.length + ' 个套件  ' + c.raw.slice(0, 56)));

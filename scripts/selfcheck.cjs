@@ -147,6 +147,116 @@ function findFrontendImports() {
 /* ============================================================
  * 3. 脚本语法（#8）
  * ============================================================ */
+/**
+ * 主进程内核的类型检查（P1-12，v0.92.1）。
+ *
+ * 背景：渲染层有 tsc 兜着，主进程 700KB 一行都没查过。整个 electron/ipc 打开是 540 个错
+ * （模块依赖都没标类型），只能渐进。这里先钉住「所有通道都会经过」的两个文件：
+ * ipc-errors.js（错误整形）与 ipc-guard.js（唯一注册入口）。
+ *
+ * 判据用「退出码 + 错误行」而不是只看退出码：tsc 有些情况会 exit 0 但打进 stderr。
+ */
+function checkMainTypes() {
+  const cfg = path.join(ROOT, 'tsconfig.preflight-main.json');
+  if (!fs.existsSync(cfg)) {
+    add('warn', '主进程类型', 'tsconfig.preflight-main.json', 0, '配置文件不见了，跳过主进程类型检查');
+    return;
+  }
+  const tscBin = path.join(ROOT, 'node_modules', 'typescript', 'bin', 'tsc');
+  let text = "";
+  try {
+    // tsc 有错时退出码非 0，execFileSync 会抛；错误信息在 err.stdout 里
+    execFileSync(process.execPath, [tscBin, '-p', cfg, '--noEmit'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+  } catch (e) {
+    text = String((e && e.stdout) || "") + String((e && e.stderr) || "");
+  }
+  const lines = text.split(/\r?\n/).filter((l) => /error TS\d+/.test(l));
+  for (const line of lines.slice(0, 20)) {
+    const m = /^(.+?)\((\d+),\d+\): error (TS\d+): (.*)$/.exec(line.trim());
+    if (!m) {
+      add('error', '主进程类型', 'electron/ipc', 0, line.trim().slice(0, 180));
+      continue;
+    }
+    add('error', '主进程类型', m[1], +m[2], '[' + m[3] + '] ' + m[4], '这两个文件是所有 IPC 通道的公共内核，类型错了影响面是全局的');
+  }
+  if (lines.length > 20) {
+    add('error', '主进程类型', 'electron/ipc', 0, '还有 ' + (lines.length - 20) + ' 条没列出来，先修前面这些');
+  }
+}
+
+/**
+ * 设置项接线自检（P1-10 前置，v0.92.1）。
+ *
+ * 一个设置从「界面能改」到「真的生效」要经过：
+ *   ipc-settings.js 的 allowed 白名单 → main.js 的 DEFAULT_SETTINGS → 渲染层消费者。
+ * 三处都是手写的，漏一处的表现不是报错，而是「设置了不生效」——最难查的那类。
+ *
+ * 这里做三件事（全部只读源码）：
+ *   ① allowed 里的每个键，都要在 DEFAULT_SETTINGS 里有默认值；
+ *   ② DEFAULT_SETTINGS 里的每个键，都要在 allowed 里（否则界面上改了存不进去）；
+ *   ③ 每个 allowed 键至少要在 src/ 里被引用一次（否则存进去了也没人读）。
+ */
+function checkSettingsWiring() {
+  const readFile = (p) => fs.readFileSync(p, 'utf8');
+  const ipc = readFile(path.join(ROOT, 'electron', 'ipc', 'ipc-settings.js'));
+  const mainSrc = readFile(path.join(ROOT, 'electron', 'main.js'));
+
+  const allowedMatch = /const allowed = \[([\s\S]*?)\];/.exec(ipc);
+  if (!allowedMatch) { add('warn', '设置接线', 'electron/ipc/ipc-settings.js', 0, '没找到 allowed 白名单，跳过'); return; }
+  const allowed = [...allowedMatch[1].matchAll(/'([A-Za-z0-9_]+)'/g)].map((m) => m[1]);
+
+  // DEFAULT_SETTINGS：从 `const DEFAULT_SETTINGS = {` 到下一个 `};`
+  const dIdx = mainSrc.indexOf('const DEFAULT_SETTINGS = {');
+  if (dIdx < 0) { add('warn', '设置接线', 'electron/main.js', 0, '没找到 DEFAULT_SETTINGS，跳过'); return; }
+  const dEnd = mainSrc.indexOf('\n};', dIdx);
+  const dBlock = dEnd > 0 ? mainSrc.slice(dIdx, dEnd) : mainSrc.slice(dIdx, dIdx + 4000);
+  const defaults = [...dBlock.matchAll(/^\s*([A-Za-z0-9_]+)\s*:/gm)].map((m) => m[1]);
+
+  /*
+   * 这几个键**故意**不在 allowed 白名单里，必须保留：
+   *   · pin            —— PIN 只能走 pin:set 通道（带旧 PIN 校验 + 试错节流），
+   *                       如果能从 settings:set 直接写，等于绕过了整套 PIN 保护；
+   *   · trayHintShown  —— 托盘提示只显示过一次的标记，纯内部状态，界面不该改。
+   * 它们出现在 DEFAULT_SETTINGS 里是正常的（新装要给初值），所以豁免。
+   */
+  const INTERNAL_KEYS = new Set(['pin', 'trayHintShown']);
+  const allowedSet = new Set(allowed);
+  const defaultSet = new Set(defaults);
+
+  // ① 白名单里的键必须有默认值
+  for (const k of allowed) {
+    if (!defaultSet.has(k)) {
+      add('error', '设置接线', 'electron/main.js', 0, '白名单里有 ' + k + '，但 DEFAULT_SETTINGS 没有默认值（新装用户读到 undefined）');
+    }
+  }
+
+  // ② 默认值必须在白名单里
+  for (const k of defaults) {
+    if (INTERNAL_KEYS.has(k)) continue;
+    if (!allowedSet.has(k)) {
+      add('error', '设置接线', 'electron/ipc/ipc-settings.js', 0, 'DEFAULT_SETTINGS 有 ' + k + '，但 allowed 白名单没有（界面上改了存不进去）');
+    }
+  }
+
+  // ③ 每个键至少有一个渲染层消费者
+  /* 自备一个递归收集：selfcheck 里没有现成的 walk（原来只在 findFrontendImports 内部有） */
+  const collect = (dir, out) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) collect(p, out);
+      else if (/\.(ts|tsx)$/.test(e.name)) out.push(p);
+    }
+    return out;
+  };
+  const srcFiles = collect(path.join(ROOT, 'src'), []);
+  const srcText = srcFiles.map((p) => readFile(p)).join('\n');
+  for (const k of allowed) {
+    if (srcText.indexOf(k) < 0) {
+      add('error', '设置接线', 'src/', 0, '设置项 ' + k + ' 在主进程能存，但 src/ 里没有任何地方读它（死设置）');
+    }
+  }
+}
+
 function checkScriptSyntax() {
   const files = [];
   const scriptsDir = path.join(ROOT, 'scripts');
@@ -236,6 +346,8 @@ function main() {
   const skipTypes = process.argv.includes('--no-types');
 
   if (!skipTypes) checkTypes();
+  if (!skipTypes) checkMainTypes();
+  checkSettingsWiring();
   findFrontendImports();
   const syn = checkScriptSyntax();
   checkHardcodedPaths();
@@ -247,7 +359,7 @@ function main() {
     console.log(JSON.stringify({ errors: errs, warnings: warns }, null, 2));
   } else {
     console.log('=== 提交前自检 ===');
-    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 4 类');
+    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 6 类');
     console.log('');
 
     if (!results.length) {

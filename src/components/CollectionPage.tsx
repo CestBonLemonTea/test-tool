@@ -82,6 +82,16 @@ const PAGE_SIZE = 50;
 const NARROW_W = 1180;
 
 /**
+ * 分栏的最小窗口宽度（v0.92.1）。
+ *
+ * 低于它就退回抽屉模式。算式：正文 = 窗口 − 侧栏(226/200) − .main 内边距 40；
+ * 分栏要再扣右栏 340 + gap 12，而表格自身 min-width 是 760。
+ * 1240 时正文约 1014 − 352 = 662 → 仍要横向滚，但至少首列 + 关键列还在；
+ * 再窄就真的只剩两列半，不如回抽屉（老路径一行没改）。
+ */
+const SPLIT_MIN_W = 1240;
+
+/**
  * 「分栏 + 窄窗口砍列」的两档阈值（v0.91.0 跟着右栏宽度重算）。
  *
  * 这两个数管的不是窗口宽度，是**表格能拿到多少像素**。实测（1440 窗口、右栏 340）：
@@ -1584,11 +1594,31 @@ export default function CollectionPage({
   */
   const [winW, setWinW] = useState<number>(() => (typeof window === 'undefined' ? 1920 : window.innerWidth));
   useEffect(() => {
-    const onResize = () => setWinW(window.innerWidth);
-    onResize();
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+    /*
+   * v0.92.1（P1-9）：rAF 合帧 + 80ms 去抖。
+   * winW 直接决定「砍哪几列」（columns 每帧重建），拖动时每帧 setState 会看到列闪；
+   * 去抖只合并拖动过程中的中间态，**松手 80ms 后一定落一次准确值** ——
+   * 最后一次不能省，否则拖完列不跟着变（那才是真 bug）。
+   */
+  let raf = 0;
+  let timer: any = null;
+  const apply = () => setWinW(window.innerWidth);
+  const onResize = () => {
+    if (raf) return;
+    raf = window.requestAnimationFrame(() => {
+      raf = 0;
+    });
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(apply, 80);
+  };
+  apply();
+  window.addEventListener('resize', onResize);
+  return () => {
+    window.removeEventListener('resize', onResize);
+    if (timer) clearTimeout(timer);
+    if (raf) window.cancelAnimationFrame(raf);
+  };
+}, []);
 
   /**
  * 点空白处收起筛选（v0.91.5 用户批注）。
@@ -1625,15 +1655,27 @@ React.useEffect(() => {
     const holder: any = tableRef.current;
     const el = holder && (holder.nativeElement || holder);
     if (!el || !(el instanceof Element)) return undefined;
-    const measure = () => setTableW(el.clientWidth);
-    measure();
+    /* v0.92.1（P1-9）：ResizeObserver 拖动时每帧回调，合并成 60ms 一次 */
+    let measureTimer: any = null;
+    const measureNow = () => setTableW(el.clientWidth);
+    const measure = () => {
+      if (measureTimer) clearTimeout(measureTimer);
+      measureTimer = setTimeout(measureNow, 60);
+    };
+    measureNow();
     if (typeof ResizeObserver === 'undefined') {
       window.addEventListener('resize', measure);
-      return () => window.removeEventListener('resize', measure);
+      return () => {
+        window.removeEventListener('resize', measure);
+        if (measureTimer) clearTimeout(measureTimer);
+      };
     }
     const ro = new ResizeObserver(measure);
     ro.observe(el);
-    return () => ro.disconnect();
+    return () => {
+        ro.disconnect();
+        if (measureTimer) clearTimeout(measureTimer);
+      };
   }, [isSplitLayout]);
   /**
    * 列权重。分栏时两处要改：
@@ -2203,7 +2245,8 @@ React.useEffect(() => {
    * 用户原话「抽屉切换记录要点 2 次」：点行弹抽屉、看完再关掉，同一件事做两遍；
    * 分栏之后点一行只换右边内容。没开这个开关的集合走老路径，一行都不用改。
    */
-  const split = conf.layout === 'split';
+  /* v0.92.1：分栏不仅看配置，还看窗口宽度 —— 太窄时右栏会把表格挤到没法用 */
+  const split = conf.layout === 'split' && winW >= SPLIT_MIN_W;
 
   /**
    * 顶部聚合条：近 7 天次数 / 通过率 / 失败最多的接口 / 最慢 P95。

@@ -292,12 +292,24 @@ export default function WeatherLayer({ kind, primary, density }: Props) {
       start();
     }
 
+    /*
+     * v0.92.1（P1-9）：resize 去抖。
+     *
+     * 原来每个 resize 事件都 stop → resize → start，而 resize() 里要 createField
+     * 重建整场粒子；拖窗口时等于每帧重建一次上百个对象，掉帧，雪还会「重来一次」。
+     * 现在 150ms 去抖：拖动过程中的中间态全部合并，停手后重建一次。
+     */
+    let resizeTimer: any = null;
     const onResize = () => {
-      const was = raf;
-      stop();
-      resize();
-      if (reduce) return;
-      if (was) start();
+      if (resizeTimer) clearTimeout(resizeTimer);
+      resizeTimer = setTimeout(() => {
+        resizeTimer = null;
+        const was = raf;
+        stop();
+        resize();
+        if (reduce) return;
+        if (was) start();
+      }, 150);
     };
     const onVisible = () => {
       if (reduce) return;
@@ -311,6 +323,7 @@ export default function WeatherLayer({ kind, primary, density }: Props) {
     return () => {
       stop();
       window.removeEventListener('resize', onResize);
+      if (resizeTimer) clearTimeout(resizeTimer);
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [kind, primary, density]);

@@ -274,6 +274,24 @@ check('全项目只有 runs 是分栏（别的集合还是抽屉）', splitKeys.
  * ============================================================ */
 const pageSrc = read('src/components/CollectionPage.tsx');
 check('分栏开关读配置（conf.layout === split）', /conf\.layout === 'split'/.test(pageSrc));
+/*
+ * v0.92.1（P1-7）：分栏必须同时看窗口宽度。
+ * 只读配置的话，1080 窗口下正文只剩 ~448px，而表格 min-width 760 —— 必然横向滚。
+ */
+check(
+  '分栏有最小窗口宽度断点（低于它就回抽屉模式）',
+  /const SPLIT_MIN_W = \d+;/.test(pageSrc) && /winW >= SPLIT_MIN_W/.test(pageSrc),
+  'split ignores window width'
+);
+check(
+  '断点取值合理（1100~1400，别写成 800 形同虚设）',
+  (() => {
+    const m = /const SPLIT_MIN_W = (\d+);/.exec(pageSrc);
+    const v = m ? Number(m[1]) : 0;
+    return v >= 1100 && v <= 1400;
+  })(),
+  (() => { const m = /const SPLIT_MIN_W = (\d+);/.exec(pageSrc); return m ? m[1] : 'none'; })()
+);
 check('没有把集合名写死进 if（key === runs）', !/(conf\.)?key\s*===\s*['"]runs['"]/.test(pageSrc));
 check('分栏详情常驻在右侧（detailPanel 被渲染）', /\{detailPanel\}/.test(pageSrc));
 check('分栏时不再挂抽屉（split ? null : RecordDetail）', /\{split \? null : <RecordDetail \{\.\.\.detailProps\} \/>\}/.test(pageSrc));
