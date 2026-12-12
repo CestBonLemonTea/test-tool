@@ -373,7 +373,17 @@ check('weatherShapes 导出 drawMapleLeaf', typeof shapes.drawMapleLeaf === 'fun
 }
 check('WeatherLayer 引入 drawMapleLeaf', /drawMapleLeaf/.test(layerCode), 'not imported');
 check('WeatherLayer 有 drawLeaf 且按 leaf 分发（两处：首帧 + 每帧）', (layerCode.match(/drawLeaf\(p\)/g) || []).length === 2, (layerCode.match(/drawLeaf\(p\)/g) || []).length);
-check('落叶颜色走 leafColor（琥珀掺主题色，不写死）', /leafColor\(primary\)/.test(layerCode), 'no leafColor');
+/*
+ * v0.91.6：叶子不再是「手描贝塞尔」，而是**借用 🍁 字形**。
+ * 手描两版都被吐槽（先像榴莲、再像色块）—— 那就别描了，直接用系统 emoji 的字形。
+ * 但配色只借形状自己上：emoji 的配色由系统字体决定（实测同一台机器渲染成粉色），不可控。
+ */
+check('落叶用 🍁 字形做精灵图（不是每帧手描路径）', /fillText\('🍁'/.test(layerCode), 'no emoji glyph');
+check('精灵图只做一次（getLeafSprite 有缓存变量）', /let leafSprite: HTMLCanvasElement \| null \| undefined/.test(layerCode) && /if \(leafSprite !== undefined\) return leafSprite/.test(layerCode), 'no cache');
+check('只借形状、颜色自己上（source-in 遮罩重填 leafColor）', /globalCompositeOperation = 'source-in'/.test(layerCode) && /fillStyle = leafColor\(primary\)/.test(layerCode), 'no recolor');
+check('每帧走 drawImage（不再逐帧解析路径）', /ctx\.drawImage\(sp/.test(layerCode), 'no drawImage');
+check('没有 emoji 字体时退回矢量枫叶（不留空白）', /drawMapleLeaf\(ctx, p\.r, leafColor\(primary\)/.test(layerCode), 'no vector fallback');
+check('字形画不出像素时把精灵图置空（靠真检测，不靠猜字体名）', /data\[k\] > 8/.test(layerCode) && /leafSprite = drawn \? off : null/.test(layerCode), 'no glyph probe');
 }
 
 /* ---------- 密度滑杆（v0.88.0）：可调，过阈值只提醒不拦 ---------- */

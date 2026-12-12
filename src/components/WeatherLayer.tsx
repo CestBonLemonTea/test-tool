@@ -187,13 +187,62 @@ export default function WeatherLayer({ kind, primary, density }: Props) {
      * 落叶（v0.91.5）：运动学和花瓣完全一样（下落 + 摆动 + 自转），只是画法换成枫叶轮廓。
      * 颜色不跟花瓣走 —— 绿主题下开绿花只是怪，长绿叶子是错（见 weatherFx 的 leafColor）。
      */
+    /**
+     * 🍁 精灵图：整页只做一次。字形画不出像素时返回 null（调用方退回矢量枫叶）。
+     * 用 emoji 而不是手工路径 —— 用户要的就是这个 emoji 的样子。
+     */
+    let leafSprite: HTMLCanvasElement | null | undefined;
+    const getLeafSprite = () => {
+      if (leafSprite !== undefined) return leafSprite;
+      const size = 128;
+      const off = document.createElement('canvas');
+      off.width = size;
+      off.height = size;
+      const c = off.getContext('2d');
+      if (!c) {
+        leafSprite = null;
+        return null;
+      }
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
+      c.font = Math.round(size * 0.84) + 'px "Segoe UI Emoji", "Apple Color Emoji", "Noto Color Emoji", sans-serif';
+      c.fillText('🍁', size / 2, size / 2 + size * 0.03);
+      /*
+       * 只借形状、颜色自己上：emoji 字形的配色由系统字体决定（实测同一台机器上
+       * Chrome 渲染成粉色），不可控。用 source-in 把字形当遮罩重填一遍，
+       * 得到「形状 = 🍁、颜色 = 主题琥珀」的叶子。
+       */
+      c.globalCompositeOperation = 'source-in';
+      c.fillStyle = leafColor(primary);
+      c.fillRect(0, 0, size, size);
+      c.globalCompositeOperation = 'source-over';
+      const data = c.getImageData(0, 0, size, size).data;
+      let drawn = false;
+      for (let k = 3; k < data.length; k += 4) {
+        if (data[k] > 8) {
+          drawn = true;
+          break;
+        }
+      }
+      leafSprite = drawn ? off : null;
+      return leafSprite;
+    };
+
     const drawLeaf = (p: any) => {
       const x = swayX(p);
+      const sp = getLeafSprite();
       ctx.save();
       ctx.translate(x, p.y);
       ctx.rotate(p.rot);
       ctx.globalAlpha = p.alpha;
-      drawMapleLeaf(ctx, p.r, leafColor(primary), leafInnerColor(primary));
+      if (sp) {
+        // emoji 自带配色，不再乘主题色；尺寸按半径换算（叶子本体约占 emoji 的 86%）
+        const d = p.r * 2.6;
+        ctx.drawImage(sp, -d / 2, -d / 2, d, d);
+      } else {
+        // 兜底：系统没有 emoji 字体时用矢量枫叶
+        drawMapleLeaf(ctx, p.r, leafColor(primary), leafInnerColor(primary));
+      }
       ctx.restore();
       ctx.globalAlpha = 1;
     };
