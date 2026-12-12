@@ -4,6 +4,7 @@ import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import { LOCATOR_MODES, previewLocatorCode } from '../../shared/locatorModes';
 import api from '../api';
 import SniffPanel, { type SniffBrowser, type SniffPhase, type SniffTarget } from './SniffPanel';
+import AiLocatorPanel from './ai/AiLocatorPanel';
 import { elementNameIssue, elementIdentifier, isLegalIdentifier, parsePlaywrightSnippet } from '../utils/playwrightSnippet';
 import type { ChainItem } from '../utils/playwrightSnippet';
 
@@ -441,6 +442,58 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
 
   /** 校验用哪个浏览器（bugC）：初始化时读 localStorage，切换时写回 */
   const [sniffBrowser, setSniffBrowser] = useState<SniffBrowser>(() => readSniffBrowser());
+
+  /* ============================================================
+   * AI 定位建议（规划 §4 阶段 4）
+   *
+   * 入口「AI 定位建议」只在**能调模型**时出现：
+   *   · aiConfig 回的 canCall 为 true 才渲染这个按钮，否则整块不存在
+   *     （规划 §5：没配好就整个消失，不是灰按钮 —— 灰按钮只会让人反复点）；
+   *   · 这一步只读配置（ai:config），不联网；关着 AI 时平台仍然一行请求都不发。
+   * 候选的「命中几个」由 AiLocatorPanel 自己走 sniff:start / sniff:highlight 真跑，
+   * 这个组件只负责把采纳的那一行插进草稿（不保存）。
+   * ============================================================ */
+  const [aiLocatorReady, setAiLocatorReady] = useState(false);
+  const [aiLocatorOpen, setAiLocatorOpen] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const fn = (api as any).aiConfig;
+    if (typeof fn !== 'function') return undefined;
+    Promise.resolve(fn())
+      .then((res: any) => {
+        if (alive && res && res.canCall === true) setAiLocatorReady(true);
+      })
+      .catch(() => {
+        /* 读不到配置就当没配好：不渲染入口，不报错 */
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  /**
+   * 采纳一条 AI 候选：往草稿里**插一行**，其余行一个字节不动。
+   *
+   * 末尾如果正好是一行全新的空行（新增记录时那行占位），就地替换它，
+   * 免得点一次采纳就在表格里多出一行空的；否则追加到末尾。
+   * `commit` 只更新草稿 + 通知上层，**不写库** —— 保存仍走编辑器原来的「保存」。
+   */
+  const adoptAiLocator = (row: { name: string; mode: string; selector: string; desc: string }) => {
+    const one: PageElement = {
+      name: String(row.name || '').trim() || 'el1',
+      mode: normalizeMode(row.mode),
+      selector: String(row.selector || '').trim(),
+      desc: String(row.desc || '').trim()
+    };
+    const next = rows.slice();
+    const last = next.length - 1;
+    const isBlankLast =
+      last >= 0 && !String(next[last].name || '').trim() && !String(next[last].selector || '').trim() && !String(next[last].desc || '').trim();
+    if (isBlankLast) next[last] = one;
+    else next.push(one);
+    commit(next);
+  };
 
   /** codegen 录制小窗的状态（文本/提示都在里面，关掉即清） */
   const [codegen, setCodegen] = useState<{
@@ -997,8 +1050,14 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
         <Button size="small" onClick={openCodegen} disabled={sniff.busy}>
           ⚡ 快速识别
         </Button>
+        {/* AI 定位建议：粘一段 HTML → 2~3 条候选 → 每条都跑实时校验（canCall 为假时整块不渲染） */}
+        {aiLocatorReady ? (
+          <Button size="small" onClick={() => setAiLocatorOpen(true)}>
+            AI 定位建议
+          </Button>
+        ) : null}
         <span style={{ fontSize: 12, color: 'var(--text-3)' }}>
-          校验：从第一行开始逐行高亮；识别：粘一段定位器代码（或拉起录制器）自动入库
+          校验：从第一行开始逐行高亮；识别：粘一段定位器代码（或拉起录制器）自动入库；AI 定位建议：粘一段 HTML，候选逐个校验后才给采纳
         </span>
         {String(pageUrl || '').trim() ? null : (
           <Tag color="orange" style={{ fontSize: 11 }}>
@@ -1209,6 +1268,19 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
           onSkip={seqSkip}
           onStopSeq={seqStop}
           onRestart={sniffRestart}
+        />
+      ) : null}
+
+      {/* AI 定位建议：候选的生命周期全在面板里（含浏览器会话），采纳才回到这张表格 */}
+      {aiLocatorReady ? (
+        <AiLocatorPanel
+          open={aiLocatorOpen}
+          pageUrl={String(pageUrl || '').trim()}
+          browser={sniffBrowser}
+          takenNames={rows.map((r) => String(r.name || '').trim()).filter(Boolean)}
+          canCall={aiLocatorReady}
+          onClose={() => setAiLocatorOpen(false)}
+          onAdopt={adoptAiLocator}
         />
       ) : null}
 

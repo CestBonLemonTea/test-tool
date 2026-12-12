@@ -113,6 +113,8 @@ function loadTsxModule(file, extraStubs) {
        */
       '../api': () => ({ __esModule: true, default: { sniffStatus: async () => ({ ok: true, running: false }), sniffStart: async () => ({ ok: false }), sniffHighlight: async () => ({ ok: false }), sniffReopen: async () => ({ ok: false }), sniffStop: async () => ({ ok: true }) } }),
       './SniffPanel': () => ({ __esModule: true, default: () => null, describeResult: () => ({ lines: [], tone: 'muted' }), phaseLabel: () => '', browserLabel: () => '' }),
+      // v0.87.0：编辑器多了「AI 定位建议」入口（内部的模型通道 + 校验会话都不在本套件范围）
+      './ai/AiLocatorPanel': () => ({ __esModule: true, default: () => null }),
       // v0.54.1：编辑器多了「codegen 录制」入口（用不到解析器，给最小桩）
       '../utils/playwrightSnippet': () => ({ __esModule: true, parsePlaywrightSnippet: () => ({ rows: [], skipped: 0, duplicates: 0 }), toIdentifier: () => 'el1' })
     },

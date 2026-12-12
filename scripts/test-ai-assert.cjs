@@ -893,7 +893,10 @@ async function main() {
     check('本套件登记进 suites.cjs', /'test-ai-assert\.cjs'/.test(suites), 'not registered');
 
     const ipcUnique = read('scripts/test-ipc-unique.cjs');
-    check('通道总数被抬到 141（141 = 原 140 + ai:suggestAssertions）', /const EXPECTED_CHANNELS = 141;/.test(ipcUnique), 'channel count');
+    /* 141 是**本阶段那条线**（140 + ai:suggestAssertions）的下限。后面的阶段（v0.87.0 的
+     * ai:clusterNotes 起）还会继续加通道，这里只钉「被抬到了 141 以上」，
+     * 不钉死具体数字 —— 同 test-ai-explain.cjs 对 139 的写法，免得每个新阶段都得回来改这一行。 */
+    check('通道总数被抬到 141 以上（141 = 原 140 + ai:suggestAssertions）', /const EXPECTED_CHANNELS = 1(?:4[1-9]|[5-9]\d);/.test(ipcUnique), 'channel count');
   }
 }
 

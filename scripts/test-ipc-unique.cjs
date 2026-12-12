@@ -51,7 +51,9 @@ const ELECTRON_DIR = path.join(__dirname, '..', 'electron');
  * v0.84.0：加 AI 接入三通道（ai:config / ai:save / ai:test）→ 136 + 3 = 139 */
 /* v0.85.0：加 ai:explain → 139 + 1 = 140 */
 /* v0.86.0：加 ai:suggestAssertions → 140 + 1 = 141 */
-const EXPECTED_CHANNELS = 141;
+/* v0.87.0：加 ai:clusterNotes（阶段 5 压测报告解读）→ 141 + 1 = 142
+ * v0.87.0：再加 ai:suggestLocators（阶段 4 元素定位建议）→ 142 + 1 = 143 */
+const EXPECTED_CHANNELS = 143;
 
 /**
  * 递归列出 electron/ 下所有 .js。

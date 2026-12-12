@@ -25,6 +25,11 @@ import StepsList, { AllureStep, StepSummary } from '../components/StepsList';
 import AllureArchive from '../components/AllureArchive';
 import CodeBlock from '../components/CodeBlock';
 import JmxReportSummary from '../components/JmxReportSummary';
+import AiClusterNotesPanel, {
+  ClusterNoteLine,
+  type ClusterNoteInput,
+  type ClusterNotesHandoff
+} from '../components/ai/AiClusterNotesPanel';
 import { useAllureHandoff } from '../features/allure/handoff';
 import { TOOLS } from '../../shared/collections';
 import { DIALOG_W } from '../dialogWidth';
@@ -95,6 +100,45 @@ type FlakyItem = {
   history: string[];
   flaky: boolean;
 };
+
+/**
+ * 失败聚类 → 交给主进程的**聚合摘要**（`docs/AI接入规划.md` §4 阶段 5）。
+ *
+ * 只挑三样：每个类的 key、命中用例数、几条错误样本。
+ * **整份报告不进这个结构**：没用例列表、没附件、没 jtl —— 阶段 5 的原话是
+ * 「已有失败聚类结果 + 每类 3~5 条错误样本（forDigest，只发样本不发整份报告）」。
+ * 真主进程那一侧还会再过一遍 forDigest 的字段白名单，这里是第一道「不传」。
+ *
+ * 样本取每类下用例的 message **首行**（后面的堆栈对「这是什么错」没增量，
+ * 却会把 prompt 撑到几万字），去重、最多 5 条；一条都没有时退回聚类自己的 sample。
+ * errorRate 是「这一类占全部失败用例的百分比」，失败总数为 0 时干脆不给
+ * （写 0% 会被读成真实值）。
+ */
+function clusterNoteInputs(clusters: Cluster[], summary: any): ClusterNoteInput[] {
+  if (!Array.isArray(clusters) || !clusters.length) return [];
+  const failTotal =
+    summary && typeof summary.failed === 'number' && typeof summary.broken === 'number' ? summary.failed + summary.broken : 0;
+
+  return clusters
+    .map((c) => {
+      const seen = new Set<string>();
+      const samples: string[] = [];
+      for (const t of Array.isArray(c.tests) ? c.tests : []) {
+        const first = String((t && t.message) || '').split('\n')[0].trim();
+        if (!first || seen.has(first)) continue;
+        seen.add(first);
+        samples.push(first);
+        if (samples.length >= 5) break;
+      }
+      if (!samples.length && c.sample) samples.push(String(c.sample));
+
+      const count = Number(c.count) || 0;
+      const one: ClusterNoteInput = { key: String(c.key || c.pattern || ''), count, samples };
+      if (failTotal > 0) one.errorRate = Math.round((count / failTotal) * 1000) / 10;
+      return one;
+    })
+    .filter((c) => !!c.key);
+}
 
 /**
  * 状态 → 图标 + 颜色
@@ -302,6 +346,29 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
   const tests: Test[] = data ? data.tests : [];
   const summary = data ? data.summary : null;
   const clusters: Cluster[] = data ? data.clusters : [];
+
+  /**
+   * 失败聚类注脚（`docs/AI接入规划.md` §4 阶段 5）。
+   *
+   * 分工：`AiClusterNotesPanel` 负责「问模型 + 错误分层 + 复制」，注脚通过 onNotes
+   * 交回这里；这里只负责把每条注脚按 key 贴到**对应那张聚类卡下面**。
+   * 为什么不让面板自己排版：注脚必须长在卡片里（紧挨着那一类），而聚类卡是页面
+   * 自己渲染的 —— 面板要改卡片结构，就得把整块聚类搬进面板，那是另一种耦合。
+   *
+   * 关掉开关时：面板返回 null、这里也没数据，页面上一个节点都不多出来
+   * （阶段 5 验收：「关掉开关后报告页与现在逐像素一致」）。
+   */
+  const [aiNotes, setAiNotes] = useState<ClusterNotesHandoff | null>(null);
+  /** 只挑 key / 命中数 / 几条样本 —— 整份报告不进这个结构（见 clusterNoteInputs 的注释） */
+  const noteInputs = useMemo(() => clusterNoteInputs(clusters, summary), [clusters, summary]);
+  /** key → 注脚（同一个 key 只认第一条：主进程那份清洗也是这个口径） */
+  const noteByKey = useMemo(() => {
+    const map: Record<string, ClusterNotesHandoff['notes'][number]> = {};
+    (aiNotes ? aiNotes.notes : []).forEach((n) => {
+      if (!map[n.key]) map[n.key] = n;
+    });
+    return map;
+  }, [aiNotes]);
 
   // Flaky
   const [flakyDirs, setFlakyDirs] = useState<string[]>([]);
@@ -992,6 +1059,21 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
                       <span className="cluster-pattern mono">{c.pattern}</span>
                     </div>
                     <div className="cluster-sample muted">{c.sample}</div>
+                    {/*
+                      模型注脚（阶段 5）：**只加不改** —— 上面那行模式、命中数、
+                      样本、下面的用例列表全是既有聚类的原样输出，这里只多一行批注。
+                      没有注脚（没点、没配、这一类模型没写）时整行不渲染，卡片和现在一模一样。
+                    */}
+                    {aiNotes && noteByKey[c.key] ? (
+                      <ClusterNoteLine
+                        note={noteByKey[c.key]}
+                        model={aiNotes.model}
+                        at={aiNotes.at}
+                        ms={aiNotes.ms}
+                        refLabel="失败聚类"
+                        refId={'第 ' + (i + 1) + ' 类'}
+                      />
+                    ) : null}
                     <details className="cluster-details">
                       <summary>展开 {c.count} 个用例</summary>
                       <ul>
@@ -1008,6 +1090,17 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
                   </div>
                 ))
               )}
+
+              {/*
+                阶段 5「压测报告解读」的入口：**紧挨在最后一张聚类卡下面**，放在同一个滚动列里。
+                为什么不放在 .report-clusters 外面：那个容器是 flex:1（撑满整页高度），
+                放外面会被顶到页面最底下，离聚类卡隔着半屏空白 —— 那不叫「紧挨着」。
+                · 没配 / 关着 → 面板自己返回 null，这里一个节点都不多（关掉时逐像素一致靠的就是这条）；
+                · 不给外层加 margin：版式由面板自己的 padding 撑。
+              */}
+              {noteInputs.length ? (
+                <AiClusterNotesPanel clusters={noteInputs} reportName={shortDir(dir)} onNotes={setAiNotes} />
+              ) : null}
             </div>
           ) : null}
 

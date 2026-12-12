@@ -6,11 +6,14 @@
  * 它不改变任何现有行为：enabled 不是 true 时，平台仍然一行网络请求都不发。
  *
  * 通道：ai:config / ai:save / ai:test（配置）+ ai:explain（阶段 2 失败原因解释）
- *      + ai:suggestAssertions（阶段 3 断言建议）。
+ *      + ai:suggestAssertions（阶段 3 断言建议）+ ai:suggestLocators（阶段 4 元素定位建议）
+ *      + ai:clusterNotes（阶段 5 压测报告解读）。
  * ai:explain / ai:suggestAssertions 的三条硬约束（改之前先读）：
  *   ① 界面只传 `{collection, id}`，**记录由主进程自己读**，不接受界面塞内容；
  *   ② 往外发的每一字节都过 shared/shareForModel.js 的 forRecord（never 直拦、先脱敏）；
  *   ③ 落审计只落「问过谁、发了多少、命中几处脱敏」，**不落 prompt 正文与模型回复**。
+ * ai:clusterNotes 的第 ① 条反过来：它的入参**就是**聚合摘要（界面算不出整份报告），
+ * 但同样不许自带脱敏 —— 每类都过 forDigest 的字段白名单，见下面那个通道的注释。
  *
  * 断言建议还多一条：**这个通道绝不写库**。它只读记录、只回候选，
  * 勾选与不勾选是界面的事；不勾选时记录必须一个字节都不变（规划 §4 阶段 3 验收）。
@@ -36,13 +39,19 @@ const {
   canCall
 } = require('../../shared/aiConfig');
 
-const { forRecord, forPaste } = require('../../shared/shareForModel');
+const { forRecord, forPaste, forDigest } = require('../../shared/shareForModel');
 const {
   buildExplainMessages,
   parseExplainReply,
   RAW_FALLBACK_MARK,
   buildAssertionMessages,
-  parseAssertionReply
+  parseAssertionReply,
+  buildClusterNoteMessages,
+  parseClusterNotes,
+  CLUSTER_MAX,
+  buildLocatorMessages,
+  parseLocatorReply,
+  LOCATOR_HTML_MAX_CHARS
 } = require('../../shared/aiPrompts');
 
 /**
@@ -81,6 +90,18 @@ const LOG_MAX = 20;
 /** 断言建议单独一份审计（和解释失败分开：两种功能的成本/结论不该混在一张表里） */
 const LOG_KEY_ASSERT = 'aiAssertLog';
 const LOG_MAX_ASSERT = 20;
+
+/** 报告解读单独一份审计：只记「几类 / 哪个模型 / 耗时 / 命中几处」，不记 prompt 与回复正文 */
+const LOG_KEY_CLUSTER = 'aiClusterLog';
+const LOG_MAX_CLUSTER = 20;
+
+/** 定位建议单独一份审计：只记「哪个模型 / 耗时 / 命中几处脱敏 / 几条候选」，不记 prompt 与回复正文 */
+const LOG_KEY_LOCATOR = 'aiLocatorLog';
+const LOG_MAX_LOCATOR = 20;
+
+/** 每类最多发几条样本（规划 §4 阶段 5：每类 3~5 条），每条最多多少字 */
+const CLUSTER_SAMPLE_KEEP = 5;
+const CLUSTER_SAMPLE_MAX_CHARS = 300;
 
 function register(deps) {
   const { handle, store, assertUnlocked } = deps;
@@ -647,6 +668,527 @@ function register(deps) {
         return afterRequest(
           'timeout',
           '等了 ' + cfg.timeoutMs + 'ms 模型没回应（超时）：这不是「模型说没建议」，是压根没问到。地址对不对、模型是不是在忙、这台机器出不出得去，三选一',
+          { ms }
+        );
+      }
+      return afterRequest('network', '连不上模型服务（' + ms + 'ms）：' + clip(scrub(err && err.message, apiKey), 160), { ms });
+    }
+  });
+
+  /**
+   * ============================================================
+   * ai:suggestLocators —— 阶段 4「元素定位建议」
+   * ============================================================
+   * 规划 §4 阶段 4 的原话：
+   *   「输入：一段 HTML 片段（forPaste）或圈选区域；输出：2~3 个候选（css / xpath），
+   *     每个都跑一次现有校验并显示命中元素个数；只有校验通过的才给「采纳」」。
+   * 所以这条通道**只到「候选」为止**：校验是界面拿 sniff:start / sniff:highlight 真跑的，
+   * 落库是用户点「采纳」之后走编辑器原来的保存路径。
+   *
+   * 和另外三条的三个不同（都是有意的）：
+   *   ① **入参就是一段 HTML 片段**，没有记录、没有集合 —— 所以脱贫路口只有 forPaste
+   *      （强制脱敏、没有「可外发」档：一段从页面上抠下来的 HTML 不知道属于哪条记录）；
+   *   ② 先脱敏再截断（不是先截断再脱敏）：截断可能把一段密钥正好切在 8000 上，
+   *      剩下的半截就不再匹配任何规则了。宁可多发几个字，也不能留这个口子；
+   *   ③ `no-candidate` 与 `parse-failed` 是两种 code：
+   *      「回了，但清洗后一条都不剩」和「压根没抠出 JSON」混在一起，
+   *      用户会以为模型坏了，其实前一种说明它老老实实说了「这段没稳定特征」。
+   *
+   * 返回形状（字段名界面已按这个在写，别改名）：
+   *   { ok, code, message, candidates:[{mode,selector,reason}], meta:{model,ms,hits,warnings} }
+   * code 的语义：
+   *   not-configured / no-html                        —— 没问到（一个字都没出去）；
+   *   timeout / network / http-NNN                    —— 没连上；
+   *   bad-response / parse-failed / no-candidate      —— 答得不认识（连上了，但给的东西用不了）。
+   *
+   * **绝不写库**：只回候选，审计只落 aiLocatorLog（上限 20、无正文）。
+   */
+  handle('ai:suggestLocators', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+    const warnings = [];
+    const hits = [];
+
+    const pageName = String((payload && payload.pageName) || '').trim();
+    const pageUrl = String((payload && payload.pageUrl) || '').trim();
+    const elementName = String((payload && payload.elementName) || '').trim();
+
+    /** 没发请求就结束的路径（不落审计：一个字都没出去，没什么可记的） */
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, candidates: [] },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings: warnings.slice() }, meta || {})
+        }
+      );
+
+    /* ---- ① 没配好就不许发（文案照抄 describeState，不另写一套） ---- */
+    if (!canCall({ ...cfg, hasKey })) {
+      return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    }
+
+    /* ---- ② 没有 HTML 片段就别问：没有片段，模型只能凭空编一个选择器 ---- */
+    const rawHtml = payload && payload.html;
+    if (typeof rawHtml !== 'string' || !rawHtml.trim()) {
+      return stop(
+        'no-html',
+        '还没有粘 HTML 片段：在 DevTools 里把目标元素那一块右键 → Copy → Copy element，粘到上面的框里再来一次'
+      );
+    }
+
+    /* ---- ③ 外发闸门：forPaste（强制脱敏、没有可外发档），然后才截断 ----
+     * 片段之外，页面名 / 页面地址 / 元素名也一起过同一道闸门：
+     * 地址里天然带着主机名，只洗片段不洗地址，等于洗了个寂寞。 */
+    const maskText = (text) => {
+      const r = forPaste(String(text === undefined || text === null ? '' : text));
+      for (const h of (r && r.hits) || []) hits.push({ path: '', kind: h.kind });
+      return String((r && r.data) || '');
+    };
+
+    const maskedText = maskText(rawHtml);
+    const safePageName = maskText(pageName);
+    const safePageUrl = maskText(pageUrl);
+    const safeElementName = maskText(elementName);
+
+    let html = maskedText;
+    if (html.length > LOCATOR_HTML_MAX_CHARS) {
+      html = html.slice(0, LOCATOR_HTML_MAX_CHARS);
+      /* 报**用户粘的那段原文**的长度（脱敏会把某些片段缩短，报脱敏后的长度对不上账） */
+      warnings.push(
+        '这段 HTML 有 ' +
+          rawHtml.length +
+          ' 个字符，只发了前 ' +
+          LOCATOR_HTML_MAX_CHARS +
+          ' 个字符（后面的没发：粘少一点、只粘目标元素那一块，候选会更准）'
+      );
+    }
+    if (!html.trim()) {
+      return stop('no-html', '这段 HTML 脱敏之后什么都不剩了，没法拿它定位：换一段带结构的片段试试');
+    }
+
+    /* ---- ④ 密钥只在这一刻解出来，只进请求头 ---- */
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) {
+        return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+      }
+    }
+
+    /* ---- ⑤ 组装请求：单次、带超时、不重试 ---- */
+    const messages = buildLocatorMessages({ pageName: safePageName, pageUrl: safePageUrl, elementName: safeElementName, html });
+
+    const headers = { 'content-type': 'application/json', accept: 'application/json' };
+    if (needsKey(cfg)) headers.authorization = 'Bearer ' + apiKey;
+
+    const body = JSON.stringify({ model: cfg.model, messages, temperature: 0.2, stream: false });
+    const url = buildChatUrl(cfg);
+
+    /** 发出去之后的所有出口都走这里：顺手落一条审计（只有元信息，没有 prompt 与回复正文） */
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_LOCATOR, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          count: Array.isArray(result.candidates) ? result.candidates.length : 0,
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_LOCATOR) list.shift();
+        store.setMeta(LOG_KEY_LOCATOR, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    /** 发出去之后的失败出口：candidates 一律空数组（没内容就别填，别让人把占位当定位值） */
+    const afterRequest = (code, message, meta) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, candidates: [] },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
+      });
+      const ms = Date.now() - started;
+      const text = await res.text().catch(() => '');
+
+      if (!res.ok) {
+        return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
+      }
+
+      /* ---- ⑥ 响应体：不是 JSON / 没有 content，都要说清是哪一种 ---- */
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        return afterRequest(
+          'bad-response',
+          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          { ms }
+        );
+      }
+      if (parsed && parsed.error) {
+        return afterRequest('bad-response', '模型服务报错（' + ms + 'ms）：' + clip(scrub(errorTextOf(parsed), apiKey), 200), { ms });
+      }
+      const content = contentOfReply(parsed);
+      if (!content) {
+        return afterRequest(
+          'bad-response',
+          '模型的回复里没有 content 字段（' + ms + 'ms）：多半是模型名不认或这个接口不兼容，检查一下模型名',
+          { ms }
+        );
+      }
+
+      /* ---- ⑦ 解析 + 清洗：两种失败分开关 ---- */
+      const reply = parseLocatorReply(content);
+      for (const w of reply.warnings) warnings.push(w);
+
+      if (!reply.jsonOk) {
+        return afterRequest(
+          'parse-failed',
+          '模型回了话，但没按 JSON 数组的格式回（' + ms + 'ms）：' + clip(reply.warnings.join('；') || '回复里找不到 JSON 数组', 200) + '。可以再点一次，或者换个模型',
+          { ms }
+        );
+      }
+
+      if (!reply.candidates.length) {
+        return afterRequest(
+          'no-candidate',
+          '模型回了，但一条能用的定位候选都没有（' +
+            ms +
+            'ms）：' +
+            clip(reply.warnings.join('；') || '这段片段里没有稳定特征', 200) +
+            '。换个更完整的片段（把目标元素的父级一起复制）再试，别指望它硬凑',
+          { ms }
+        );
+      }
+
+      return finish({
+        ok: true,
+        code: 'ok',
+        message:
+          '模型给了 ' +
+          reply.candidates.length +
+          ' 条定位候选（' +
+          ms +
+          'ms' +
+          (cfg.model ? '，' + cfg.model : '') +
+          '）：下面逐个跑实时校验，命中唯一一个的才能采纳',
+        candidates: reply.candidates,
+        meta: { model: cfg.model || '', ms, hits: hitsLine(hits), warnings }
+      });
+    } catch (err) {
+      const ms = Date.now() - started;
+      const name = err && err.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        return afterRequest(
+          'timeout',
+          '等了 ' + cfg.timeoutMs + 'ms 模型没回应（超时）：这不是「模型说定位不出来」，是压根没问到。地址对不对、模型是不是在忙、这台机器出不出得去，三选一',
+          { ms }
+        );
+      }
+      return afterRequest('network', '连不上模型服务（' + ms + 'ms）：' + clip(scrub(err && err.message, apiKey), 160), { ms });
+    }
+  });
+
+  /**
+   * ============================================================
+   * ai:clusterNotes —— 阶段 5「压测报告解读」（给失败聚类加注脚）
+   * ============================================================
+   * 规划 §4 阶段 5 的原话：输入是「已有失败聚类结果 + 每类 3~5 条错误样本（forDigest，
+   * 只发样本不发整份报告）」，输出是「每类一句大概率是什么 + 建议看哪里」，
+   * 而且**不动现有聚类算法与结论，只加注脚**。
+   *
+   * 和前两个通道的三处不同（都是有意的）：
+   *   ① **入参就是聚合摘要**：聚类是报告页面的后端（electron/allure.js 的 clusterFailures）
+   *      算好的，界面手上只有「每类的 pattern / 命中数 / 几条 message」。整份报告
+   *      （tests 全量、jtl、attachments）**根本不在入参里** —— 这里也绝不从库里另读一份，
+   *      所以「只发样本」不是靠自觉，是没有第二个数据源；
+   *   ② 每一类都过 forDigest 的**字段白名单**（count / errorRate / samples），
+   *      额外字段（有人在 payload 里塞 fullReport、jtl.xml 之类）**一个都出不去**，
+   *      samples 先截到 5 条、每条 300 字，再交给 forDigest 脱敏；
+   *   ③ 一次请求覆盖全部类（最多 8 类），**不做「每类一个请求」** —— 8 次请求既贵又慢，
+   *      而且模型看不到彼此，反而更容易把两类写成同一件事。
+   *
+   * 返回形状（字段名界面已按这个在写，别改名）：
+   *   { ok, code, message, notes:[{key,note,where}], meta:{model,ms,hits,warnings} }
+   * code 的语义：
+   *   not-configured / blocked / no-clusters —— 没问到（一个字都没出去，notes 恒为空）；
+   *   timeout / network / http-NNN          —— 没连上；
+   *   bad-response / parse-failed           —— 答得不认识（连上了，但给的东西用不了）。
+   *
+   * **这个通道绝不写库**：只回注脚，审计只落 aiClusterLog（上限 20、无正文）。
+   */
+  handle('ai:clusterNotes', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+    const warnings = [];
+    const hits = [];
+
+    /** 没发请求就结束的路径（不落审计：一个字都没出去，没什么可记的） */
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, notes: [] },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings: warnings.slice() }, meta || {})
+        }
+      );
+
+    /* ---- ① 没配好就不许发（文案照抄 describeState，不另写一套） ---- */
+    if (!canCall({ ...cfg, hasKey })) {
+      return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    }
+
+    /* ---- ② 入参：只有聚合摘要。空 / 非法就直说，一个请求都不发 ---- */
+    const rawClusters = payload && Array.isArray(payload.clusters) ? payload.clusters : [];
+    if (!rawClusters.length) {
+      return stop('no-clusters', '没有失败聚类可解读（报告里没有失败用例，或者还没解析出聚类结果）：先在报告页把报告解析出来');
+    }
+
+    /** 每一类过一遍：挑字段 → 截样本 → forDigest 脱敏。任何一类不合格就整类跳过（不猜） */
+    const clean = [];
+    /** 「发出去的 key」→「界面认得的原 key」：key 脱敏后可能变样，回来的注脚要能贴回原卡片 */
+    const sentToOriginal = new Map();
+    for (let i = 0; i < rawClusters.length; i += 1) {
+      const c = rawClusters[i];
+      if (!c || typeof c !== 'object' || Array.isArray(c)) continue;
+
+      const keyRaw = String(c.key === undefined || c.key === null ? '' : c.key).trim();
+      if (!keyRaw) continue;
+
+      /**
+       * key 也是聚类模式，里面可能带着主机名 / 本地路径（真实报告的 pattern 常常是
+       * 「connect to host-1:443 timed out」这种），所以它单独过一次 forDigest ——
+       * 白名单字段是 count / errorRate / samples，key 不该被白名单顺带跳过。
+       */
+      const keyShare = forDigest({ key: keyRaw }, ['key']);
+      warnings.push(...(Array.isArray(keyShare.warnings) ? keyShare.warnings : []));
+      if (keyShare.blocked) {
+        return stop('blocked', '这批失败样本被外发策略拦住了，一个字都没发出去：报告内容里出现了标为「不外发」的记录');
+      }
+      const key = String((keyShare.data && keyShare.data.key) || '').trim();
+      if (!key) continue;
+      for (const h of keyShare.hits || []) hits.push({ path: 'clusters[' + i + '].key', kind: h.kind });
+
+      /* count / errorRate 只是数字，照原样带走（非有限数就当没给） */
+      const count = Number(c.count);
+      const errorRateRaw = Number(c.errorRate);
+      const hasRate = isFinite(errorRateRaw) && errorRateRaw >= 0 && errorRateRaw <= 100;
+
+      /* 样本：先截数量再截长度，两件事各自记一条 warning（别让用户以为模型只看到 2 条） */
+      const rawSamples = Array.isArray(c.samples) ? c.samples : [];
+      const usable = rawSamples.filter((s) => s !== undefined && s !== null && String(s).trim());
+      if (usable.length > CLUSTER_SAMPLE_KEEP) {
+        warnings.push('第 ' + (i + 1) + ' 类给了 ' + usable.length + ' 条样本，只发前 ' + CLUSTER_SAMPLE_KEEP + ' 条');
+      }
+      let clippedChars = 0;
+      const samples = usable.slice(0, CLUSTER_SAMPLE_KEEP).map((s) => {
+        const text = String(s);
+        if (text.length > CLUSTER_SAMPLE_MAX_CHARS) {
+          clippedChars += 1;
+          return text.slice(0, CLUSTER_SAMPLE_MAX_CHARS);
+        }
+        return text;
+      });
+      if (clippedChars) {
+        warnings.push('第 ' + (i + 1) + ' 类有 ' + clippedChars + ' 条样本超过 ' + CLUSTER_SAMPLE_MAX_CHARS + ' 字，已截断');
+      }
+
+      /* 白名单：只有这三个字段有资格出去（key 已在上面单独脱敏） */
+      const share = forDigest({ count: isFinite(count) ? count : undefined, errorRate: hasRate ? errorRateRaw : undefined, samples }, [
+        'count',
+        'errorRate',
+        'samples'
+      ]);
+      warnings.push(...(Array.isArray(share.warnings) ? share.warnings : []));
+      if (share.blocked) {
+        return stop('blocked', '这批失败样本被外发策略拦住了，一个字都没发出去：报告内容里出现了标为「不外发」的记录');
+      }
+      for (const h of share.hits || []) hits.push({ path: 'clusters[' + i + '].' + h.path, kind: h.kind });
+
+      const sentSamples = Array.isArray(share.data && share.data.samples)
+        ? share.data.samples.map((s) => String(s === undefined || s === null ? '' : s))
+        : [];
+      const one = { key, originalKey: keyRaw, samples: sentSamples };
+      if (share.data && share.data.count !== undefined) one.count = share.data.count;
+      if (share.data && share.data.errorRate !== undefined) one.errorRate = share.data.errorRate;
+      if (sentToOriginal.has(key)) {
+        // 脱敏后撞名（两类的 pattern 只在被打掉的那一段不同）：只留先到的那一类，另一类说清楚
+        warnings.push('第 ' + (i + 1) + ' 类脱敏后和前一类撞成了同一个 key，已跳过（这一类这次没有注脚）');
+        continue;
+      }
+      sentToOriginal.set(key, keyRaw);
+      clean.push(one);
+    }
+
+    if (!clean.length) {
+      return stop('no-clusters', '这批聚类一条能用的都没有（每类都没有 key）：报告页上的聚类结果可能是空的，重新解析一次看看');
+    }
+
+    /* ---- ③ 一次请求覆盖全部类，最多 8 类（多了就取前 8，并说明） ---- */
+    let clusterList = clean;
+    if (clusterList.length > CLUSTER_MAX) {
+      warnings.push('这次有 ' + clusterList.length + ' 个失败聚类，只发前 ' + CLUSTER_MAX + ' 类（要全覆盖就先按模块拆报告再跑）');
+      clusterList = clusterList.slice(0, CLUSTER_MAX);
+    }
+
+    /* ---- ④ 密钥只在这一刻解出来，只进请求头 ---- */
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) {
+        return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+      }
+    }
+
+    /* ---- ⑤ 组装请求：单次、带超时、不重试 ---- */
+    const messages = buildClusterNoteMessages({
+      lang: payload && payload.lang === 'java' ? 'java' : 'other',
+      reportName: String((payload && payload.reportName) || '').trim(),
+      clusters: clusterList
+    });
+
+    const headers = { 'content-type': 'application/json', accept: 'application/json' };
+    if (needsKey(cfg)) headers.authorization = 'Bearer ' + apiKey;
+
+    const body = JSON.stringify({ model: cfg.model, messages, temperature: 0.2, stream: false });
+    const url = buildChatUrl(cfg);
+
+    /** 发出去之后的所有出口都走这里：顺手落一条审计（只有元信息，没有 prompt 与回复正文） */
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_CLUSTER, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          clusters: clusterList.length,
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_CLUSTER) list.shift();
+        store.setMeta(LOG_KEY_CLUSTER, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    /** 发出去之后的失败出口：notes 一律空数组（没内容就别填，别让人把占位当注脚） */
+    const afterRequest = (code, message, meta) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, notes: [] },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers,
+        body,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
+      });
+      const ms = Date.now() - started;
+      const text = await res.text().catch(() => '');
+
+      if (!res.ok) {
+        return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
+      }
+
+      /* ---- ⑥ 响应体：不是 JSON / 没有 content，都要说清是哪一种 ---- */
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        return afterRequest(
+          'bad-response',
+          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          { ms }
+        );
+      }
+      if (parsed && parsed.error) {
+        return afterRequest('bad-response', '模型服务报错（' + ms + 'ms）：' + clip(scrub(errorTextOf(parsed), apiKey), 200), { ms });
+      }
+      const content = contentOfReply(parsed);
+      if (!content) {
+        return afterRequest(
+          'bad-response',
+          '模型的回复里没有 content 字段（' + ms + 'ms）：多半是模型名不认或这个接口不兼容，检查一下模型名',
+          { ms }
+        );
+      }
+
+      /**
+       * ---- ⑦ 解析 + 清洗 ----
+       * 一条都没通过就 parse-failed，并把**每条被丢掉的原因**拼进 message：
+       * 用户能看出是「模型乱写（造了不存在的类）」还是「格式不符」，而不是只收到一句「解析失败」。
+       */
+      const reply = parseClusterNotes(
+        content,
+        clusterList.map((c) => c.key)
+      );
+      for (const w of reply.warnings) warnings.push(w);
+
+      /**
+       * key 回填：模型看到/抄回来的是**脱敏后**的 key，界面卡片挂的是原 key。
+       * 这里翻译回来，界面就能按 key 直接贴到对应卡片 —— 不翻译的话，
+       * 只要 pattern 里有主机名这类被打码的片段，注脚就会静默地贴不上（最难查的那种）。
+       */
+      const back = (key) => (sentToOriginal.has(key) ? sentToOriginal.get(key) : key);
+      const notes = reply.notes.map((n) => ({ key: back(n.key), note: n.note, where: n.where }));
+
+      if (!notes.length) {
+        return afterRequest(
+          'parse-failed',
+          '模型回了话，但一条能用的注脚都没有（' + ms + 'ms）：' + clip(reply.warnings.join('；') || '回复里没有可用的注脚', 200) + '。可以再点一次，或者换个模型',
+          { ms }
+        );
+      }
+
+      return finish({
+        ok: true,
+        code: 'ok',
+        message:
+          '模型给 ' + notes.length + ' 类补了注脚（共 ' + clusterList.length + ' 类，' + ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：只是批注，聚类结论没动',
+        notes,
+        meta: { model: cfg.model || '', ms, hits: hitsLine(hits), warnings }
+      });
+    } catch (err) {
+      const ms = Date.now() - started;
+      const name = err && err.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        return afterRequest(
+          'timeout',
+          '等了 ' + cfg.timeoutMs + 'ms 模型没回应（超时）：这不是「模型说看不懂」，是压根没问到。地址对不对、模型是不是在忙、这台机器出不出得去，三选一',
           { ms }
         );
       }

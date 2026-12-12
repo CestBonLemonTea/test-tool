@@ -7324,3 +7324,158 @@ body {
   font-size: var(--fs-xs);
   color: var(--text-3);
 }
+
+/* ================= 26 AI 建议：压测报告解读的聚类注脚（阶段 5） ================= */
+/*
+ * 两个落点、两套版式：
+ *   · .ai-cluster-notes —— 失败聚类块**下面**那条入口（动作 + 灰字说明 + 结果/错误/降级提示）；
+ *   · .cluster-ai-note  —— 每个聚类卡里那一行注脚（来源标记 + 大概率 + 先看）。
+ *
+ * 铁律：这两个类**不许给外层加 margin**。开关关着的时候这块整个不渲染，
+ * 报告页要和没有这个功能时一模一样（阶段 5 验收原话）。所以上边距只给「自己的起始」，
+ * 由 .ai-cluster-notes 的 padding-top 撑，不改旁边任何既有块的间距。
+ *
+ * 注脚要一眼看出是机器加的：左边一条主色虚线 + 浅主色底，和手写的样本行分开。
+ */
+.ai-cluster-notes {
+  flex: 0 0 auto;
+  padding: var(--sp-2);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+  color: var(--text-body);
+}
+.ai-cluster-notes-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+}
+.ai-cluster-notes-hint {
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.ai-cluster-notes-copy {
+  margin-left: auto;
+  height: 22px;
+  padding: 0 var(--sp-1);
+  font-size: var(--fs-sm);
+}
+.ai-cluster-notes-body {
+  margin-top: var(--sp-1);
+}
+.ai-cluster-notes-done {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.ai-cluster-notes-empty {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.ai-cluster-notes-hits {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+.ai-cluster-notes-warn {
+  margin-top: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 2px solid var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-xs);
+}
+.ai-cluster-notes-warn-item {
+  margin-top: 1px;
+}
+/* 失败态：标题说「哪一类问题」，原文一行照显，最后一句「先干嘛」 */
+.ai-cluster-notes-error {
+  margin-top: var(--sp-2);
+  padding-top: var(--sp-1);
+  border-top: 1px dashed var(--line-soft);
+}
+.ai-cluster-notes-error-title {
+  font-weight: 600;
+  color: var(--text);
+}
+.ai-cluster-notes-error-msg {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ai-cluster-notes-error-hint {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* 一行注脚：贴在聚类卡里（样本行下面、用例折叠上面） */
+.cluster-ai-note {
+  margin-top: var(--sp-1);
+  padding: var(--sp-1) var(--sp-2);
+  border-left: 2px dashed var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+/* 卡内的来源标记比块级那一份紧凑：不要它的下边距与虚线，避免和注脚正文打架 */
+.cluster-ai-note .ai-source {
+  padding-bottom: 0;
+  border-bottom: 0;
+  gap: 0 var(--sp-1);
+}
+.cluster-ai-note-line {
+  margin-top: 2px;
+  color: var(--text-body);
+  overflow-wrap: anywhere;
+}
+.cluster-ai-note-k {
+  color: var(--primary-text);
+  font-weight: 600;
+}
+.cluster-ai-note-k + .cluster-ai-note-v {
+  margin-right: var(--sp-2);
+}
+
+/* ============================================================
+ * AI 定位建议（阶段 4，src/components/ai/AiLocatorPanel.tsx）
+ * ============================================================
+ * 只有两处需要样式兜底，其余在这个组件里内联：
+ *   · .ai-locator-candidate —— 一条候选的卡片（三个候选之间要有清晰的边界，
+ *     否则「哪条是可采纳的」会被看成一大段）；
+ *   · .ai-locator-verdict —— 校验结论那一行。**失败必须比成功更显眼**：
+ *     加粗 + 危险色 + 左侧竖线，让人一眼看到「这条不能用」，
+ *     而不是「按钮是灰的，大概还没轮到」。
+ * 颜色全部走项目令牌（--danger / --line-soft / --surface），不硬编码色值。
+ */
+.ai-locator-candidate {
+  transition: border-color 0.15s ease;
+}
+.ai-locator-candidate:hover {
+  border-color: var(--line-strong, #c9cee0);
+}
+.ai-locator-candidate code {
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-1);
+}
+.ai-locator-verdict {
+  padding-left: var(--sp-2);
+  border-left: 3px solid transparent;
+}
+.ai-locator-verdict.is-usable {
+  border-left-color: var(--primary);
+}
+.ai-locator-verdict.is-unusable {
+  border-left-color: var(--danger);
+  font-weight: 600;
+  background: var(--danger-soft, rgba(205, 41, 41, 0.06));
+  border-radius: var(--radius-sm);
+}

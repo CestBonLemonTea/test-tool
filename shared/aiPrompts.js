@@ -2,10 +2,12 @@
 /**
  * aiPrompts.js —— 「AI 建议」的提示词模板与回复解析（纯函数、零依赖、可单测）。
  *
- * 现在有两套，各管一个阶段（规划 §4）：
+ * 现在有四套，各管一个阶段（规划 §4）：
  *   · 阶段 2「失败原因解释」—— buildExplainMessages / parseExplainReply（三段文本）；
- *   · 阶段 3「断言建议」    —— buildAssertionMessages / parseAssertionReply（JSON 数组 → 候选断言）。
- * 两套共用同一套「不做脱敏」的前提与同一套截断工具（clip / textOf），别的互不干扰。
+ *   · 阶段 3「断言建议」    —— buildAssertionMessages / parseAssertionReply（JSON 数组 → 候选断言）；
+ *   · 阶段 5「压测报告解读」—— buildClusterNoteMessages / parseClusterNotes（每类一条注脚）；
+ *   · 阶段 4「元素定位建议」—— buildLocatorMessages / parseLocatorReply（HTML 片段 → css / xpath 候选）。
+ * 四套共用同一套「不做脱敏」的前提与同一套截断工具（clip / textOf），别的互不干扰。
  *
  * ============================================================
  * 这个文件为什么单独存在
@@ -567,6 +569,484 @@ function parseAssertionReply(text) {
   return { candidates, warnings };
 }
 
+/* ============================================================
+ * 5. 阶段 5：压测报告解读（给「失败聚类」加注脚）
+ * ============================================================
+ * 这一套和前两套的输入完全不同：**不拿记录、不拿响应体**，只拿本地算好的聚合摘要
+ * （每类一行错误模式 + 几条样本）。理由是规划 §4 阶段 5 的原话：
+ *   「已有失败聚类结果 + 每类 3~5 条错误样本（forDigest，只发样本不发整份报告）」。
+ * 所以这里**没有**「拼一整份报告进 prompt」的口子，调用方也只有 ipc-ai 的
+ * ai:clusterNotes 一个（主进程侧先过 forDigest 白名单）。
+ *
+ * 和其他两套一样：本文件一个字节都不脱敏，调用方给什么就排什么。
+ *
+ * 最重要的一条禁令是「不许合并类」：聚类是平台算出来的既有结论，
+ * 模型一旦说「这几类其实是一回事」，用户就会以为报告里的计数错了。
+ * 所以提示词里明写「几类就几条」，解析器也只接受给定 key 的注脚。
+ */
+
+/** 一次最多送几类：再多就该先收窄报告范围，而不是让模型一口气读二十类 */
+const CLUSTER_MAX = 8;
+
+/** note（大概率是什么）的长度上限：一句话，屏幕上一行放得下 */
+const CLUSTER_NOTE_MAX_CHARS = 60;
+
+/** where（先看哪里）的长度上限：一句话，要能指出具体指标 / 日志 / 配置项 */
+const CLUSTER_WHERE_MAX_CHARS = 100;
+
+const CLUSTER_SYSTEM_PROMPT = [
+  '你是一名性能测试 / 自动化测试工程师的助手。',
+  '下面给你的是「一份已经跑完的报告里、由平台自己算好的失败聚类」：每一类有编号、错误模式、命中用例数，以及几条脱敏后的错误样本。',
+  '你的任务是给每一类补一条注脚：这类错误大概率是什么，以及先去看哪里。',
+  '',
+  '输出格式（必须严格照做，不要开场白、不要解释、不要结语、不要注释）：',
+  '只输出一个 JSON 数组，数组每一项就是一条注脚，字段固定这三个：',
+  '{"key": "…", "note": "…", "where": "…"}',
+  '- key：原样抄下面给出的那一类的 key，一个字都不许改，也不许自己造一类；同一个 key 只能出现一次。',
+  '- note：大概率是什么，一句话，不超过 60 字。用「大概率是……」这种留余地的说法，不写「肯定」「就是」这种定论口气。',
+  '  直接写判断内容，**不要**以「大概率」「大概率是」开头 —— 界面上那一行本来就有「大概率：」这个前缀。',
+  '- where：先看哪里，一句话，要指出具体的指标 / 日志 / 配置项。',
+  '  同样不要以「先看」开头（界面已经有「先看：」前缀）。',
+  '  例如：`聚合报告里 Average 和 P90 的差值`、`线程组的 Ramp-Up 与线程数`、`响应体里的 code 字段`、`网关日志里该时间段的 502`。',
+  '',
+  '硬性禁令（违反任何一条，这次回答就作废）：',
+  '1. 不许合并、不许重新归类、不许说「这几类其实是一回事」「可以归成一类」「同一类错误」。',
+  '   平台已经分好类了，你的活是给每一类各写一条：**给了几类就写几条，一条不少**。',
+  '2. 不许改动聚类结论：命中用例数、错误模式一个字都不许改，也不许说「这一类分错了」「应该拆成两类」。',
+  '3. 不许下结论式判定。只许写「大概率是……」，把判定权留给看这段话的人。',
+  '4. 不许编造报告里没有的指标。没给你 RT / TPS / 线程数 / JVM / 网络数据，就不许提这些数字，也不许编时间线。',
+  '5. 样本里的值都经过脱敏：`***` 是「原来有值但被抹掉了」，`host-1` 这类是化名后的主机，',
+  '   `<STR>` / `<N>` / `<PATH>` / `<TS>` / `<UUID>` 是聚类归一化时替换掉的原始取值。',
+  '   不要猜它们的原文，也不要因为这些占位符就说「数据缺失、无法判断」——照常看结构和关键字。',
+  '6. 样本不足以判断时，note 就照实写「样本不足以判断……」，再把先查哪里写清楚；不许硬编一个原因。',
+  '',
+  '语言：中文。语气：同事之间说话，短句。'
+].join('\n');
+
+/**
+ * 组装「聚类注脚」的 messages。
+ *
+ * @param {object} input
+ *   { lang, reportName, clusters:[{ key, count, errorRate, samples:[string] }] }
+ *   **clusters 必须是调用方已经过 forDigest 挑字段 + 脱敏的**（本函数不脱敏，理由同文件头）。
+ *   `errorRate` 是「这个类占全部失败用例的百分比」，没有就整行不出现（不写 0%，那会被读成真值）。
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildClusterNoteMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const rawList = Array.isArray(src.clusters) ? src.clusters : [];
+  const clusters = rawList.filter((c) => c && typeof c === 'object' && !Array.isArray(c));
+
+  const lines = [];
+  lines.push('下面这份报告已经跑完了。失败用例由平台聚成了 ' + clusters.length + ' 类（内容已脱敏），请按系统消息的 JSON 格式逐类加注脚。');
+  lines.push('');
+  lines.push('报告：' + (textOf(src.reportName) || '（未提供）'));
+  lines.push(
+    '技术栈：' +
+      (textOf(src.lang) === 'java' ? 'Java（多半是 JMeter / JUnit / TestNG 这一套：看异常类型和栈顶）' : '（未提供：按样本里的关键字判断）')
+  );
+  lines.push('');
+  lines.push('要求：给每一类各写一条，' + clusters.length + ' 类就是 ' + clusters.length + ' 条，不许合并、不许漏。');
+
+  clusters.forEach((c, i) => {
+    lines.push('');
+    lines.push('【第 ' + (i + 1) + ' 类】');
+    lines.push('key：' + (textOf(c.key) || '（这一类没给 key，跳过它）'));
+    const count = c.count === undefined || c.count === null || c.count === '' ? '' : textOf(c.count);
+    lines.push('命中用例：' + (count ? count + ' 个' : '（报告里没给用例数）'));
+    if (c.errorRate !== undefined && c.errorRate !== null && c.errorRate !== '') {
+      lines.push('占全部失败用例：' + textOf(c.errorRate) + '%');
+    }
+    const samples = (Array.isArray(c.samples) ? c.samples : [])
+      .map((s) => textOf(s))
+      .filter((s) => String(s).trim())
+      .slice(0, 5);
+    if (!samples.length) {
+      lines.push('错误样本：（这一类没有给样本）');
+      return;
+    }
+    lines.push('错误样本（' + samples.length + ' 条）：');
+    samples.forEach((s, k) => {
+      // 堆栈是多行的：续行缩进进去，否则第 2 行开始会被读成「另一样本」
+      lines.push('  ' + (k + 1) + '. ' + String(s).replace(/\r?\n/g, '\n     '));
+    });
+  });
+
+  return [
+    { role: 'system', content: CLUSTER_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+/** key 比对用的归一：大小写 + 空白都不算差别（模型抄长 pattern 时容易多打一个空格） */
+function normKey(value) {
+  return String(value === undefined || value === null ? '' : value)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+/** 从解析结果里挑出注脚数组（裸数组 / {notes|items|clusters:[…]} / 单个注脚对象都认） */
+function pickNoteList(parsed) {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    for (const key of ['notes', 'items', 'clusters', 'suggestions', 'result']) {
+      if (Array.isArray(parsed[key])) return parsed[key];
+    }
+    // 只写了一类的时候模型常常不套数组，直接给一个对象
+    if (typeof parsed.key === 'string' || typeof parsed.note === 'string' || typeof parsed.where === 'string') return [parsed];
+  }
+  return null;
+}
+
+/**
+ * 单条注脚清洗。能挂到某一类就返回 {key,note,where}，否则 null + 一条 warning。
+ * `canon` 是「归一后的 key → 给定 key」的 Map；`seen` 防重复，同一个 key 只留第一条。
+ */
+function cleanNote(raw, index, warnings, canon, seen) {
+  const tag = '第 ' + index + ' 条';
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    warnings.push(tag + '不是一个对象（期望 {"key","note","where"}），已丢掉');
+    return null;
+  }
+
+  const rawKey = String(raw.key === undefined || raw.key === null ? '' : raw.key).trim();
+  if (!rawKey) {
+    warnings.push(tag + '没给 key（不知道该挂到哪一类），已丢掉');
+    return null;
+  }
+  const key = canon.get(normKey(rawKey));
+  if (!key) {
+    warnings.push(tag + '的 key「' + clip(rawKey, 40) + '」不在给定的 ' + canon.size + ' 类里（不许自己造类），已丢掉');
+    return null;
+  }
+  if (seen.has(key)) {
+    warnings.push(tag + '和前面某条是同一类（' + clip(key, 40) + '），只留第一条');
+    return null;
+  }
+
+  const note = shortText(raw.note, CLUSTER_NOTE_MAX_CHARS);
+  if (!note) {
+    warnings.push(tag + '（' + clip(key, 40) + '）的 note 是空的，已丢掉');
+    return null;
+  }
+  const where = shortText(raw.where, CLUSTER_WHERE_MAX_CHARS);
+  if (!where) {
+    warnings.push(tag + '（' + clip(key, 40) + '）的 where 是空的，已丢掉');
+    return null;
+  }
+
+  seen.add(key);
+  return { key, note, where };
+}
+
+/**
+ * 解析模型回复 → 聚类注脚。
+ *
+ * @param {string} text 模型回的正文（可能带 ```json 围栏、前后有解释、单对象、裸数组、空串）
+ * @param {string[]} clusterKeys 这次发出去的那几类的 key（**允许的清单**，不在里面的一律丢）
+ * @returns {{notes:Array<{key:string,note:string,where:string}>, warnings:string[]}}
+ *   解析不出来 / 一条都没通过清洗时 `notes` 是空数组，`warnings` 里写明原因。
+ *   **永不抛异常**（含非字符串入参、clusterKeys 非数组）。
+ */
+function parseClusterNotes(text, clusterKeys) {
+  const notes = [];
+  const warnings = [];
+
+  try {
+    if (!Array.isArray(clusterKeys) || !clusterKeys.length) {
+      warnings.push('没给出这一趟的聚类 key，无从对号，这次不收注脚');
+      return { notes, warnings };
+    }
+    if (typeof text !== 'string' || !text.trim()) {
+      warnings.push('模型没有返回任何内容（回复是空的），这次没有注脚');
+      return { notes, warnings };
+    }
+
+    /** 允许的 key：归一后的比对表（给出去的那几类，一个都不多） */
+    const canon = new Map();
+    clusterKeys.forEach((k) => {
+      const raw = String(k === undefined || k === null ? '' : k).trim();
+      if (raw) canon.set(normKey(raw), raw);
+    });
+    if (!canon.size) {
+      warnings.push('这一趟的聚类 key 全是空的，无从对号，这次不收注脚');
+      return { notes, warnings };
+    }
+
+    const jsonText = extractJsonText(text);
+    if (!jsonText) {
+      warnings.push('回复里找不到 JSON 数组（模型写的是散文或列表，不是约定的格式），这次没有注脚');
+      return { notes, warnings };
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      warnings.push('回复里的 JSON 解析不出来（' + clip(String((e && e.message) || e), 80) + '），这次没有注脚');
+      return { notes, warnings };
+    }
+
+    const list = pickNoteList(parsed);
+    if (!list) {
+      warnings.push('回复是 JSON，但里面没有数组（期望一个数组，每项是一条注脚）');
+      return { notes, warnings };
+    }
+    if (!list.length) {
+      warnings.push('模型给的是空数组：这几类它没想补注脚');
+      return { notes, warnings };
+    }
+
+    const seen = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      const one = cleanNote(list[i], i + 1, warnings, canon, seen);
+      if (one) notes.push(one);
+    }
+
+    if (!notes.length) {
+      warnings.push('模型回了 ' + list.length + ' 条，但一条都没通过检查（上面逐条写了原因），所以一条注脚都没有');
+    }
+  } catch (e) {
+    warnings.push('解析回复时出了意外（' + clip(String((e && e.message) || e), 80) + '），这次没有注脚');
+  }
+
+  return { notes, warnings };
+}
+
+/* ============================================================
+ * 6. 阶段 4：元素定位建议（HTML 片段 → css / xpath 候选）
+ * ============================================================
+ * 这一套和前三套最大的不同：**输入是一段用户粘的 HTML 片段**，不是库里的记录。
+ * 所以它的出口只有一个（forPaste，强制脱敏、没有「可外发」档），
+ * 本文件照例一个字节都不脱敏，调用方给什么就排什么。
+ *
+ * 为什么这套特别强调「不许硬凑」：模型在定位这件事上编得最自然 ——
+ * 它会给你一个 `#submit-btn`，而片段里压根没有这个 id。
+ * 好在平台有实时校验（sniff:start / sniff:highlight），编的当场会被标出来。
+ * 但**空数组仍然比瞎猜好**：一条编出来的定位值在界面上长得和真的一样，
+ * 用户点了采纳就要到代码里排查半天。
+ *
+ * 两条禁令是这一套的核心（单测里直接盯着 system 原文，删了会红）：
+ *   · 不许编造页面上没有的属性 / class / 文字；
+ *   · 动态 class（hash / 数字串 / 随机后缀）和自动生成的 id 不许当主定位。
+ */
+
+/** 允许的定位方式：平台能**实时校验**的只有这两档（shared/locatorModes.js 里其余八种不行） */
+const LOCATOR_CANDIDATE_MODES = ['css', 'xpath'];
+
+/** 一次最多给几条候选（规划 §4 阶段 4：2~3 个） */
+const LOCATOR_MAX_COUNT = 3;
+
+/** 单条 selector 的长度上限：超过这个长度基本是把整段 DOM 抄回来了 */
+const LOCATOR_SELECTOR_MAX_CHARS = 500;
+
+/** HTML 片段的长度上限：超过只发前面这一段（界面上会写明） */
+const LOCATOR_HTML_MAX_CHARS = 8000;
+
+const LOCATOR_SYSTEM_PROMPT = [
+  '你是一名前端自动化测试工程师的助手，只看得到下面这一小段「已经脱敏」的 HTML 片段。',
+  '你的任务是：给这段片段里的目标元素，写几条能直接填进「页面元素」表格的定位值（只收 CSS 与 XPath）。',
+  '',
+  '输出格式（必须严格照做，不要开场白、不要解释、不要结语、不要注释）：',
+  '只输出一个 JSON 数组，数组每一项是一个对象，字段固定这三个：',
+  '{"mode": "css|xpath", "selector": "…", "reason": "为什么这么定位（一句中文）"}',
+  '- mode 只能是 css 或 xpath 两个词之一，别的写法这次回答就作废。',
+  '- selector 是能直接粘进定位值输入框的那一段：CSS 写 #login .btn 这种；XPath 写 //div[@id="login"] 这种（不要写 xpath= 前缀）。',
+  '- reason 用一句中文说清「凭什么这么定位」，例如「这个 input 有 name 属性，而且片段里只有它一个」。',
+  '',
+  '条数：给 2~3 条，最多 3 条。宁少不滥，宁可 2 条能用的，也别凑第 3 条。',
+  '',
+  '硬性禁令（违反任何一条，这次回答就作废）：',
+  '1. 不许编造页面上没有的属性、class、文字。selector 里出现的每个 id / name / class / 文本，',
+  '   都必须在给你的片段里真实出现过；片段里没出现的，一个都不许写进去。',
+  '2. 动态 class 不许当主定位：带哈希的（.css-1x2y3z、.sc-bdVaJa）、带数字串的（.item-20241120）、',
+  '   带随机后缀的（.btn--a8f3c）都不行。自动生成的 id 同样不许当主定位：',
+  '   el-id-1234、react-select-3-input、mui-42、:r1: 这类是「这次渲染才有」的，下次打开就变了。',
+  '   这类片段可以作为「附加条件」，但主定位必须落在稳定的属性上（name / type / role / data-* / 稳定的业务 class / 可见文字）。',
+  '3. 只给 css 或 xpath。不许给 Playwright 的 getBy 语法（getByRole / getByText / locator(...) / >> 链式），',
+  '   平台上这些存不进定位值，给了也用不了。',
+  '4. 确实给不出就返回空数组 []，并在回复里说清为什么 —— 比如「片段里只有动态 class，没有稳定特征」',
+  '   「目标元素明显在 iframe 或 shadow DOM 里，这样的片段写不出可用定位」。不许硬凑：',
+  '   凑出来的一条定位值在界面上和真的一样，用户采纳后要排查半天，比空数组危险得多。',
+  '5. 片段里的值经过脱敏：*** 是「原来有值但被抹掉了」，host-1 这类是化名。',
+  '   不要拿 *** 当选择器的一部分，也不要猜它的原文。',
+  '',
+  '语言：中文。语气：同事之间说话，短句。'
+].join('\n');
+
+/**
+ * 组装「元素定位建议」的 messages。
+ *
+ * @param {object} input
+ *   { pageName, pageUrl, elementName, html }
+ *   **html 必须是调用方已经脱敏过的**（forPaste 的出口；本函数不脱敏，理由同文件头）。
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildLocatorMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+
+  const lines = [];
+  lines.push('下面是从页面上抠下来的一小段 HTML（已脱敏），请按系统消息里的格式给出定位候选。');
+  lines.push('它可能只有目标元素本身，也可能连着周围一小块结构 —— 以片段里真实出现的东西为准。');
+  lines.push('');
+  lines.push('页面名称：' + (textOf(src.pageName) || '（未提供）'));
+  lines.push('页面地址：' + (textOf(src.pageUrl) || '（未提供）'));
+  lines.push('目标元素（用户自己的叫法）：' + (textOf(src.elementName) || '（未提供，按片段里最像可交互元素的那个来）'));
+  lines.push('');
+  lines.push('HTML 片段（已脱敏）：');
+  lines.push(clip(textOf(src.html), LOCATOR_HTML_MAX_CHARS));
+
+  return [
+    { role: 'system', content: LOCATOR_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+/** 中文标点：出现在 selector 里几乎一定是「把说明文字当选择器抄回来了」 */
+const CN_PUNCT_RE = /[，。；：！？、（）【】「」『』《》“”‘’…—～]/;
+
+/** mode 归一：容忍大小写与空格（`CSS` → css），其余原样返回给调用方判 */
+function normLocatorMode(value) {
+  const v = String(value === undefined || value === null ? '' : value)
+    .trim()
+    .toLowerCase();
+  if (v === 'css' || v === 'css3' || v === 'selector') return 'css';
+  if (v === 'xpath' || v === 'x-path' || v === 'xp') return 'xpath';
+  return v;
+}
+
+/** 从解析结果里挑出候选数组（裸数组 / {candidates|locators|items|suggestions:[…]} / 单对象都认） */
+function pickLocatorList(parsed) {
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && typeof parsed === 'object') {
+    for (const key of ['candidates', 'locators', 'suggestions', 'items', 'result']) {
+      if (Array.isArray(parsed[key])) return parsed[key];
+    }
+    // 只给了一条时候模型常常不套数组，直接给一个对象
+    if (typeof parsed.mode === 'string' || typeof parsed.selector === 'string') return [parsed];
+  }
+  return null;
+}
+
+/**
+ * 单条候选清洗。能用就返回 {mode, selector, reason}，不能用返回 null 并记一条 warning。
+ * 顺序固定 mode / selector / reason（界面按这个顺序显示）。
+ */
+function cleanLocatorCandidate(raw, index, warnings) {
+  const tag = '第 ' + index + ' 条';
+
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    warnings.push(tag + '不是一个对象（期望 {"mode","selector","reason"}），已丢掉');
+    return null;
+  }
+
+  const mode = normLocatorMode(raw.mode);
+  if (LOCATOR_CANDIDATE_MODES.indexOf(mode) < 0) {
+    const shown = clip(String(raw.mode === undefined || raw.mode === null ? '（空）' : raw.mode).trim(), 20);
+    warnings.push(tag + '的 mode「' + shown + '」不是 css / xpath（平台上只有这两种能实时校验），已丢掉');
+    return null;
+  }
+
+  /* selector 可能是数字（模型回了 0 之类），统一转文本再判 */
+  const rawSel = raw.selector === undefined || raw.selector === null ? '' : raw.selector;
+  const selector = typeof rawSel === 'string' ? rawSel.trim() : String(rawSel).trim();
+  if (!selector) {
+    warnings.push(tag + '（' + mode + '）没给 selector（定位值是空的），已丢掉');
+    return null;
+  }
+  if (selector.length > LOCATOR_SELECTOR_MAX_CHARS) {
+    warnings.push(
+      tag + '（' + mode + '）的 selector 有 ' + selector.length + ' 个字符，超过 ' + LOCATOR_SELECTOR_MAX_CHARS + ' 的上限（基本是把整段 DOM 抄回来了），已丢掉'
+    );
+    return null;
+  }
+  if (/[\r\n]/.test(selector)) {
+    warnings.push(tag + '（' + mode + '）的 selector 里有换行（定位值不能跨行），已丢掉');
+    return null;
+  }
+  if (CN_PUNCT_RE.test(selector)) {
+    warnings.push(tag + '（' + mode + '）的 selector 里有中文标点（多半是把说明文字当选择器抄回来了），已丢掉');
+    return null;
+  }
+
+  return { mode, selector, reason: shortText(raw.reason, REASON_MAX_CHARS) };
+}
+
+/**
+ * 解析模型回复 → 定位候选。
+ *
+ * @param {string} text 模型回的正文（可能带 ```json 围栏、前后带解释、单对象、裸数组、空串）
+ * @returns {{candidates:Array<{mode:string,selector:string,reason:string}>, warnings:string[], jsonOk:boolean}}
+ *   `jsonOk` 只区分一件事：**回复里到底有没有抠出 JSON**。
+ *   调用方（ipc-ai 的 ai:suggestLocators）靠它把两种失败分开：
+ *     jsonOk=false → parse-failed（压根没按格式回）
+ *     jsonOk=true 且 candidates 空 → no-candidate（回了，但一条能用的都没有）
+ *   **永不抛异常**（含非字符串入参）。
+ */
+function parseLocatorReply(text) {
+  const candidates = [];
+  const warnings = [];
+
+  try {
+    if (typeof text !== 'string' || !text.trim()) {
+      warnings.push('模型没有返回任何内容（回复是空的），这次没有定位候选');
+      return { candidates, warnings, jsonOk: false };
+    }
+
+    const jsonText = extractJsonText(text);
+    if (!jsonText) {
+      warnings.push('回复里找不到 JSON 数组（模型写的是散文或列表，不是约定的格式），这次没有定位候选');
+      return { candidates, warnings, jsonOk: false };
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      warnings.push('回复里的 JSON 解析不出来（' + clip(String((e && e.message) || e), 80) + '），这次没有定位候选');
+      return { candidates, warnings, jsonOk: false };
+    }
+
+    const list = pickLocatorList(parsed);
+    if (!list) {
+      warnings.push('回复是 JSON，但里面没有数组（期望一个数组，每项是一条定位候选）');
+      return { candidates, warnings, jsonOk: false };
+    }
+    if (!list.length) {
+      warnings.push('模型给的是空数组：它认为这段片段里没有能稳定定位的特征（规划允许它这么说，别硬凑）');
+      return { candidates, warnings, jsonOk: true };
+    }
+
+    const seen = new Set();
+    for (let i = 0; i < list.length; i += 1) {
+      const one = cleanLocatorCandidate(list[i], i + 1, warnings);
+      if (!one) continue;
+      const key = one.mode + '\u0000' + one.selector;
+      if (seen.has(key)) {
+        warnings.push('第 ' + (i + 1) + ' 条和前面某条重复（同一个 mode + selector），只留第一条');
+        continue;
+      }
+      if (candidates.length >= LOCATOR_MAX_COUNT) {
+        warnings.push('超过 ' + LOCATOR_MAX_COUNT + ' 条的部分全丢掉（模型一次给了 ' + list.length + ' 条）');
+        break;
+      }
+      seen.add(key);
+      candidates.push(one);
+    }
+
+    if (!candidates.length) {
+      warnings.push('模型回了 ' + list.length + ' 条，但一条都没通过检查（上面逐条写了原因），所以一条都没给');
+    }
+  } catch (e) {
+    warnings.push('解析回复时出了意外（' + clip(String((e && e.message) || e), 80) + '），这次没有定位候选');
+    return { candidates, warnings, jsonOk: false };
+  }
+
+  return { candidates, warnings, jsonOk: true };
+}
+
 /*
  * assertionToBrick 也已搬到 shared/assertionBricks.js（界面只用它，不该被提示词拖累体积），
  * 这里从上面那个 require 里再导出一次，保持 require 方一行都不用改。
@@ -588,5 +1068,20 @@ module.exports = {
   ASSERTION_SYSTEM_PROMPT,
   buildAssertionMessages,
   parseAssertionReply,
-  assertionToBrick
+  assertionToBrick,
+  /* ---- 阶段 5：压测报告解读（失败聚类注脚） ---- */
+  CLUSTER_MAX,
+  CLUSTER_NOTE_MAX_CHARS,
+  CLUSTER_WHERE_MAX_CHARS,
+  CLUSTER_SYSTEM_PROMPT,
+  buildClusterNoteMessages,
+  parseClusterNotes,
+  /* ---- 阶段 4：元素定位建议（HTML 片段 → css / xpath 候选） ---- */
+  LOCATOR_CANDIDATE_MODES,
+  LOCATOR_MAX_COUNT,
+  LOCATOR_SELECTOR_MAX_CHARS,
+  LOCATOR_HTML_MAX_CHARS,
+  LOCATOR_SYSTEM_PROMPT,
+  buildLocatorMessages,
+  parseLocatorReply
 };

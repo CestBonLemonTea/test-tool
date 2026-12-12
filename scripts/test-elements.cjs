@@ -366,6 +366,12 @@ function loadTsxModule(file, extraStubs) {
         browserLabel: () => ''
       }),
       /**
+       * v0.87.0：编辑器工具栏多了「AI 定位建议」入口（阶段 4）。
+       * 本套件验的是「元素 → 代码」的生成逻辑，AI 通道与校验会话不在范围内，桩成空组件即可；
+       * 它的行为（命中唯一一个才可采纳 / 会话复用）归 test-ai-locator.cjs。
+       */
+      './ai/AiLocatorPanel': () => ({ __esModule: true, default: () => null }),
+      /**
        * CodegenPage 这一轮补了三种页面状态（空态 / 错误态 / 加载骨架），
        * 都是纯展示组件：本套件验的是「元素 → 代码」的生成逻辑，不是它们长什么样，
        * 所以桩成空组件。缺了这三条会在载入 CodegenPage 时抛缺桩错误。

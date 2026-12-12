@@ -172,7 +172,11 @@ const unit = [
   // v0.86.0：阶段 3 断言建议（ai:suggestAssertions 外发闸门 / prompt 搜不到原值 / 候选清洗 / 只读不写库 / 审计不落正文）
   'test-ai-assert.cjs',
   // v0.86.0：断言建议的界面侧（kind 中文名 / 主体文字 / 三档置信度 / 错误分层 / 只有一份映射 / 0 勾选不提交 / 类名不漂移）
-  'test-ai-assert-ui.cjs'
+  'test-ai-assert-ui.cjs',
+  // v0.87.0：阶段 5 压测报告解读（ai:clusterNotes 只发样本不发整份报告 / 不许合并类 / 样本截断 / 只读不写库 / 审计不落正文）
+  'test-ai-report-notes.cjs',
+  // v0.87.0：阶段 4 元素定位建议（ai:suggestLocators 片段走 forPaste / no-candidate 与 parse-failed 分开 / 候选清洗 / 只读 / 审计不落正文 / 界面「命中唯一一个才可采纳」）
+  'test-ai-locator.cjs'
 ];
 
 /**

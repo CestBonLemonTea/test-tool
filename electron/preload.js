@@ -180,13 +180,29 @@ contextBridge.exposeInMainWorld('api', {
    *             绝不写库（不勾选时记录一个字节都不变）。返回
    *             { ok, code, message, candidates:[{kind,path,expect,reason,confidence}], meta:{…} }；
    *             记录里没有响应体/响应样例就直接回 no-response，一个请求都不发。
-   * 关闭状态下这五个里也只有 aiConfig 会被调用，不会发生任何网络请求。
+   * aiSuggestLocators(p) 阶段 4「元素定位建议」：入参是 `{ html, elementName?, pageName?, pageUrl? }`
+   *             —— 界面只传**用户粘的一小段 HTML 片段**，不传整页 DOM；主进程侧这段片段
+   *             先过 forPaste（强制脱敏、没有「可外发」档）再截到 8000 字符。
+   *             返回 { ok, code, message, candidates:[{mode,selector,reason}], meta:{…} }；
+   *             code 里 no-candidate（回了但一条都不靠谱）与 parse-failed（压根没按格式回）是**两回事**。
+   *             **只回候选、绝不写库**：命中几个要界面拿 sniff:start / sniff:highlight 真跑一遍，
+   *             落库是用户点「采纳」之后走编辑器原来的保存路径。
+   * aiClusterNotes(p) 阶段 5「压测报告解读」：入参是**聚合摘要**
+   *             { clusters:[{ key, count, errorRate, samples:[string] }], reportName? } ——
+   *             界面只传每类的模式 / 命中数 / 几条样本，**不传整份报告**；主进程侧每类过
+   *             forDigest 白名单（count / errorRate / samples）再脱敏，额外字段一个都出不去。
+   *             返回 { ok, code, message, notes:[{key,note,where}], meta:{…} }；
+   *             只回注脚、不写库、不改聚类结论（聚类是既有算法算的，注脚只是批注）。
+   *             没有失败聚类就直接回 no-clusters，一个请求都不发。
+   * 关闭状态下这七个里也只有 aiConfig 会被调用，不会发生任何网络请求。
    */
   aiConfig: () => invoke('ai:config'),
   aiSave: (payload) => invoke('ai:save', payload),
   aiTest: () => invoke('ai:test'),
   aiExplain: (payload) => invoke('ai:explain', payload),
   aiSuggestAssertions: (payload) => invoke('ai:suggestAssertions', payload),
+  aiSuggestLocators: (payload) => invoke('ai:suggestLocators', payload),
+  aiClusterNotes: (payload) => invoke('ai:clusterNotes', payload),
 
   // ---- Allure 报告 ----
   allureScan: (root) => invoke('allure:scan', { root }),

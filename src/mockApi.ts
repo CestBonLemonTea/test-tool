@@ -1719,6 +1719,123 @@ const mockRunDirs: string[] = [];
       };
     },
 
+    /**
+     * aiSuggestLocators —— 阶段 4「元素定位建议」（**mock**：预览模式不联网，候选是人写死的示例）
+     *
+     * 「这个入口该不该出现」必须和真机同一套口径：先 aiMockSnapshot().canCall 判，
+     * 没配好就回 not-configured（预览默认 enabled=false，所以默认就走这条），
+     * 于是页面元素编辑器工具栏上那个「AI 定位建议」按钮也不会出现 ——
+     * 和真机「canCall 为假时整块不渲染」对得上。
+     *
+     * 三条候选故意覆盖三种**校验结果**（预览里才能把「能采纳 / 不能用」两种长相都看到）：
+     *   ① css：假设页面上只有一个 → 命中 1 个 → 可采纳；
+     *   ② xpath：同上；
+     *   ③ css：故意给一个很宽的选择器（`button`）→ 命中多个 → 界面必须明确写「不能用」。
+     * 真正的命中个数由界面向 sniffStart / sniffHighlight 问（预览里要带 ?sniff=... 才有回执）。
+     */
+    aiSuggestLocators: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          candidates: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const html = String((payload && payload.html) || '');
+      if (!html.trim()) {
+        return {
+          ok: false,
+          code: 'no-html',
+          message: '还没有粘 HTML 片段（预览模式）：从 DevTools 里把目标元素那一块复制出来再试',
+          candidates: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的 3 条示例候选，不是真模型给的（0ms）',
+        candidates: [
+          { mode: 'css', selector: '#username', reason: 'input 上有唯一的 id，是最省事也最稳的定位（示例）' },
+          { mode: 'xpath', selector: '//form[@id="loginForm"]//input[@name="username"]', reason: '挂在表单上，表单换了外层结构也不受影响（示例）' },
+          { mode: 'css', selector: 'button', reason: '故意给一个很宽的选择器：预览里用来看「命中多个 = 不能用」长什么样（示例）' }
+        ],
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这 3 条候选是人写死的示例，没有发任何请求']
+        }
+      };
+    },
+
+    /**
+     * aiClusterNotes —— 阶段 5「压测报告解读」（**mock**：预览模式不联网，注脚是人写死的示例）
+     *
+     * 「这个入口该不该出现」必须和真机同一套口径：先 aiMockSnapshot().canCall 判，
+     * 没配好就回 not-configured（预览默认 enabled=false，所以默认就走这条），
+     * 于是预览里那块注脚入口也不会出现 —— 和真机「没配就整块不渲染」对得上。
+     * 预览想看到注脚长什么样：去设置页把开关打开、地址和模型名填上，再来报告页点一下。
+     *
+     * 三条注脚故意挂在前 3 个聚类的 key 上（跟真机一样按 key 对号）：
+     * 预览里才能同时看到「有注脚 / 没注脚」两种聚类卡片长什么样。
+     * 预览里也**不动聚类结论**：命中数、pattern 原样来自 allureParse 的 mock。
+     */
+    aiClusterNotes: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          notes: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const list = Array.isArray(payload && payload.clusters) ? payload.clusters : [];
+      if (!list.length) {
+        return {
+          ok: false,
+          code: 'no-clusters',
+          message: '没有失败聚类可解读（预览模式：报告页还没有解析出聚类结果）',
+          notes: [],
+          meta: { model: snap.model || '', ms: 0, hits: '预览模式：没有任何数据真的发出去', warnings: [] }
+        };
+      }
+      const picked = list.slice(0, 3).map((c: any) => String((c && c.key) || '')).filter(Boolean);
+      /* 注脚正文不以「大概率 / 先看」开头：界面上那两行已经有这两个前缀了（真机提示词也是这么要求的） */
+      const notes = picked.map((key: string, i: number) => ({
+        key,
+        note:
+          i === 0
+            ? '测试代码里的空指针：断言拿到 null 就往下走，先崩在取属性那一步（示例）'
+            : i === 1
+              ? '连接层面的问题：建连阶段就超时，请求根本没到服务端（示例）'
+              : '断言值与实际返回值的类型不一致，比如字符串 "200" 对数字 200（示例）',
+        where:
+          i === 0
+            ? '这条用例的失败堆栈第一行，再对上断言的预期值与实际值（示例）'
+            : i === 1
+              ? '聚合报告里这一类用例的 Average 与 P90，再看网关日志同一时间段的 502（示例）'
+              : '响应体里的 code 字段，再核对接入时的断言配置（示例）'
+      }));
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的 ' + notes.length + ' 条示例注脚，不是真模型说的（0ms）',
+        notes,
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这几条注脚是人写死的示例，没有发任何请求']
+        }
+      };
+    },
+
     /* ---- Allure 报告（mock）---- */
     allureScan: async () => ({ ok: true, dirs: ['D:/mock/Project/example/allure-results'] }),
     allurePickDir: async () => ({ ok: false, canceled: true }),

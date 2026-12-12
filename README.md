@@ -10,8 +10,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v0.86.0** |
-| 测试基线 | **106 个套件**（unit 101 + env 5）；unit 档 9600 项判定（9600 通过 + 12 项显式跳过），本机实测约 88s |
+| 当前版本 | **v0.87.0** |
+| 测试基线 | **108 个套件**（unit 103 + env 5）；unit 档 10042 项判定（10042 通过 + 12 项显式跳过），本机实测约 89s |
 | 运行环境 | Windows 10/11（x64），安装包约 120 MB |
 | 数据位置 | `%APPDATA%\测试工作台\` |
 
@@ -1612,7 +1612,7 @@ v0.56 修的就是这个：以前平台用「启动的进程是否还活着」�
 | 前端 | React 18.3 + antd 5.29 + TypeScript（esbuild 转译，不跑 tsc） |
 | 数据 | sql.js（WASM SQLite）→ `data.db`，整库重写 + tmp/fsync/rename |
 | 打包 | electron-builder（NSIS） |
-| 测试 | 自研轻量脚本，**106 套件**，分 unit（101）/ env（5）两档 |
+| 测试 | 自研轻量脚本，**108 套件**，分 unit（103）/ env（5）两档 |
 
 ### 常用命令
 
@@ -1623,9 +1623,9 @@ npm install
 node scripts/build.mjs        # 生产构建
 node scripts/build.mjs -- --preview   # 预览构建（含 mock，浏览器可开）
 
-npm test                      # unit 档 106 套件（自检先跑）
+npm test                      # unit 档 108 套件（自检先跑）
 npm run test:env              # env 档 5 套件（需设 4 个目录变量，含 GUI 冒烟）
-npm run test:all              # 全量 111 套件
+npm run test:all              # 全量 113 套件
 npm run test:one -- test-gui-smoke.cjs   # 只跑一个套件（19 路由 + 5 类交互）
 npm run check                 # 只跑提交前自检
 npm run dist:installer        # 打 NSIS 安装包（先跑 npm test，打完自动 verify:asar）
