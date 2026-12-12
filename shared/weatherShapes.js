@@ -108,6 +108,117 @@ function drawPetal(ctx, r, outer, inner) {
   return { beziers: 3 };
 }
 
+/**
+ * 枫叶形状（v0.91.5）—— 给「落叶」档位用，接口和 drawPetal 一模一样：
+ *   drawMapleLeaf(ctx, r, outer, inner) → { lobes, points }
+ *
+ * 为什么用折线而不是贝塞尔：叶子在屏幕上是 5~10px，贝塞尔的弧度根本看不出来，
+ * 反而要多算一堆控制点；五个尖角 + 深缺口的折线轮廓在小尺寸下辨识度更高
+ * （远看是「一片有尖角的黄褐色叶子」，而不是「一坨色块」）。
+ *
+ * 角度定义（0 = 正上，顺时针为正）：五个尖角在 0 / ±0.95 / ±1.75 rad，
+ * 尖角之间是三个深缺口 —— 这就是枫叶「三前两后 + V 形裂」的骨架。
+ */
+/**
+ * 枫叶轮廓（v0.91.5）。坐标是「以半径为 1」的单位坐标，(0,-1) 是叶尖、(0,0.95) 是叶柄根。
+ *
+ * 为什么用显式点表而不是极坐标算角度：枫叶不是「五等分的星」——
+ * 顶尖最长、两侧的尖次长且明显更宽、下面两个小尖几乎贴着叶柄；
+ * 角度一调就要重算一堆 sin/cos，点表则能直接照着样子摆。
+ * 前三个点（叶尖 → 右缺口 → 右上尖）定下了整片叶子的「三前两后」骨架。
+ */
+/**
+ * 枫叶右半边（单位坐标，r=1；(0,-1) 是叶尖，(0,0.96) 是叶柄底）。左半边由它镜像出来。
+ *
+ * 为什么只写半边：枫叶左右完全对称，写两遍容易两侧不对称（改一边忘另一边）。
+ * 为什么用二次贝塞尔而不是折线：v0.91.5 第一版用折线，5 个尖角等距排布，
+ * 用户看了一眼说「像榴莲」—— 折线画出来是均匀的星星，枫叶的关键恰恰是**不**均匀：
+ * 中间一瓣最长、两侧横着张开、下面两小瓣贴着叶柄，瓣与瓣之间是深 V 缺口。
+ * 曲率让每个瓣的边缘微微内收，尖角才像叶尖而不是刺。
+ */
+const MAPLE_HALF = [
+  ['M', 0, -1],
+  ['Q', 0.28, -0.88, 0.24, -0.46],
+  ['L', 0.8, -0.62],
+  ['Q', 0.6, -0.36, 0.48, -0.14],
+  ['L', 1, 0.14],
+  ['Q', 0.62, 0.26, 0.4, 0.36],
+  ['L', 0.5, 0.6],
+  ['Q', 0.24, 0.54, 0.1, 0.68],
+  ['L', 0.07, 1.02],
+  ['L', -0.07, 1.02]
+];
+
+/**
+ * 画一片枫叶（路径闭合并填充；调用方负责 save/restore 与旋转）。
+ *
+ * @param {CanvasRenderingContext2D} ctx
+ * @param {number} r 半径（像素）
+ * @param {string} outer 叶面颜色
+ * @param {string} inner 叶脉颜色
+ * @returns {{ lobes: number, segments: number, points: number }}
+ */
+function drawMapleLeaf(ctx, r, outer, inner) {
+  const radius = Math.max(0.5, Number(r) || 0);
+  const S = (v) => v * radius;
+  let curves = 0;
+  let lines = 0;
+
+  ctx.beginPath();
+  for (let i = 0; i < MAPLE_HALF.length; i += 1) {
+    const s = MAPLE_HALF[i];
+    if (s[0] === 'M') ctx.moveTo(S(s[1]), S(s[2]));
+    else if (s[0] === 'L') {
+      ctx.lineTo(S(s[1]), S(s[2]));
+      lines += 1;
+    } else {
+      ctx.quadraticCurveTo(S(s[1]), S(s[2]), S(s[3]), S(s[4]));
+      curves += 1;
+    }
+  }
+  // 镜像回到叶尖（跳过第 0 段 M，x 取反）
+  for (let i = MAPLE_HALF.length - 1; i >= 1; i -= 1) {
+    const s = MAPLE_HALF[i];
+    if (s[0] === 'Q') {
+      ctx.quadraticCurveTo(S(-s[1]), S(s[2]), S(-s[3]), S(s[4]));
+      curves += 1;
+    } else {
+      ctx.lineTo(S(-s[1]), S(s[2]));
+      lines += 1;
+    }
+  }
+  ctx.closePath();
+  ctx.fillStyle = outer;
+  ctx.fill();
+
+  // 三条脉：主脉 + 两条斜脉。小尺寸下没有脉就只是一块琥珀色
+  ctx.beginPath();
+  ctx.moveTo(0, radius * 0.86);
+  ctx.lineTo(0, -radius * 0.86);
+  ctx.moveTo(0, radius * 0.12);
+  ctx.lineTo(radius * 0.52, -radius * 0.28);
+  ctx.moveTo(0, radius * 0.12);
+  ctx.lineTo(-radius * 0.52, -radius * 0.28);
+  ctx.strokeStyle = inner;
+  ctx.lineWidth = Math.max(0.5, radius * 0.08);
+  ctx.stroke();
+
+  // 包围盒按单位点表算（左右镜像对称，宽度 = 2 × 最大 |x|）
+  const maxAbsX = Math.max(
+    ...MAPLE_HALF.map((s) => (s[0] === 'Q' ? Math.max(Math.abs(s[1]), Math.abs(s[3])) : Math.abs(s[1])))
+  );
+  const minY = Math.min(...MAPLE_HALF.map((s) => (s[0] === 'Q' ? Math.min(s[2], s[4]) : s[2])));
+  const maxY = Math.max(...MAPLE_HALF.map((s) => (s[0] === 'Q' ? Math.max(s[2], s[4]) : s[2])));
+
+  return {
+    lobes: 5,
+    segments: curves + lines,
+    points: MAPLE_HALF.length * 2 - 1,
+    width: maxAbsX * 2 * radius,
+    height: (maxY - minY) * radius
+  };
+}
+
 module.exports = {
   SNOW_ARMS,
   SNOW_FORK_LEVELS,
@@ -115,5 +226,7 @@ module.exports = {
   SNOW_FORK_LEN,
   SNOW_DETAIL_MIN_R,
   drawSnowflake,
-  drawPetal
+  drawPetal,
+  drawMapleLeaf,
+  MAPLE_HALF
 };

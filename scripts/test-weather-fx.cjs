@@ -42,7 +42,21 @@ function seeded(seed) {
 
 /* ================= 1. 档位收口 ================= */
 {
-  check('KINDS 四档，none 排第一（界面默认选中它）', fx.KINDS.length === 4 && fx.KINDS[0] === 'none', fx.KINDS);
+  /*
+ * v0.91.5：档位不再写死数字 —— 原来断言「四档」，加落叶就红。
+ * 现在校验结构：none 排第一 + 每个非 none 档都有预设 + 预设表里没有多余项。
+ */
+check('KINDS 首档是 none（界面默认选中它）', fx.KINDS[0] === 'none', fx.KINDS);
+check('每个非 none 档都有预设（反过来：预设表里也不许有 KINDS 之外的项）',
+  fx.KINDS.filter((k) => k !== 'none').every((k) => !!fx.PRESETS[k]) &&
+    Object.keys(fx.PRESETS).every((k) => fx.KINDS.indexOf(k) >= 0),
+  { kinds: fx.KINDS, presets: Object.keys(fx.PRESETS) });
+check('五个档位都在（关闭/下雪/下雨/樱花/落叶）', fx.KINDS.join(',') === 'none,snow,rain,sakura,leaf', fx.KINDS);
+check('落叶档有自转与摆动参数（不然就是直挺挺往下掉）',
+  !!fx.PRESETS.leaf && Array.isArray(fx.PRESETS.leaf.spin) && fx.PRESETS.leaf.swayPx > 0 && fx.PRESETS.leaf.wind > 0,
+  fx.PRESETS.leaf);
+check('落叶比樱花瓣大（叶子在屏幕上要认得出是叶子）', fx.PRESETS.leaf.minR > fx.PRESETS.sakura.minR, [fx.PRESETS.leaf.minR, fx.PRESETS.sakura.minR]);
+check('落叶颜色是琥珀系、且掺了主题色（不写死一个橙）', /leafColor/.test(require('fs').readFileSync(require('path').join(__dirname, '..', 'shared', 'weatherFx.js'), 'utf8')), 'no leafColor');
   check('snow/rain/sakura 都在 KINDS 里', ['snow', 'rain', 'sakura'].every((k) => fx.KINDS.indexOf(k) >= 0), fx.KINDS);
   check("'snow' → snow", fx.resolveKind('snow') === 'snow');
   check('大小写 / 前后空格都收得住', fx.resolveKind('  SNOW ') === 'snow', fx.resolveKind('  SNOW '));
@@ -321,6 +335,45 @@ function seeded(seed) {
   check('雪的颜色不是纯白（纯白在浅底上看不见）', !/rgba\(255,\s*255,\s*255/.test(layerCode), 'still pure white');
   check('雪颜色走 CSS 变量（深色主题只改变量）', /--wx-flake/.test(layerCode) && /--wx-flake:/.test(cssSrc), 'no css var');
   check('下雨那条线没被改（drawDrop 仍是斜线段）', /strokeStyle = 'rgb\(' \+ RAIN_INK \+ '\)'/.test(layerCode), 'rain changed');
+/* ---------- 落叶（v0.91.5）：枫叶形状 + 渲染接线 ---------- */
+const fakeCtx = () => {
+  const calls = { moveTo: 0, lineTo: 0, quadraticCurveTo: 0, fill: 0, stroke: 0, beginPath: 0, closePath: 0 };
+  return {
+    calls,
+    beginPath: () => { calls.beginPath += 1; },
+    closePath: () => { calls.closePath += 1; },
+    moveTo: () => { calls.moveTo += 1; },
+    lineTo: () => { calls.lineTo += 1; },
+    quadraticCurveTo: () => { calls.quadraticCurveTo += 1; },
+    fill: () => { calls.fill += 1; },
+    stroke: () => { calls.stroke += 1; },
+    set fillStyle(v) {},
+    set strokeStyle(v) {},
+    set lineWidth(v) {}
+  };
+};
+check('weatherShapes 导出 drawMapleLeaf', typeof shapes.drawMapleLeaf === 'function', typeof shapes.drawMapleLeaf);
+{
+  const ctx = fakeCtx();
+  const ret = shapes.drawMapleLeaf(ctx, 8, "#d98324", "#ffffff");
+  check('枫叶是五个尖角（三前三后 → lobes=5）', ret.lobes === 5, ret);
+  /*
+   * v0.91.5 形状改版：第一版用折线画，五个尖角等距排布，用户说「像榴莲」。
+   * 现在瓣边是二次贝塞尔（有弧度），尖角来自「瓣窄、缺口深」，不是靠折角硬拗。
+   */
+  check('枫叶瓣边是曲线（二次贝塞尔 ≥4 段，不是直线棱角）', ctx.calls.quadraticCurveTo >= 4, ctx.calls);
+  check('枫叶仍有直线段（缺口与叶柄靠它收尖）', ctx.calls.lineTo >= 3, ctx.calls);
+  /* 真实枫叶接近方形、略偏宽；做成细长条就不像了（第一版就是轮廓太窄才显尖） */
+  check('枫叶长宽比在 0.85~1.25（参照真实枫叶，不许做成细长条）', ret.width > 0 && ret.height > 0 && ret.width / ret.height >= 0.85 && ret.width / ret.height <= 1.25, { w: ret.width, h: ret.height });
+  check('枫叶闭合并填充一次', ctx.calls.fill === 1 && ctx.calls.closePath === 1, ctx.calls);
+  check('枫叶有一条主脉（stroke 一次）', ctx.calls.stroke === 1, ctx.calls);
+  const zero = fakeCtx();
+  shapes.drawMapleLeaf(zero, 0, '#000', '#fff');
+  check('半径 0 也不抛（脏参数兜底）', zero.calls.fill === 1, zero.calls);
+}
+check('WeatherLayer 引入 drawMapleLeaf', /drawMapleLeaf/.test(layerCode), 'not imported');
+check('WeatherLayer 有 drawLeaf 且按 leaf 分发（两处：首帧 + 每帧）', (layerCode.match(/drawLeaf\(p\)/g) || []).length === 2, (layerCode.match(/drawLeaf\(p\)/g) || []).length);
+check('落叶颜色走 leafColor（琥珀掺主题色，不写死）', /leafColor\(primary\)/.test(layerCode), 'no leafColor');
 }
 
 /* ---------- 密度滑杆（v0.88.0）：可调，过阈值只提醒不拦 ---------- */

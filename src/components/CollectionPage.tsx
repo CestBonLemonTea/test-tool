@@ -362,6 +362,8 @@ export default function CollectionPage({
    * 记到设置库里只会变成「上次关掉了，这次怎么还是关的」。
    */
   const [filterOpen, setFilterOpen] = useState(false);
+  /** 筛选卡本体（点外面要收起，所以得知道「里面」是哪块区域） */
+  const filterCardRef = useRef<HTMLDivElement | null>(null);
   const [openCopy, setOpenCopy] = useState(true);
   const [sortKey, setSortKey] = useState('updated_desc');
   const [busyIO, setBusyIO] = useState(false);
@@ -1589,6 +1591,28 @@ export default function CollectionPage({
   }, []);
 
   /**
+ * 点空白处收起筛选（v0.91.5 用户批注）。
+ *
+ * 三个细节，少一个就会「关不掉」或「一开就关」：
+ *   1. 用 **mousedown** 而不是 click：click 在拖拽选完文字后也会触发，容易误收；
+ *   2. 判定用 contains(target) —— 点卡片内部（挑筛选项、滚动、点箭头）都不算外面；
+ *   3. 只在 filterOpen 为真时挂监听、收起立刻拆，不留常驻监听。
+ *
+ * 为什么不用 antd 的 Popover/Dropdown 那套「点外面关闭」：筛选卡不是浮层，
+ * 它是右栏里的一列内容（分栏时还在详情下面），套浮层会多出定位与 z-index 两套麻烦。
+ */
+React.useEffect(() => {
+  if (!filterOpen) return;
+  const onDown = (e: MouseEvent) => {
+    const el = filterCardRef.current;
+    if (!el) return;
+    if (e.target instanceof Node && el.contains(e.target)) return;
+    setFilterOpen(false);
+  };
+  document.addEventListener('mousedown', onDown, true);
+  return () => document.removeEventListener('mousedown', onDown, true);
+}, [filterOpen]);
+/**
    * 表格实际宽度（像素）。分栏时必须量出来才能算像素列宽 —— 见下面 shareWidth 的注释。
    * 用 ResizeObserver 而不是只靠 window.resize：右栏筛选卡展开/折叠也会改变表格宽度，
    * 窗口尺寸不变而表格变宽的情况真实存在。
@@ -2320,7 +2344,7 @@ export default function CollectionPage({
    * 一个 button + 条件渲染就够了，不引组件（也就不引入新的样式依赖）。
    */
   const collectionFilter = (
-    <div className={'collection-filter' + (filterOpen ? '' : ' is-folded')}>
+    <div className={'collection-filter' + (filterOpen ? '' : ' is-folded')} ref={filterCardRef}>
       <button
         type="button"
         className="collection-filter-head"

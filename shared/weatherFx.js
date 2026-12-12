@@ -19,7 +19,7 @@
  */
 
 /** 可选值。'none' 必须排第一：它就是「关闭」，界面上默认选中它。 */
-const KINDS = ['none', 'snow', 'rain', 'sakura'];
+const KINDS = ['none', 'snow', 'rain', 'sakura', 'leaf'];
 
 /**
  * 三档预设。
@@ -76,6 +76,21 @@ const PRESETS = {
     /** 花瓣自转（rad/s），正负都有，不然整齐得像盖章 */
     spin: [0.8, 2.4],
     alpha: [0.55, 0.9]
+  },
+  leaf: {
+    // 落叶：比樱花更少、更大、更快，横着飘得更远（叶子比花瓣重，风一吹是「滑过去」不是「飘下来」）
+    count: 16,
+    /* v0.91.5：叶子比花瓣大一圈，否则枫叶轮廓在屏幕上糊成一个点 */
+    minR: 9,
+    maxR: 16,
+    minVy: 22,
+    maxVy: 46,
+    wind: 30,
+    swayPx: 34,
+    swayHz: 0.22,
+    /** 自转比樱花瓣慢：叶子翻转要能看出「正反两面」 */
+    spin: [0.5, 1.7],
+    alpha: [0.6, 0.95]
   }
 };
 
@@ -84,7 +99,8 @@ const KIND_OPTIONS = [
   { value: 'none', label: '关闭' },
   { value: 'snow', label: '下雪' },
   { value: 'rain', label: '下雨' },
-  { value: 'sakura', label: '樱花' }
+  { value: 'sakura', label: '樱花' },
+  { value: 'leaf', label: '落叶' }
 ];
 
 /**
@@ -200,9 +216,9 @@ function makeParticle(kind, width, height, rand, layerIndex) {
     };
   }
 
-  if (k === 'sakura') {
+  if (k === 'sakura' || k === 'leaf') {
     return {
-      type: 'petal',
+      type: k === 'leaf' ? 'leaf' : 'petal',
       x: pick(rand, 0, width),
       y: pick(rand, -height * 0.1, height),
       vy: pick(rand, p.minVy, p.maxVy),
@@ -331,8 +347,9 @@ function stepField(field, dt, width, height, rand) {
     // flake / petal 共用：下落 + 正弦摆动
     p.t = (p.t || 0) + d;
     p.y += p.vy * d;
-    p.x += PRESETS[p.type === 'petal' ? 'sakura' : 'snow'].wind * d;
-    if (p.type === 'petal') p.rot += p.spin * d;
+    const windKey = p.type === 'petal' ? 'sakura' : p.type === 'leaf' ? 'leaf' : 'snow';
+    p.x += PRESETS[windKey].wind * d;
+    if (p.type === 'petal' || p.type === 'leaf') p.rot += p.spin * d;
     // 摆动直接算进「本帧位移」里，不累加到 p.x，避免长时间跑偏
     // （所以舞台坐标 = p.x + sin(...)*sway，见 render 侧）
 
@@ -409,6 +426,20 @@ function petalInnerColor(primary) {
   return mixHex(petalColor(primary), '#ffffff', 0.42);
 }
 
+/**
+ * 落叶主色 = 琥珀色掺一点主题色（v0.91.5）。
+ * 和花瓣同一套思路：具象东西不纯跟主题色（绿主题下不能长绿叶子），
+ * 但掺 12% 主题色能保证换主题时它不会变成全场唯一不听话的颜色。
+ */
+function leafColor(primary) {
+  return mixHex('#d98324', primary, 0.12);
+}
+
+/** 叶脉浅色 */
+function leafInnerColor(primary) {
+  return mixHex(leafColor(primary), '#ffffff', 0.38);
+}
+
 module.exports = {
   KINDS,
   KIND_OPTIONS,
@@ -426,5 +457,7 @@ module.exports = {
   mixHex,
   parseHex,
   petalColor,
-  petalInnerColor
+  petalInnerColor,
+  leafColor,
+  leafInnerColor
 };

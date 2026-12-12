@@ -7,9 +7,16 @@ import {
   stepField,
   swayX,
   petalColor,
-  petalInnerColor
+  petalInnerColor,
+  leafColor,
+  leafInnerColor
 } from '../../shared/weatherFx';
-import { drawSnowflake, drawPetal as drawPetalShape, SNOW_DETAIL_MIN_R } from '../../shared/weatherShapes';
+import {
+  drawSnowflake,
+  drawPetal as drawPetalShape,
+  drawMapleLeaf,
+  SNOW_DETAIL_MIN_R
+} from '../../shared/weatherShapes';
 
 type Props = {
   /** 档位：'none' | 'snow' | 'rain' | 'sakura'（脏值一律按关闭处理，见 resolveKind） */
@@ -176,6 +183,20 @@ export default function WeatherLayer({ kind, primary, density }: Props) {
       ctx.restore();
       ctx.globalAlpha = 1;
     };
+    /**
+     * 落叶（v0.91.5）：运动学和花瓣完全一样（下落 + 摆动 + 自转），只是画法换成枫叶轮廓。
+     * 颜色不跟花瓣走 —— 绿主题下开绿花只是怪，长绿叶子是错（见 weatherFx 的 leafColor）。
+     */
+    const drawLeaf = (p: any) => {
+      const x = swayX(p);
+      ctx.save();
+      ctx.translate(x, p.y);
+      ctx.rotate(p.rot);
+      ctx.globalAlpha = p.alpha;
+      drawMapleLeaf(ctx, p.r, leafColor(primary), leafInnerColor(primary));
+      ctx.restore();
+      ctx.globalAlpha = 1;
+    };
 
     const frame = (now: number) => {
       if (!last) last = now;
@@ -190,6 +211,7 @@ export default function WeatherLayer({ kind, primary, density }: Props) {
         else if (p.type === 'drop') drawDrop(p);
         else if (p.type === 'splash') drawSplash(p);
         else if (p.type === 'petal') drawPetal(p);
+        else if (p.type === 'leaf') drawLeaf(p);
       }
       raf = window.requestAnimationFrame(frame);
     };
@@ -215,6 +237,7 @@ export default function WeatherLayer({ kind, primary, density }: Props) {
         if (p.type === 'flake') drawFlake(p);
         else if (p.type === 'drop') drawDrop(p);
         else if (p.type === 'petal') drawPetal(p);
+        else if (p.type === 'leaf') drawLeaf(p);
       }
     } else {
       start();
