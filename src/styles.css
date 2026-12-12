@@ -1217,11 +1217,26 @@ body {
   margin-top: 1px;
 }
 
+/*
+ * 页头右侧动作区（v0.91.2 扩容）。
+ *
+ * 以前这里只放三两个按钮；现在「代码目录 / 报告目录 / 运行环境」这类**入口行**
+ * 也搬进来了（用户批注：别在页头下面再压一整行）。所以加三条：
+ *   · flex-wrap: wrap     —— 窄窗口宁可折成两行，也不许把标题挤没
+ *   · justify-content: flex-end —— 折行后仍然靠右对齐
+ *   · max-width: 62%      —— 给标题留出至少三分之一，长标题还能显示
+ */
 .page-head-right {
   margin-left: auto;
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 8px;
+  min-width: 0;
+  /* 62% 时「代码调试」那串运行环境 chips 会折成两行、页头被撑到 93px；
+     70% 能让它在 1264 窗口里一行放完，同时标题仍有 30% 可用 */
+  max-width: 70%;
 }
 
 /* ================= 04 通用页面（非集合页） ================= */
@@ -3544,6 +3559,25 @@ body {
   color: var(--code-danger);
 }
 /* ===== 设置页侧边快速导航 ===== */
+/*
+ * 设置页根节点（v0.91.2）。
+ *
+ * 为什么单独给一条：`.main > div:not(.env-bar)` 那条把子项压成 `flex: 1 1 0%`（= 视口高），
+ * 内容超出部分由 .main 滚动。这对表格页是对的，但对**内部有 sticky 导航**的设置页是致命的：
+ * sticky 只能在「包含块」范围内粘，而包含块只有视口高 —— 滚过一屏，导航就跟着滚走了
+ * （用户实测：「导航栏不冻结」）。
+ *
+ * 改成按内容高（flex-basis: auto），包含块变成整页高度，sticky 才能一路粘到底。
+ */
+.main > div.settings-page {
+  /*
+   * 特异性必须带 `div`：`.main > div:not(.env-bar)` 是 (0,2,1)，
+   * 光写 `.main > .settings-page` 只有 (0,2,0)，会被它压过去（我踩过一次）。
+   */
+  flex: 0 0 auto;
+  min-height: 0;
+}
+
 .settings-nav {
   position: sticky;
   top: 0;
@@ -3557,6 +3591,15 @@ body {
   background: var(--surface);
   border: 1px solid var(--line-soft);
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03);
+  /*
+   * v0.91.2：把导航上方那 16px 也刷成页面底色。
+   *
+   * .main 有 16px 上内边距，sticky 贴住之后导航顶边停在 16px 处 ——
+   * 上面那一条缝里能看见正文在滚，看着就像「导航没冻住」。
+   * 用一条负向 spread 的阴影把缝盖掉，比给 .main 加伪元素简单得多，
+   * 也不影响 .main 自身的 padding 语义。
+   */
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03), 0 -16px 0 0 var(--bg);
 }
 .settings-nav-item {
   padding: 3px var(--sp-2);
@@ -3569,6 +3612,22 @@ body {
 .settings-nav-item:hover {
   background: var(--primary-soft);
   color: var(--primary-text);
+}
+
+/*
+ * 当前所在分区（v0.91.2）：滚动或点击都会点亮。
+ * 用的是和侧栏选中项同一套语言（主色软底 + 主色文字 + 加粗），
+ * 但**不加左侧竖条**——这里的项是横向排列的，竖条会显得错位。
+ */
+.settings-nav-item.is-active {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+.settings-nav-item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
 }
 
 /* ===== 开发环境卡片 ===== */
@@ -6529,11 +6588,41 @@ body {
   line-height: 18px;
 }
 
-.collection-filter-caret {
+/*
+ * 「展开 / 收起」药丸（v0.91.2 用户批注：原来那个 12px 的小箭头太不起眼）。
+ *
+ * 它坐在整行按钮的最右边（margin-left: auto），自己在内部再排「文案 + 箭头」。
+ * 有边框、有底色、有按下反馈 —— 让人一眼看出这里能点开，而不是靠猜。
+ * 注意：整行仍是那个 <button>，所以点标题、点空白也都能展开，这颗药丸只是「看得见的把手」。
+ */
+.collection-filter-toggle {
   flex: 0 0 auto;
   margin-left: auto;
-  color: var(--text-3);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 9px;
+  height: 24px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+  background: var(--surface);
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 22px;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+/* 悬停整行时药丸跟着亮：整行都是热区，反馈要落在看得见的那个东西上 */
+.collection-filter-head:hover .collection-filter-toggle {
+  border-color: var(--primary);
+  color: var(--primary-text);
+  background: var(--primary-soft);
+}
+
+.collection-filter-caret {
   font-size: var(--fs-sm);
+  line-height: 1;
 }
 
 /*
@@ -7057,9 +7146,14 @@ body {
 
 
 /* 生产环境：整块变黄（样式语言和页头那一版一致，只是换了壳） */
+/*
+ * 生产环境的卡片底：比黄色胶囊（--warning-soft #fffbe6）**更浅一度**（v0.91.2 用户批注）。
+ * 用户的原话是「卡片底色比标签胶囊更浅一点，生产标签保持原色」——
+ * 所以胶囊继续用 --warning-soft，这里只把卡片底退到 #fffdf5，黄还在，但不再糊成一片。
+ */
 .side-env.env-bar--prod {
   border-color: var(--warning-line);
-  background: var(--warning-soft);
+  background: #fffdf5;
 }
 .side-env.env-bar--prod .side-env-title {
   color: var(--warning);
@@ -7176,6 +7270,28 @@ body {
   background: var(--warning-soft);
   color: var(--warning);
 }
+
+/*
+ * 测试环境标签（v0.91.2 用户批注）：浅蓝胶囊。
+ *
+ * 生产保持原来的黄（警示色不动）；测试是日常最常用的那档，以前是中性灰，
+ * 在一排灰字里几乎看不见，现在给一档浅蓝，一眼能认出「当前在测试环境」。
+ * 文字 #1c5fb8 压 #e8f1fe ≈ 6.3:1，远高于 AA 的 4.5。
+ */
+.env-bar-tag.is-test {
+  border-color: #cfe1fb;
+  background: #e8f1fe;
+  color: #1c5fb8;
+}
+
+/*
+ * 测试环境的整块卡片底：比胶囊**更浅一度**的蓝（用户明确要求这个层级关系）。
+ * 胶囊 #e8f1fe 认得出是个标签，卡片 #f4f8fe 只是一层底，不会抢标签的注意力。
+ */
+.side-env.is-test {
+  border-color: #dfeafb;
+  background: #f4f8fe;
+}
 /* 「读取失败」不能长得像一句普通提示：环境读不出来时下面的地址全是猜的 */
 .env-bar-error {
   flex: 0 0 auto;
@@ -7229,6 +7345,23 @@ body {
 .env-vars-empty {
   font-size: 12px;
   line-height: 1.7;
+}
+
+/*
+ * 环境变量区的两个动作（v0.91.2 用户批注：并排一行）。
+ *
+ * 原来它们是 `type="link"` 的按钮：每个都自带一整行高度、左对齐像两条链接，
+ * 在表单里和上面的输入框对不齐。现在两个都是普通小按钮、横向排、等分宽度。
+ */
+.env-vars-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.env-vars-actions > .ant-btn {
+  flex: 1 1 0;
+  min-width: 0;
 }
 /* 详情里的「密钥」标记：说明左边那几个点是打码的，不是真值 */
 .env-var-secret {

@@ -817,36 +817,13 @@ export default function CodeRunnerPage() {
   /** 还没拿到检测结果时别急着说「未找到」（旧版本 / 预览模式会误导） */
   const missText = detect ? '未找到' : '检测中…';
 
-  return (
-    <div className="code-runner">
-      {/* 页头（U1）：改造前这 5 个页面的根节点直接是工具条，没有任何标题 */}
-      <PageHeader title={TOOL.name} desc={TOOL.desc} />
-
-      {/* 首次引导弹窗 */}
-      <Modal
-        open={guideOpen}
-        title="先配置开发环境"
-        onCancel={closeGuide}
-        footer={[
-          <Button key="ok" type="primary" onClick={closeGuide}>
-            知道了
-          </Button>
-        ]}
-        width={DIALOG_W.sm}
-      >
-        <div style={{ fontSize: 13, lineHeight: 1.9 }}>
-          <p>
-            「代码调试」需要本机已安装 <b>JDK</b> / <b>Python</b> / <b>Maven</b>（按你要用的运行器）。
-          </p>
-          <p>
-            <b>平台只检测，不下载、不安装</b>——不会修改你的系统环境，卸载时也不会删除它们。
-          </p>
-          <p>
-            建议先去 <b>设置 → 开发环境</b> 看一眼检测结果，缺什么装什么。
-          </p>
-        </div>
-      </Modal>
-
+  /**
+   * 「运行环境」这条控制行（v0.91.2 用户批注：从页头下面搬到页头右侧）。
+   * 它本质是「当前这台机器能跑什么」的状态摘要，和标题讲的是同一件事，
+   * 压在下面单独一行既占高度又容易被当成正文的一部分。
+   */
+  const envStrip = (
+    <>
       {/*
         运行环境状态：绿点 = 可用，灰点 = 缺失。
         java 和 javac 分两行显示 —— 只装 JRE 时 java 是绿的、javac 是灰的，
@@ -888,6 +865,40 @@ export default function CodeRunnerPage() {
           重新检测
         </Button>
       </div>
+    </>
+  );
+
+  return (
+    <div className="code-runner">
+      {/* 页头（U1）：改造前这 5 个页面的根节点直接是工具条，没有任何标题 */}
+      <PageHeader title={TOOL.name} desc={TOOL.desc} actions={envStrip} />
+
+      {/* 首次引导弹窗 */}
+      <Modal
+        open={guideOpen}
+        title="先配置开发环境"
+        onCancel={closeGuide}
+        footer={[
+          <Button key="ok" type="primary" onClick={closeGuide}>
+            知道了
+          </Button>
+        ]}
+        width={DIALOG_W.sm}
+      >
+        <div style={{ fontSize: 13, lineHeight: 1.9 }}>
+          <p>
+            「代码调试」需要本机已安装 <b>JDK</b> / <b>Python</b> / <b>Maven</b>（按你要用的运行器）。
+          </p>
+          <p>
+            <b>平台只检测，不下载、不安装</b>——不会修改你的系统环境，卸载时也不会删除它们。
+          </p>
+          <p>
+            建议先去 <b>设置 → 开发环境</b> 看一眼检测结果，缺什么装什么。
+          </p>
+        </div>
+      </Modal>
+
+
 
       {/* 环境提示已由全局 TipBar 承担（见上方 effect），这里不再渲染本地提示条 */}
 

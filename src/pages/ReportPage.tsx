@@ -760,14 +760,15 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
     doScan();
   }, []);
 
-  return (
-    <div className="report-page">
-      {/* 页头（U1）：改造前这 5 个页面的根节点直接是工具条，没有任何标题 */}
-      <PageHeader title={TOOL.name} desc={TOOL.desc} />
-
-      {/* 顶部：目录选择（Allure 与压测共用同一个下拉，按来源分组） */}
-      <div className="report-bar">
-        <Space size={8} wrap>
+  /**
+   * 「报告目录 + 扫描 / 选目录 / 解析 / 归档」（v0.91.2 用户批注：
+   * 从页头下面搬进页头右侧，归档排在最后 = 该行最右）。
+   * 这一行是这一页的全部入口参数与主操作，和标题是同一层意思，
+   * 压在下面单独占一行只会把报告正文往下推。
+   */
+  const reportActions = (
+    <>
+<Space size={8} wrap>
           <span className="muted">报告目录</span>
           <Select
             size="small"
@@ -830,7 +831,13 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
           */}
           {mode === 'allure' ? <AllureArchive dir={dir} summary={summary} ready={resultIsCurrent} onNavigate={onNavigate} /> : null}
         </Space>
-      </div>
+    </>
+  );
+
+  return (
+    <div className="report-page">
+      <PageHeader title={TOOL.name} desc={TOOL.desc} actions={reportActions} />
+
 
       {/*
         压测报告（v0.80.1）：压测脚本页跑完点「查看测试报告」就落在这里。

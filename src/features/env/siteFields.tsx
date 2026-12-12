@@ -264,17 +264,19 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
           还没有变量。点下面「添加变量」，加 token、租户号这类跟着环境走的键值；手里已经有一段 <code>KEY=VALUE</code> 就点「粘贴导入」。
         </div>
       )}
-      <Button
-        size="small"
-        type="link"
-        icon={<PlusOutlined />}
-        onClick={() => update(rows.concat([{ key: '', value: '', secret: false }]))}
-      >
-        添加变量
-      </Button>
-      <Button size="small" type="link" icon={<ImportOutlined />} className="env-vars-paste" onClick={() => setPasteOpen(true)}>
-        粘贴导入
-      </Button>
+      {/* 两个动作并排一行（v0.91.2 用户批注）：原来是 type="link" 的按钮，各占一行、看着像两条链接 */}
+      <div className="env-vars-actions">
+        <Button
+          size="small"
+          icon={<PlusOutlined />}
+          onClick={() => update(rows.concat([{ key: '', value: '', secret: false }]))}
+        >
+          添加变量
+        </Button>
+        <Button size="small" icon={<ImportOutlined />} className="env-vars-paste" onClick={() => setPasteOpen(true)}>
+          粘贴导入
+        </Button>
+      </div>
 
       <Modal
         title="粘贴导入变量"

@@ -402,9 +402,16 @@ check(
   'no toggle label'
 );
 check(
-  '动作按钮提到折叠区之外（收起后仍能生成）',
-  /const actionButtons = inBricksView \? null :/.test(pageSrc) && /codegen-cfg-actions/.test(pageSrc),
-  'buttons still inside collapsible region'
+  /*
+   * v0.91.2：动作按钮从「配置区上方那一行」搬进了**页头右侧**（用户批注）。
+   * 断言相应改严：不但要「不在折叠区里」，还要「真的挂在页头的 actions 上」——
+   * 原来只要求类名 codegen-cfg-actions 存在，那种写法把按钮放回标题下面也能过。
+   */
+  '动作按钮挂在页头右侧（不在折叠区里，收起后仍能生成）',
+  /const actionButtons = inBricksView \? null :/.test(pageSrc) &&
+    /actions=\{actionButtons\}/.test(pageSrc) &&
+    !/codegen-cfg-actions/.test(pageSrc),
+  'buttons not in page header actions'
 );
 check(
   '工具条里不再重复渲染生成预览（全页只有一处 doPreview 按钮）',

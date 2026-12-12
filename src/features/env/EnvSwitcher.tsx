@@ -135,6 +135,15 @@ export default function EnvSwitcher() {
   const envTag = curEnv && curEnv.env.length ? ENV_LABEL[curEnv.env[0]] || curEnv.env[0] : '';
 
   /**
+   * 测试环境单独一档配色（v0.91.2 用户批注）。
+   *
+   * 以前只有「生产」有颜色（黄），测试和预发都是中性灰 —— 日常干活 90% 时间在测试环境，
+   * 那颗胶囊反而是最不起眼的。现在：测试 = 浅蓝胶囊 + 更浅一档蓝的卡片底；
+   * 生产保持原来的黄（警示色不动，它是安全提示，不是装饰）。
+   */
+  const isTestEnv = !!(curEnv && curEnv.env && curEnv.env[0] === 'test');
+
+  /**
    * v0.82.1：点这条根地址就复制。
    *
    * 为什么要做：用户原话是「只复制环境，方便新增/编辑接口」—— 每次去接口记录里新增
@@ -159,7 +168,7 @@ export default function EnvSwitcher() {
 
   
   return (
-    <div className={'side-env' + (prod ? ' env-bar--prod' : '')}>
+    <div className={'side-env' + (prod ? ' env-bar--prod' : isTestEnv ? ' is-test' : '')}>
       <div className="side-env-head">
         <span className="side-env-title">当前环境</span>
         {env.error ? (
@@ -173,7 +182,9 @@ export default function EnvSwitcher() {
           放同一行才读得通；原来它跟在地址后面，地址一长就被挤到第二行最右，
           孤零零一颗，看不出是在修饰什么。
         */}
-        {envTag ? <span className={'env-bar-tag side-env-tag' + (prod ? ' is-prod' : '')}>{envTag}</span> : null}
+        {envTag ? (
+          <span className={'env-bar-tag side-env-tag' + (prod ? ' is-prod' : isTestEnv ? ' is-test' : '')}>{envTag}</span>
+        ) : null}
       </div>
 
       <Select

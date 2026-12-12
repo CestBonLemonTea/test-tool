@@ -993,25 +993,33 @@ export default function CodeScanPage({ onNavigate }: CodeScanPageProps = {}) {
     </Drawer>
   );
 
+  /**
+   * 「代码目录 + 选目录」（v0.91.2 用户批注：从页头下面搬到页头右侧）。
+   * 它决定「扫哪里」，是这一页的入口参数，和标题是同一层意思；
+   * 原来单占一行，把下面的视图切换白白往下推了 30 多像素。
+   */
+  const screenDirBar = (
+    <>
+      <span className="muted">代码目录</span>
+      <Input
+        size="small"
+        style={{ width: 300 }}
+        value={root}
+        placeholder="留空 = 用「设置 → 开发环境」里的项目目录"
+        onChange={(e) => setRoot(e.target.value)}
+      />
+      <Button size="small" icon={<FolderOpenOutlined />} onClick={doPick}>
+        选目录
+      </Button>
+    </>
+  );
+
   return (
     <div className="codescan-page">
       {/* 页头（U1）：改造前这 5 个页面的根节点直接是工具条，没有任何标题 */}
-      <PageHeader title={TOOL.name} desc={TOOL.desc} />
+      <PageHeader title={TOOL.name} desc={TOOL.desc} actions={screenDirBar} />
 
-      {/* 第一行：扫哪个目录 */}
-      <div className="codescan-bar">
-        <span className="muted">代码目录</span>
-        <Input
-          size="small"
-          style={{ width: 360 }}
-          value={root}
-          placeholder="留空 = 用「设置 → 开发环境」里的项目目录"
-          onChange={(e) => setRoot(e.target.value)}
-        />
-        <Button size="small" icon={<FolderOpenOutlined />} onClick={doPick}>
-          选目录
-        </Button>
-      </div>
+      {/* 「代码目录 + 选目录」已经挪进页头右侧（v0.91.2 用户批注），这里不再单独占一行 */}
 
       {/*
         第二行：看哪类（Segmented，**只切视图**）+ 规则入口（右侧抽屉）

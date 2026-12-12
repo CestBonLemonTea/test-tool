@@ -70,7 +70,66 @@ type Props = {
   onChanged: () => void;
 };
 
+/**
+ * 设置页的分区表（v0.91.2）。
+ * 抽成模块级常量：导航渲染和滚动高亮必须是**同一份**清单，
+ * 否则改一处漏一处，就会出现「点得到但不高亮」的项。
+ */
+const SETTINGS_SECTIONS = [
+  // 6 个分组（原来是 10 个，太散）
+  { id: 'sec-dirs', label: '目录配置' },
+  { id: 'sec-env', label: '开发环境' },
+  { id: 'sec-ai', label: 'AI 接入' },
+  { id: 'sec-skin', label: '外观' },
+  { id: 'sec-behavior', label: '行为与安全' },
+  { id: 'sec-data', label: '数据与备份' },
+  { id: 'sec-about', label: '关于' }
+];
+
 export default function SettingsPage({ boot, onChanged }: Props) {
+  /** 当前看到（或刚点过）的分区；滚动时由下面的 scroll spy 更新 */
+  const [activeSec, setActiveSec] = useState(SETTINGS_SECTIONS[0].id);
+
+  /*
+   * 滚动高亮（v0.91.2）。用 scroll 监听而不是 IntersectionObserver：
+   * 这里要的是「最后一个顶到导航下沿的节」，是个**顺序**判断，
+   * observer 只能告诉你某个元素进了/出了视口，判断当前节还得自己再排一次序。
+   *
+   * rAF 节流：scroll 事件在触控板上一次能发几十个，直接 setState 会拖慢滚动。
+   */
+  React.useEffect(() => {
+    const scroller = document.querySelector('.main') as HTMLElement | null;
+    if (!scroller) return;
+    let raf = 0;
+    const calc = () => {
+      raf = 0;
+      const navEl = document.querySelector('.settings-nav') as HTMLElement | null;
+      const navH = navEl ? navEl.getBoundingClientRect().height : 40;
+      // 判定线：导航下沿再往下 24px（留一点缓冲，免得刚滚到就被判成下一节）
+      const line = scroller.getBoundingClientRect().top + navH + 24;
+      let cur = SETTINGS_SECTIONS[0].id;
+      for (const s of SETTINGS_SECTIONS) {
+        const el = document.getElementById(s.id);
+        if (!el) continue;
+        if (el.getBoundingClientRect().top <= line) cur = s.id;
+      }
+      // 滚到底时强制亮最后一项：「关于」那节太短，顶不到判定线
+      if (scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 8) {
+        cur = SETTINGS_SECTIONS[SETTINGS_SECTIONS.length - 1].id;
+      }
+      setActiveSec(cur);
+    };
+    const onScroll = () => {
+      if (!raf) raf = requestAnimationFrame(calc);
+    };
+    calc();
+    scroller.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      scroller.removeEventListener('scroll', onScroll);
+      if (raf) cancelAnimationFrame(raf);
+    };
+  }, []);
+
   const [info, setInfo] = useState<any>(null);
   const [backups, setBackups] = useState<any[]>([]);
   const [pinOpen, setPinOpen] = useState(false);
@@ -855,7 +914,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
   };
 
   return (
-    <div>
+    <div className="settings-page">
       <div className="page-head">
         <div>
           <h1 className="page-title">设置</h1>
@@ -863,32 +922,34 @@ export default function SettingsPage({ boot, onChanged }: Props) {
         </div>
       </div>
 
-      {/* 侧边快速导航 */}
-      <nav className="settings-nav">
-        {[
-          // 6 个分组（原来是 10 个，太散）
-          { id: 'sec-dirs', label: '目录配置' },
-          { id: 'sec-env', label: '开发环境' },
-          { id: 'sec-ai', label: 'AI 接入' },
-          { id: 'sec-skin', label: '外观' },
-          { id: 'sec-behavior', label: '行为与安全' },
-          { id: 'sec-data', label: '数据与备份' },
-          { id: 'sec-about', label: '关于' }
-        ].map((it) => (
+      {/*
+        侧边快速导航（v0.91.2）。
+        两件事以前没有：
+          ① 滚动时不知道自己看到的是哪一节 —— 现在跟着滚动高亮当前节（scroll spy）；
+          ② 点击只滚过去、不留痕迹 —— 现在点了立刻点亮，滑动时也持续跟着。
+        判定规则：以「导航条下沿 + 24px」为判定线，取最后一个顶到这根线以上的小节。
+        滚到底时强制亮最后一项（「关于」那节很短，不足以把线顶上去）。
+      */}
+      <nav className="settings-nav" aria-label="设置分区">
+        {SETTINGS_SECTIONS.map((it) => (
           <a
             key={it.id}
-            className="settings-nav-item"
+            className={'settings-nav-item' + (activeSec === it.id ? ' is-active' : '')}
+            aria-current={activeSec === it.id ? 'true' : undefined}
             onClick={(e) => {
               e.preventDefault();
               const el = document.getElementById(it.id);
               if (!el) return;
+              // 点了就先亮，不等滚动结束（否则有一瞬间「点了没反应」）
+              setActiveSec(it.id);
               // 手动算滚动位置：scrollIntoView 会被 sticky 导航挡住
               const scroller = document.querySelector('.main') as HTMLElement | null;
               if (!scroller) {
                 el.scrollIntoView({ behavior: 'smooth', block: 'start' });
                 return;
               }
-              const navH = 56; // 导航条高度 + 间距
+              const navEl = document.querySelector('.settings-nav') as HTMLElement | null;
+              const navH = (navEl ? navEl.getBoundingClientRect().height : 40) + 12;
               const top = el.getBoundingClientRect().top - scroller.getBoundingClientRect().top + scroller.scrollTop - navH;
               scroller.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
             }}
@@ -1074,7 +1135,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
           <TagOutlined /> 选项配置
         </div>
         <div className="muted" style={{ fontSize: 12, marginBottom: 10 }}>
-          「环境」「角色 / 权限」「标签」的下拉项都在这里维护，保存后新增和编辑表单立即生效。
+          「环境」「标签」的下拉项都在这里维护，保存后新增和编辑表单立即生效。
           <br />
           接口模块 / 页面项目已经搬回各自的功能页：「接口记录」或「页面元素」右上角 <b>⋯</b> →「管理模块…」/「管理项目…」。
         </div>

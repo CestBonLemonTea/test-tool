@@ -2330,8 +2330,14 @@ export default function CollectionPage({
         {activeDimCount ? (
           <span className="collection-filter-badge">{activeDimCount} 项生效</span>
         ) : null}
-        <span className="collection-filter-caret" aria-hidden="true">
-          {filterOpen ? '⌃' : '⌄'}
+        {/*
+          展开/收起做成一颗**看得见的按钮**（v0.91.2 用户批注：原来那个小箭头太不起眼）。
+          它仍然在整行按钮内部（点整行都能展开），但自己有边框和文案，
+          让人一眼知道「这里能点」——之前只有一个 12px 的 ⌄，几乎看不出来。
+        */}
+        <span className="collection-filter-toggle" aria-hidden="true">
+          {filterOpen ? '收起' : '展开'}
+          <span className="collection-filter-caret">{filterOpen ? '⌃' : '⌄'}</span>
         </span>
         {/*
           口径提示（折叠时也在）：这是对**当前已载入记录**的统计。

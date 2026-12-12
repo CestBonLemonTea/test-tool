@@ -42,12 +42,10 @@ type Props = {
 
 export default function OptionEditor({ only }: Props = {}) {
   const [env, setEnv] = useState<EnvItem[]>([]);
-  const [role, setRole] = useState<string[]>([]);
   const [tags, setTags] = useState<string[]>([]);
   const [modules, setModules] = useState<string[]>([]);
   const [projects, setProjects] = useState<string[]>([]);
   const [newEnv, setNewEnv] = useState('');
-  const [newRole, setNewRole] = useState('');
   const [newTag, setNewTag] = useState('');
   const [newModule, setNewModule] = useState('');
   const [newProject, setNewProject] = useState('');
@@ -56,7 +54,6 @@ export default function OptionEditor({ only }: Props = {}) {
   const applyAll = async () => {
     const o = await loadOptions(true);
     setEnv((o.env || []) as EnvItem[]);
-    setRole(o.role || []);
     setTags(o.tags || []);
     setModules(o.module || []);
     setProjects(o.project || []);
@@ -335,48 +332,6 @@ export default function OptionEditor({ only }: Props = {}) {
             onPressEnter={addEnv}
           />
           <Button size="small" icon={<PlusOutlined />} onClick={addEnv}>
-            添加
-          </Button>
-        </div>
-      </div>
-
-      {/* 角色 / 权限 */}
-      <div className="opt-group">
-        <div className="opt-group-head">
-          <span>
-            角色 / 权限 <span className="muted">（{role.length}）</span>
-          </span>
-          {/* v0.73.5：去掉「保存」按钮 —— 添加 / 删除即时落盘 */}
-        </div>
-        <div className="opt-tags">
-          {role.map((r, i) => (
-            <Tag
-              key={r}
-              closable
-              onClose={(e) => {
-                e.preventDefault();
-                // v0.73.4：删一项也立即落盘
-                removeString('role', role, setRole, i, '角色');
-              }}
-            >
-              {r}
-            </Tag>
-          ))}
-          {!role.length ? <span className="muted" style={{ fontSize: 12 }}>还没有，新增记录时用过的角色会自动收进来</span> : null}
-        </div>
-        <div className="opt-row">
-          <Input
-            value={newRole}
-            placeholder="新增角色，如：超管 / 只读"
-            style={{ width: 240 }}
-            onChange={(e) => setNewRole(e.target.value)}
-            onPressEnter={() => addString('role', role, setRole, newRole, () => setNewRole(''), '角色')}
-          />
-          <Button
-            size="small"
-            icon={<PlusOutlined />}
-            onClick={() => addString('role', role, setRole, newRole, () => setNewRole(''), '角色')}
-          >
             添加
           </Button>
         </div>

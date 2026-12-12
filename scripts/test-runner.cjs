@@ -398,7 +398,15 @@ check('runner:list 也返回 jmeter', /env\.jmeter = settings\.jmeterPath \|\| '
 /* ---------- 18. 设置页导航：手动算滚动位置 ---------- */
 const settingsSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'SettingsPage.tsx'), 'utf8');
 check('导航用 scrollTo 不用 scrollIntoView', /scroller\.scrollTo/.test(settingsSrc2), 'still scrollIntoView');
-check('导航算 sticky 高度偏移', /navH = 56/.test(settingsSrc2), 'no offset');
+/*
+ * v0.91.2：偏移量改成**实测导航高度** + 12（原来是写死的 navH = 56）。
+ * 写死的数字在导航折行或字号变化时就会错位，而且它和「点击后高亮」用的是同一个位置基准。
+ */
+check(
+  '导航偏移量是实测导航高度（不再写死 56）',
+  /navEl\.getBoundingClientRect\(\)\.height/.test(settingsSrc2) && !/navH = 56/.test(settingsSrc2),
+  'hardcoded offset'
+);
 check('导航找 .main 滚动容器', /querySelector\('\.main'\)/.test(settingsSrc2), 'no scroller');
 
 /* ---------- 19. EnvCard：下拉始终显示 + Maven 选择器 ---------- */

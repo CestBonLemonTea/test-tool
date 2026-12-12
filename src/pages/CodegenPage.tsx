@@ -1093,7 +1093,8 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
 
   return (
     <div className="codegen-page">
-      {pageHead}
+      {/* v0.91.2：主操作按钮挪进页头右侧（用户批注），原来它们压在页头下面一行 */}
+      <PageHeader title={CODEGEN_TOOL.name} desc={CODEGEN_TOOL.desc} actions={actionButtons} />
       {/*
         部分数据源没读到：不挡生成（文本模式 / OpenAPI 文件模式照样能用），
         但要明说「刚刚不是没数据，是没读到」，并给一次「重新载入」。
@@ -1145,7 +1146,7 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
             ) : null}
           </span>
         ) : null}
-        {actionButtons ? <div className="codegen-cfg-actions">{actionButtons}</div> : null}
+        {/* 主操作按钮已经在页头右侧（v0.91.2），这里不再重复渲染一遍 */}
       </div>
 
       {/* 以下都是「一次性配置」：收起后只是不占地方，值一样还在 */}

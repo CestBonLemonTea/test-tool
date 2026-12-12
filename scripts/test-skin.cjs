@@ -329,7 +329,55 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check(`灰主题选中项文字压 soft 仍 ≥4.5（实际 ${fmt(textRatio)}）`, textRatio >= AA, gray && gray.soft);
 }
 
-/* ---------- 11.5 折叠态字号一致 / 分栏右栏也是卡片 / 详情切换有过渡（v0.89.2） ---------- */
+/* ---------- 11.6 环境块配色层级 + 设置页吸顶导航（v0.91.2） ---------- */
+
+/*
+ * 用户批注的两件事，都用真算术钉住，不靠肉眼：
+ *   ① 测试标签 = 浅蓝胶囊；环境卡片底「比胶囊更浅一度」；生产标签保持原色、卡片底同样更浅。
+ *   ② 设置页导航要吸顶 + 当前分区点亮。
+ */
+{
+  const lum = (hex) => {
+    const c = String(hex).replace('#', '');
+    const v = [0, 2, 4]
+      .map((i) => parseInt(c.substr(i, 2), 16) / 255)
+      .map((x) => (x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4)));
+    return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+  };
+
+  const tagTest = /\.env-bar-tag\.is-test\s*\{([^}]*)\}/.exec(cssCode);
+  const boxTest = /\.side-env\.is-test\s*\{([^}]*)\}/.exec(cssCode);
+  check('测试环境标签有独立配色（is-test）', !!tagTest, 'no is-test tag rule');
+  check('测试环境卡片也有（side-env.is-test）', !!boxTest, 'no is-test box rule');
+
+  if (tagTest && boxTest) {
+    const tagBg = (/background:\s*(#[0-9a-fA-F]{6})/.exec(tagTest[1]) || [])[1] || '';
+    const tagFg = (/(?<![-\w])color:\s*(#[0-9a-fA-F]{6})/.exec(tagTest[1]) || [])[1] || '';
+    const boxBg = (/background:\s*(#[0-9a-fA-F]{6})/.exec(boxTest[1]) || [])[1] || '';
+    const ratio = tagBg && tagFg ? contrast(tagFg, tagBg) : 0;
+    check(`测试标签文字压自己的底 ≥4.5（实际 ${fmt(ratio)}）`, ratio >= AA, tagFg + ' / ' + tagBg);
+    check('测试标签底是蓝的（B 通道最大）', /^#[0-9a-f]{2}/i.test(tagBg) && parseInt(tagBg.substr(5, 2), 16) > parseInt(tagBg.substr(1, 2), 16), tagBg);
+    check('卡片底比标签胶囊更浅一度（用户明确要求这个层级）', !!boxBg && lum(boxBg) > lum(tagBg), `${boxBg} vs ${tagBg}`);
+  }
+
+  const prodBox = /\.side-env\.env-bar--prod\s*\{([^}]*)\}/.exec(cssCode);
+  const prodBg = prodBox ? (/background:\s*(#[0-9a-fA-F]{6})/.exec(prodBox[1]) || [])[1] || '' : '';
+  const warningSoft = /--warning-soft:\s*(#[0-9a-fA-F]{6})/.exec(cssCode);
+  const warn = warningSoft ? warningSoft[1] : '';
+  check('生产卡片底比黄色胶囊更浅（标签保持原色）', !!prodBg && !!warn && lum(prodBg) > lum(warn), `${prodBg} vs ${warn}`);
+  check('生产标签仍然用 --warning-soft（警示色没被改掉）', /\.env-bar-tag\.is-prod\s*\{[^}]*background:\s*var\(--warning-soft\)/.test(cssCode), 'prod tag color changed');
+
+  /* 设置页：根节点必须是按内容高，否则 sticky 的包含块只有视口高、滚一屏就粘不住 */
+  check('设置页根节点按内容高（flex: 0 0 auto）', /\.main > div\.settings-page\s*\{[^}]*flex:\s*0\s+0\s+auto/.test(cssCode), 'still flex 1 1 0%');
+  check('设置导航是 sticky', /\.settings-nav\s*\{[^}]*position:\s*sticky/.test(cssCode), 'not sticky');
+  check('设置导航有「当前分区」样式', /\.settings-nav-item\.is-active\s*\{[^}]*background:\s*var\(--primary-soft\)/.test(cssCode), 'no active style');
+
+  const settingsSrc = read('src', 'pages', 'SettingsPage.tsx');
+  check('分区清单只有一份（导航与高亮共用 SETTINGS_SECTIONS）', /const SETTINGS_SECTIONS = \[/.test(settingsSrc) && !/sec-dirs', label: '目录配置'\}\s*,\s*\{ id: 'sec-env'/.test(settingsSrc.replace(/const SETTINGS_SECTIONS[\s\S]*?\];/, '')), 'duplicated list');
+  check('滚动高亮真的算位置（rAF 节流的 scroll 监听）', /addEventListener\('scroll'/.test(settingsSrc) && /requestAnimationFrame/.test(settingsSrc), 'no scroll spy');
+  check('点击导航立刻点亮（不等滚动结束）', /setActiveSec\(it\.id\)/.test(settingsSrc), 'no immediate highlight');
+  check('高亮带 aria-current（读屏也能知道在哪一节）', /aria-current=\{activeSec === it\.id/.test(settingsSrc), 'no aria-current');
+}
 
 /*
  * 这三条都是用户实拍发现的：
