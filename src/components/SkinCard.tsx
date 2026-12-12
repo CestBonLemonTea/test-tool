@@ -2,7 +2,7 @@ import React from 'react';
 import { Select, Tooltip } from 'antd';
 import { BgColorsOutlined, CheckOutlined, CloudOutlined } from '@ant-design/icons';
 import { THEMES, getTheme } from '../../shared/themes';
-import { KIND_OPTIONS, resolveKind } from '../../shared/weatherFx';
+import { KIND_OPTIONS, DENSITY, countFor, isDense, normalizeDensity, resolveKind } from '../../shared/weatherFx';
 
 type Props = {
   saveSettings: (patch: any) => void;
@@ -33,6 +33,16 @@ export default function SkinCard({ saveSettings, settings }: Props) {
   const activeKey = getTheme(settings.themeColor).key;
   // 脏值（手改过的、老版本删掉的档位）按关闭显示，和 WeatherLayer 的判断同一份逻辑
   const fx = resolveKind(settings.weatherFx);
+  /** 密度：脏值一律回落 100（= 老观感），滑杆上永远是个 30~200 的整数 */
+  const density = normalizeDensity(settings.weatherFxDensity);
+  /** 是否已过性能提醒阈值（只用于文案，不禁用滑杆） */
+  const dense = isDense(density);
+  /**
+   * 给用户一个「大概多少粒子」的量感。
+   * 用 1600×900 作参照算（和 PRESETS 的基准一致），**不按当前窗口算**——
+   * 那会随窗口大小跳，用户会觉得这个数字在乱动。
+   */
+  const particleHint = countFor(fx, 1600, 900, density);
 
   return (
     <div className="tool-card" style={{ marginBottom: 14 }}>
@@ -69,6 +79,55 @@ export default function SkinCard({ saveSettings, settings }: Props) {
           options={KIND_OPTIONS}
           aria-label="背景特效"
         />
+      </div>
+
+      {/*
+        密度滑杆（v0.88.0）。
+        特效是纯装饰，但粒子多了真会掉帧（4K + 高缩放最明显）。与其一刀切，
+        不如让用户自己拉：想要氛围就往右，机器吃力就往左。
+        阈值以上**只提醒、不拦** —— 别人的机器比你快，没资格替他决定。
+      */}
+      <div className={'skin-row' + (fx === 'none' ? ' is-disabled' : '')}>
+        <div className="skin-row-label">
+          <span style={{ marginRight: 6 }}>特效密度</span>
+          <span className="muted" style={{ fontSize: 12 }}>
+            {density}%
+          </span>
+        </div>
+        {/*
+          为什么用原生 <input type="range"> 而不是 antd 的 Slider（v0.88.0）：
+          antd Slider 会把 rc-slider 整套拖进主包，实测 +30.7 KB ——
+          而全项目只有这一个滑杆。这个项目的体积预算只剩几万字节，
+          为一个设置项花 30 KB 不划算。原生 range + accent-color 同样跟主题色走。
+        */}
+        <input
+          type="range"
+          className="skin-density-range"
+          min={DENSITY.min}
+          max={DENSITY.max}
+          step={5}
+          value={density}
+          disabled={fx === 'none'}
+          onChange={(e) => saveSettings({ weatherFxDensity: normalizeDensity(e.target.value) })}
+          aria-label="特效密度"
+          title={density + '%'}
+        />
+      </div>
+
+      <div className={'skin-hint' + (dense ? ' is-warn' : ' muted')}>
+        {fx === 'none' ? (
+          <>先把上面的「背景特效」打开，密度才有意义。</>
+        ) : dense ? (
+          <>
+            <b>当前 {density}%（约 {particleHint} 个粒子/帧）：偏高，低配机器或 4K 屏可能掉帧。</b>
+            <br />
+            觉得卡就往左拉；只是想要氛围，100% 一般就够。
+          </>
+        ) : (
+          <>
+            当前 {density}%（约 {particleHint} 个粒子/帧）。拉到 150% 以上会提醒性能风险——只提醒，不拦。
+          </>
+        )}
       </div>
 
       <div className="skin-hint muted">

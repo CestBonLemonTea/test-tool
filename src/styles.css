@@ -60,6 +60,15 @@
  */
 :root {
   /* ---------- A 主题色（运行时注入；这里只是默认值） ---------- */
+  /*
+   * 天气特效的颜色（v0.88.0）。
+   *
+   * 雪是**浅蓝白**而不是纯白：纯白压在这个项目的浅底（--bg #f4f5fa）上几乎看不见。
+   * 两个变量是给「将来可能的深色主题」留的口子 —— 到时候只覆盖这两个值即可，
+   * WeatherLayer 一行都不用改（它读不到就用兜底常量）。
+   */
+  --wx-flake: rgba(214, 232, 250, 0.95);
+  --wx-flake-edge: rgba(122, 152, 192, 0.5);
   /* 填充色（按钮底、色块），固定配白字 ≥4.5:1 */
   --primary: #6c5ce7;
   /* 浅底色（选中项背景、标签底） */
@@ -3722,6 +3731,45 @@ body {
 .skin-hint {
   font-size: var(--fs-sm);
   padding: var(--sp-1) 0 0;
+}
+
+/*
+ * 特效密度（v0.88.0）。
+ * is-warn 用它而不是直接用内联红色：换主题时危险色也跟着走（--danger 是主题变量）。
+ * 提醒**只改颜色不加图标**——它是一条常驻说明，不是错误态。
+ */
+.skin-hint.is-warn {
+  color: var(--danger-text, #b42318);
+  line-height: 1.7;
+}
+
+.skin-hint.is-warn b {
+  font-weight: 600;
+}
+
+/* 背景特效关着时密度滑杆禁用：整行压淡，但不禁用鼠标指针（要能看见原因） */
+.skin-row.is-disabled {
+  opacity: 0.55;
+}
+
+/*
+ * 特效密度滑杆（v0.88.0）：原生 range + accent-color。
+ *
+ * 为什么不用 antd Slider：那套会把 rc-slider 拖进主包，实测 +30.7 KB，
+ * 而全项目只有这一个滑杆（体积预算只剩几万字节）。原生 range 的缺口只有
+ * 「长得像浏览器控件」，用 accent-color 让它跟主题主色走就够用了。
+ */
+.skin-density-range {
+  width: 220px;
+  margin: 0;
+  height: 18px;
+  cursor: pointer;
+  accent-color: var(--primary);
+  background: transparent;
+}
+
+.skin-density-range:disabled {
+  cursor: not-allowed;
 }
 /* ===== 报告分析 ===== */
 .report-page {

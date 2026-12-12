@@ -31,8 +31,14 @@ const PRESETS = {
   snow: {
     // 雪：比雨慢、比雨大。数量不用多，多了像噪点。
     count: 80,
-    minR: 1.1,
-    maxR: 3.0,
+    /*
+     * 半径上限从 3.0 提到 6.0（v0.88.0）：雪花画成六角带分叉之后，
+     * 3px 的半径连两条分叉都塞不下，看起来跟圆点没区别。
+     * 小的仍是「简笔六角」、大的才画分叉 —— 近处的雪花有形状、远处的还是细密小点，
+     * 这本来就是真雪的层次。minR 也从 1.1 提到 1.8，否则线条细到看不见。
+     */
+    minR: 1.8,
+    maxR: 6.0,
     minVy: 14,
     maxVy: 38,
     /** 横向风速（px/s），整场统一，让雪有「一起往一边偏」的感觉 */
@@ -105,7 +111,7 @@ function isAnimated(kind) {
  * 基准点取 1600×900（开发机的窗口尺寸）；缩放开方是为了「大屏多一点、但别翻倍」，
  * 再夹在 [0.6, 1.8] 之间 —— 4K 屏也不至于自己把自己跑卡。
  */
-function countFor(kind, width, height) {
+function countFor(kind, width, height, density) {
   const k = resolveKind(kind);
   if (k === 'none') return 0;
   const base = PRESETS[k].count;
@@ -113,7 +119,43 @@ function countFor(kind, width, height) {
   const h = Number(height) > 0 ? Number(height) : 900;
   const scale = Math.sqrt((w * h) / (1600 * 900));
   const clamped = Math.min(1.8, Math.max(0.6, scale));
-  return Math.max(1, Math.round(base * clamped));
+  // 密度（v0.88.0）：用户可调 30%~200%，默认 100%（= 与老版本完全一致）
+  const factor = normalizeDensity(density) / 100;
+  return Math.max(1, Math.round(base * clamped * factor));
+}
+
+/* ============================================================
+ * 密度（v0.88.0）
+ * ============================================================
+ * 背景特效是纯装饰，但粒子多了真的会掉帧（尤其是 4K + 150% 缩放）。
+ * 与其一刀切，不如给个滑杆：想要氛围就往右拉，机器吃力就往左拉。
+ *
+ * 阈值为什么这么定：基准是 80（雪）/ 110（雨，还带落地水花）/ 22（樱花瓣），
+ * 再乘屏幕缩放系数（0.6~1.8）。150% 时雨在 1080p 上大约 165 个粒子/帧，
+ * 那是「能看出卡」的边缘，所以从 150% 开始红字提醒，而不是禁止拉满。
+ */
+const DENSITY = {
+  min: 30,
+  max: 200,
+  /** 默认 100 = 与 v0.88.0 之前完全一致（老用户不动就是老观感） */
+  default: 100,
+  /** 超过它就在界面上红字提醒（不拦，用户自己决定） */
+  warnAt: 150
+};
+
+/**
+ * 密度归一：非数字 / 脏值 → 默认 100；超出范围夹到 [30,200]。
+ * **不做小数**：粒子数是整数，滑杆也按整数存，免得设置里出现 133.3333。
+ */
+function normalizeDensity(v) {
+  const n = typeof v === 'string' ? Number(v) : typeof v === 'number' ? v : NaN;
+  if (!Number.isFinite(n)) return DENSITY.default;
+  return Math.round(Math.min(DENSITY.max, Math.max(DENSITY.min, n)));
+}
+
+/** 这个密度要不要红字提醒（≥ 阈值；用户仍然可以这么设） */
+function isDense(density) {
+  return normalizeDensity(density) >= DENSITY.warnAt;
 }
 
 /** 均匀随机；rand 可注入，测试里换成固定序列就得到确定的结果 */
@@ -200,12 +242,12 @@ function makeParticle(kind, width, height, rand, layerIndex) {
  * @param {function} [rand]  随机源，默认 Math.random；测试传固定序列
  * @returns {Array}          粒子数组（可为空）
  */
-function createField(kind, width, height, rand) {
+function createField(kind, width, height, rand, density) {
   const k = resolveKind(kind);
   if (k === 'none') return [];
   const w = Number(width) > 0 ? Number(width) : 1600;
   const h = Number(height) > 0 ? Number(height) : 900;
-  const n = countFor(k, w, h);
+  const n = countFor(k, w, h, density);
   const out = [];
   for (let i = 0; i < n; i++) {
     const p = makeParticle(k, w, h, rand);
@@ -371,6 +413,9 @@ module.exports = {
   KINDS,
   KIND_OPTIONS,
   PRESETS,
+  DENSITY,
+  normalizeDensity,
+  isDense,
   resolveKind,
   isAnimated,
   countFor,

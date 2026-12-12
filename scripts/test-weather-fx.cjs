@@ -239,8 +239,126 @@ function seeded(seed) {
   check('publicSettings 用 resolveKind 收口（不是裸取旧值）', /resolveWeatherKind\(settings\.weatherFx\)/.test(HELPERS), 'no normalization');
   check('mockApi 默认值有 weatherFx（预览里要能复现）', /weatherFx:\s*'none'/.test(MOCK), 'mock default missing');
   check('mockApi init 回执带 weatherFx（踩坑 #100：漏了就是"选了没反应"）', /weatherFx:\s*settings\.weatherFx/.test(MOCK), 'init reply missing key');
-  check('App.tsx 真的挂了 WeatherLayer 并传当前档位', /<WeatherLayer kind=\{/.test(APP) && /boot\.settings\.weatherFx/.test(APP), 'layer not mounted');
+  /* 拆成多行 JSX 也不该判红：断言的是「挂了、且传了当前档位」，不是格式 */
+  check('App.tsx 真的挂了 WeatherLayer 并传当前档位', /<WeatherLayer[\s\S]{0,240}?kind=\{/.test(APP) && /boot\.settings\.weatherFx/.test(APP), 'layer not mounted');
   check('App.tsx 把主题色传下去（花瓣要掺色）', /primary=\{skin\.primary\}/.test(APP), 'theme color not passed');
+}
+
+/* ---------- 形状（v0.88.0）：雪花六角带分叉、花瓣单瓣曲线 ----------
+ *
+ * 以前这两样都埋在 WeatherLayer 的 effect 里，只能靠肉眼看。
+ * 抽到 shared/weatherShapes.js 之后，用「假 canvas 上下文数调用次数」就能钉住形状：
+ * 数 moveTo/lineTo 就知道是不是六角带分叉，数 bezierCurveTo 就知道有没有从椭圆换成曲线。
+ */
+{
+  const shapes = require('../shared/weatherShapes.js');
+  const fs = require('fs');
+  const path = require('path');
+
+  const makeCtx = () => {
+    const ops = {
+      beginPath: 0, moveTo: 0, lineTo: 0, bezierCurveTo: 0, arc: 0, ellipse: 0,
+      closePath: 0, fill: 0, stroke: 0, fillStyle: '', strokeStyle: ''
+    };
+    return {
+      ops,
+      beginPath() { ops.beginPath += 1; },
+      moveTo() { ops.moveTo += 1; },
+      lineTo() { ops.lineTo += 1; },
+      bezierCurveTo() { ops.bezierCurveTo += 1; },
+      arc() { ops.arc += 1; },
+      ellipse() { ops.ellipse += 1; },
+      closePath() { ops.closePath += 1; },
+      fill() { ops.fill += 1; },
+      stroke() { ops.stroke += 1; },
+      set fillStyle(v) { ops.fillStyle = v; },
+      get fillStyle() { return ops.fillStyle; },
+      set strokeStyle(v) { ops.strokeStyle = v; },
+      get strokeStyle() { return ops.strokeStyle; }
+    };
+  };
+
+  /* 雪花：6 条臂 × (1 主臂 + 2 级分叉 × 2 侧) = 30 条线段 */
+  const full = makeCtx();
+  const ret = shapes.drawSnowflake(full, 6, { detail: true });
+  check('雪花：六条主臂（moveTo 30 = 6×(1+2×2)）', full.ops.moveTo === 30, full.ops.moveTo);
+  check('雪花：线段数与 moveTo 一致', full.ops.lineTo === 30, full.ops.lineTo);
+  check('雪花：一次 beginPath 一次 stroke（不是逐个点画）', full.ops.beginPath === 1 && full.ops.stroke === 1, full.ops);
+  check('雪花：**不再用圆点**（没有 arc / ellipse）', full.ops.arc === 0 && full.ops.ellipse === 0, { arc: full.ops.arc, ellipse: full.ops.ellipse });
+  check('雪花：返回臂数与分叉级数', ret.arms === 6 && ret.forks === 2, ret);
+
+  const simple = makeCtx();
+  const ret2 = shapes.drawSnowflake(simple, 2, { detail: false });
+  check('小粒子只画六条臂（moveTo 6）', simple.ops.moveTo === 6 && simple.ops.lineTo === 6, simple.ops);
+  check('小粒子也返回臂数（分叉为 0）', ret2.arms === 6 && ret2.forks === 0, ret2);
+
+  check('分叉在臂长 0~1 之间且由内到外', shapes.SNOW_FORK_LEVELS.every((t) => t > 0 && t < 1) && shapes.SNOW_FORK_LEVELS[0] < shapes.SNOW_FORK_LEVELS[1], shapes.SNOW_FORK_LEVELS);
+  check('外圈分叉比内圈短', shapes.SNOW_FORK_LEN[0] > shapes.SNOW_FORK_LEN[1], shapes.SNOW_FORK_LEN);
+
+  /* 花瓣：三段贝塞尔 + 一条脉线 */
+  const petal = makeCtx();
+  const pret = shapes.drawPetal(petal, 5, '#ffb6d5', '#fff0f6');
+  check('花瓣：三段贝塞尔组成轮廓', petal.ops.bezierCurveTo === 3, petal.ops.bezierCurveTo);
+  check('花瓣：**不再用椭圆**（ellipse 0 次）', petal.ops.ellipse === 0, petal.ops.ellipse);
+  check('花瓣：轮廓闭合且填充一次', petal.ops.closePath === 1 && petal.ops.fill === 1, petal.ops);
+  check('花瓣：外面色与脉线色都落到了 ctx 上', petal.ops.fillStyle === '#ffb6d5' && petal.ops.strokeStyle === '#fff0f6', { fill: petal.ops.fillStyle, stroke: petal.ops.strokeStyle });
+  check('花瓣：返回贝塞尔段数', pret.beziers === 3, pret);
+
+  /* 与预设咬合：必须同时存在「画简笔」和「画分叉」两档尺寸 */
+  check(
+    '雪预设同时覆盖两档尺寸（小粒子简笔 / 大粒子分叉）',
+    fx.PRESETS.snow.minR < shapes.SNOW_DETAIL_MIN_R && fx.PRESETS.snow.maxR >= shapes.SNOW_DETAIL_MIN_R,
+    { minR: fx.PRESETS.snow.minR, maxR: fx.PRESETS.snow.maxR, threshold: shapes.SNOW_DETAIL_MIN_R }
+  );
+
+  /* 接线与颜色：源码级，防止有人把形状换回圆点、或把浅蓝白改回纯白 */
+  const layerSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'WeatherLayer.tsx'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+  check('WeatherLayer 从 shared/weatherShapes 取形状', /from '\.\.\/\.\.\/shared\/weatherShapes'/.test(layerSrc), 'not imported');
+  /* 断言扫源码时要先剥掉注释：文件里有一句「v0.88.0 之前是 rgba(255,255,255,.92)」的解释，
+     不剥就会把自己解释误判成「还在用纯白」。 */
+  const layerCode = layerSrc.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  check('雪的颜色不是纯白（纯白在浅底上看不见）', !/rgba\(255,\s*255,\s*255/.test(layerCode), 'still pure white');
+  check('雪颜色走 CSS 变量（深色主题只改变量）', /--wx-flake/.test(layerCode) && /--wx-flake:/.test(cssSrc), 'no css var');
+  check('下雨那条线没被改（drawDrop 仍是斜线段）', /strokeStyle = 'rgb\(' \+ RAIN_INK \+ '\)'/.test(layerCode), 'rain changed');
+}
+
+/* ---------- 密度滑杆（v0.88.0）：可调，过阈值只提醒不拦 ---------- */
+{
+  check('DENSITY 常量自洽（min < default < warnAt ≤ max）', fx.DENSITY.min < fx.DENSITY.default && fx.DENSITY.default < fx.DENSITY.warnAt && fx.DENSITY.warnAt <= fx.DENSITY.max, fx.DENSITY);
+
+  check('脏密度回落 100（undefined / null / NaN / 文本）', [undefined, null, NaN, 'abc', {}].every((v) => fx.normalizeDensity(v) === 100), [undefined, null, NaN, 'abc'].map((v) => fx.normalizeDensity(v)));
+  check('字符串数字能吃（滑杆回传可能是字符串）', fx.normalizeDensity('150') === 150, fx.normalizeDensity('150'));
+  check('越界夹到 30 / 200', fx.normalizeDensity(5) === 30 && fx.normalizeDensity(999) === 200, [fx.normalizeDensity(5), fx.normalizeDensity(999)]);
+  check('取整（不出现 133.3333）', fx.normalizeDensity(133.7) === 134, fx.normalizeDensity(133.7));
+
+  const base = fx.countFor('snow', 1600, 900);
+  check('不传密度 = 100%（老观感一字节不变）', fx.countFor('snow', 1600, 900, 100) === base && fx.countFor('snow', 1600, 900, undefined) === base, { base, withDefault: fx.countFor('snow', 1600, 900, undefined) });
+  check('200% 约等于 2 倍粒子', fx.countFor('snow', 1600, 900, 200) === Math.max(1, Math.round(base * 2)), fx.countFor('snow', 1600, 900, 200));
+  check('30% 明显少于基准，但不为 0', fx.countFor('snow', 1600, 900, 30) < base && fx.countFor('snow', 1600, 900, 30) > 0, fx.countFor('snow', 1600, 900, 30));
+  check('none 无论密度多少都是 0 个粒子', fx.countFor('none', 1600, 900, 200) === 0, fx.countFor('none', 1600, 900, 200));
+
+  check('isDense：149 不提醒 / 150 提醒 / 200 提醒', !fx.isDense(149) && fx.isDense(150) && fx.isDense(200), [149, 150, 200].map((v) => fx.isDense(v)));
+  check('isDense 也吃脏值（脏值 = 100，不提醒）', fx.isDense('abc') === false, fx.isDense('abc'));
+
+  /* 接线：滑杆 / 落库 / 传递，三处都得在，缺一处功能就是死的 */
+  const fs = require('fs');
+  const path = require('path');
+  const skinSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'SkinCard.tsx'), 'utf8');
+  const appSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'App.tsx'), 'utf8');
+  const settingsIpc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'ipc', 'ipc-settings.js'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
+  const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
+
+  check('SkinCard 有密度滑杆（原生 range，不引 antd Slider）', /<input[\s\S]{0,300}?type="range"[\s\S]{0,300}?weatherFxDensity/.test(skinSrc), 'no range input');
+  check('没有把 antd Slider 拖进包（rc-slider 实测 +30.7 KB）', !/from 'antd'[\s\S]{0,80}?Slider/.test(skinSrc), 'antd Slider came back');
+  check('滑杆范围取 DENSITY 常量（不写死数字）', /min=\{DENSITY\.min\}/.test(skinSrc) && /max=\{DENSITY\.max\}/.test(skinSrc), 'hardcoded range');
+  check('过阈值时用红字提示（is-warn，且不禁止滑动）', /is-warn/.test(skinSrc) && !/disabled=\{dense\}/.test(skinSrc), 'warn missing or blocks sliding');
+  check('特效关着时滑杆禁用（先开特效才有密度可谈）', /disabled=\{fx === 'none'\}/.test(skinSrc), 'not disabled on none');
+  check('滑杆样式用主题色（accent-color: var(--primary)）', /\.skin-density-range\s*\{[^}]*accent-color:\s*var\(--primary\)/.test(cssSrc), 'not themed');
+  check('App 把密度传给 WeatherLayer', /density=\{boot && boot\.settings/.test(appSrc), 'not passed');
+  check('设置白名单包含 weatherFxDensity（否则存不进去）', /'weatherFxDensity'/.test(settingsIpc), 'not whitelisted');
+  check('默认值里有 weatherFxDensity: 100', /weatherFxDensity:\s*100/.test(mainSrc), 'no default');
 }
 
 /** ---------- 汇总 ---------- */

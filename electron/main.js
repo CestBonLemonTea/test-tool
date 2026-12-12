@@ -123,6 +123,8 @@ const DEFAULT_SETTINGS = {
   // 背景天气特效：none（关）/ snow / rain / sakura。
   // 默认关 —— 装完软件不该突然满屏飘雪；脏值由 shared/weatherFx.js 的 resolveKind 兜成 none
   weatherFx: 'none',
+  // 密度百分比：100 = 与 v0.88.0 之前完全一致（老用户不动就是老观感）
+  weatherFxDensity: 100,
   pin: null
 };
 

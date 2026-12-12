@@ -13,7 +13,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { assertCommandPath, buildCmdExeInvocation } = require('../shared/shell-safety');
-const { resolveKind: resolveWeatherKind } = require('../shared/weatherFx');
+const { resolveKind: resolveWeatherKind, normalizeDensity: resolveWeatherDensity } = require('../shared/weatherFx');
 const { isInsideRoot } = require('./scan-rules');
 
 function publicSettings(settings) {
@@ -50,6 +50,9 @@ function publicSettings(settings) {
     // 用 shared/weatherFx.js 的 resolveKind 收口 —— 存进去的脏值（手改过的 state 文件、
     // 以后删掉的档位）到这里就变成 none，界面不用自己再判一遍
     weatherFx: resolveWeatherKind(settings.weatherFx),
+    // 特效密度（v0.88.0）：归一收口在这里 —— 脏值 / 越界值一律回落 100，
+    // 界面拿到的永远是个 30~200 的整数（滑杆不用自己再夹一次）
+    weatherFxDensity: resolveWeatherDensity(settings.weatherFxDensity),
     hasPin: !!settings.pin
   };
 }

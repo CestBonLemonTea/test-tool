@@ -9,17 +9,26 @@ import {
   petalColor,
   petalInnerColor
 } from '../../shared/weatherFx';
+import { drawSnowflake, drawPetal as drawPetalShape, SNOW_DETAIL_MIN_R } from '../../shared/weatherShapes';
 
 type Props = {
   /** 档位：'none' | 'snow' | 'rain' | 'sakura'（脏值一律按关闭处理，见 resolveKind） */
   kind?: string;
   /** 当前主题主色，只用来给樱花瓣掺色，别的档位用不到 */
   primary?: string;
+  /** 密度百分比（30~200，默认 100 = 与老版本一致）；隐藏设置里的滑杆调的就是它 */
+  density?: number;
 };
 
-/** 颜色：浅色底（--bg #f4f5fa）上要看得见，所以雪不是纯白、雨不是纯黑 */
-const FLAKE_FILL = 'rgba(255,255,255,0.92)';
-const FLAKE_EDGE = 'rgba(148,157,180,0.55)';
+/**
+ * 兜底颜色（正常情况下从 CSS 变量 --wx-flake / --wx-flake-edge 取，见 effect 里）。
+ *
+ * 雪**不是纯白**：v0.88.0 之前是 rgba(255,255,255,.92)，压在这个项目的浅底
+ * （--bg #f4f5fa）上几乎看不见，全靠描边撑着。现在改成**浅蓝白 #d6e8fa** ——
+ * 浅底上有形状、将来出深色主题也不用换色（这也是选它而不是纯白的原因）。
+ */
+const FLAKE_FILL = 'rgba(214,232,250,0.95)';
+const FLAKE_EDGE = 'rgba(122,152,192,0.5)';
 const RAIN_INK = '110,126,158'; // rgb 三元组，alpha 逐层各给
 
 /**
@@ -40,7 +49,7 @@ const RAIN_INK = '110,126,158'; // rgb 三元组，alpha 逐层各给
  *
  * 逻辑全在 shared/weatherFx.js（纯函数、可单测），这里只负责画。
  */
-export default function WeatherLayer({ kind, primary }: Props) {
+export default function WeatherLayer({ kind, primary, density }: Props) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
   useEffect(() => {
@@ -65,6 +74,22 @@ export default function WeatherLayer({ kind, primary }: Props) {
     const outer = petalColor(primary);
     const inner = petalInnerColor(primary);
 
+    /*
+     * 雪的颜色从 CSS 变量读（v0.88.0）：浅色主题是「浅蓝白」，将来出深色主题时
+     * 只要覆盖 --wx-flake / --wx-flake-edge 两个变量，这里一行都不用改。
+     * 读不到（SSR / 预览）就用兜底常量，不影响观感。
+     */
+    const readVar = (name: string, fallback: string) => {
+      try {
+        const v = window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+        return v || fallback;
+      } catch (e) {
+        return fallback;
+      }
+    };
+    const flakeFill = readVar('--wx-flake', FLAKE_FILL);
+    const flakeEdge = readVar('--wx-flake-edge', FLAKE_EDGE);
+
     /** 按窗口尺寸铺画布（逻辑尺寸 × dpr），并重建粒子 */
     const resize = () => {
       const dpr = Math.min(2, Math.max(1, window.devicePixelRatio || 1));
@@ -76,21 +101,36 @@ export default function WeatherLayer({ kind, primary }: Props) {
       cv.style.height = height + 'px';
       // 所有绘制都用 CSS px 坐标，缩放交给 transform —— 这样物理和尺寸无关
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      field = createField(k, width, height);
+      field = createField(k, width, height, undefined, density);
     };
 
+    /**
+     * 雪花：六角带分叉（v0.88.0 之前是个白圆点）。
+     *
+     * 为什么画两遍：浅蓝白压在浅底上对比度很低，画成实心圆还行、画成细线就发飘。
+     * 先铺一遍更宽更淡的「晕」（冷灰蓝），再压一遍细的主描边，
+     * 浅底上轮廓清楚、深色底上也不会显得脏。
+     * 小粒子（半径 < SNOW_DETAIL_MIN_R）不画分叉 —— 3px 画分叉只会糊成一团。
+     */
     const drawFlake = (p: any) => {
       const x = swayX(p);
-      ctx.beginPath();
-      ctx.arc(x, p.y, p.r, 0, Math.PI * 2);
+      const detail = p.r >= SNOW_DETAIL_MIN_R;
+      ctx.save();
+      ctx.translate(x, p.y);
+      ctx.rotate(p.rot || 0);
+      ctx.lineCap = 'round';
+
+      ctx.globalAlpha = p.alpha * 0.4;
+      ctx.lineWidth = Math.max(0.9, p.r * 0.36);
+      ctx.strokeStyle = flakeEdge;
+      drawSnowflake(ctx, p.r, { detail });
+
       ctx.globalAlpha = p.alpha;
-      ctx.fillStyle = FLAKE_FILL;
-      ctx.fill();
-      // 描一圈冷灰：浅底上纯白雪花几乎看不见，必须靠边线勾出轮廓
-      ctx.globalAlpha = Math.min(1, p.alpha + 0.15);
-      ctx.strokeStyle = FLAKE_EDGE;
-      ctx.lineWidth = Math.max(0.5, p.r * 0.35);
-      ctx.stroke();
+      ctx.lineWidth = Math.max(0.6, p.r * 0.15);
+      ctx.strokeStyle = flakeFill;
+      drawSnowflake(ctx, p.r, { detail });
+
+      ctx.restore();
       ctx.globalAlpha = 1;
     };
 
@@ -119,22 +159,20 @@ export default function WeatherLayer({ kind, primary }: Props) {
       ctx.globalAlpha = 1;
     };
 
+    /**
+     * 樱花花瓣：单瓣曲线（v0.88.0 起）。
+     *
+     * 以前是两个椭圆拼的「叶片」——像叶子不像花瓣：对称、圆头、没有缺口。
+     * 现在走 shared/weatherShapes.js 的贝塞尔轮廓：一头尖、一头圆、根部带缺口，
+     * 中间一条浅色脉。颜色仍然由主题主色派生（五套主题各自出不同粉/紫，这点不变）。
+     */
     const drawPetal = (p: any) => {
       const x = swayX(p);
       ctx.save();
       ctx.translate(x, p.y);
       ctx.rotate(p.rot);
-      // 花瓣 = 两个椭圆拼的叶片形：比圆更像花，比贴图省事（不引入图片资源）
       ctx.globalAlpha = p.alpha;
-      ctx.fillStyle = outer;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, p.r, p.r * 0.62, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = p.alpha * 0.75;
-      ctx.fillStyle = inner;
-      ctx.beginPath();
-      ctx.ellipse(-p.r * 0.18, -p.r * 0.12, p.r * 0.55, p.r * 0.3, 0, 0, Math.PI * 2);
-      ctx.fill();
+      drawPetalShape(ctx, p.r, outer, inner);
       ctx.restore();
       ctx.globalAlpha = 1;
     };
@@ -203,7 +241,7 @@ export default function WeatherLayer({ kind, primary }: Props) {
       window.removeEventListener('resize', onResize);
       document.removeEventListener('visibilitychange', onVisible);
     };
-  }, [kind, primary]);
+  }, [kind, primary, density]);
 
   // 关闭时连 canvas 都不挂 —— 少一个全屏合成层，比挂个空画布干净
   if (!isAnimated(kind)) return null;

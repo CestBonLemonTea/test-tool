@@ -646,7 +646,12 @@ function AppBody({
         跟着 settings.weatherFx 走（设置 → 外观 → 背景特效），默认关闭 ——
         装完软件不该突然满屏飘雪，得用户自己点开。
       */}
-      <WeatherLayer kind={boot && boot.settings ? boot.settings.weatherFx : 'none'} primary={skin.primary} />
+      <WeatherLayer
+        kind={boot && boot.settings ? boot.settings.weatherFx : 'none'}
+        /* 密度（v0.88.0）：设置 → 外观里的滑杆，30~200，缺省 100 = 老观感 */
+        density={boot && boot.settings ? (boot.settings as any).weatherFxDensity : 100}
+        primary={skin.primary}
+      />
       {/*
         通用提示条（src/tip.ts + src/components/TipBar.tsx）：全应用挂一次。
         position: fixed + z-index 900，压在 antd 弹窗 / 抽屉（1000+）之下，不挡 Modal。

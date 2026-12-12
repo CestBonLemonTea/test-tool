@@ -695,6 +695,8 @@ export function installMockIfNeeded() {
     themeColor: 'purple',
     // 背景天气特效（预览里默认关，和真机一致；按需改成 'snow'/'rain'/'sakura' 看效果）
     weatherFx: 'none',
+    // 特效密度（v0.88.0）：100 = 老观感；预览里调到 200 能直接看到更密的雪
+    weatherFxDensity: 100,
     bgImage: '',
     bgOpacity: 85,
     bgTextMode: 'auto',
@@ -1030,6 +1032,8 @@ const mockRunDirs: string[] = [];
         // 踩坑 #100 的坑口就在这一行隔壁：init 回执是手抄白名单，加键必漏。
         // weatherFx 漏了的时候表现是「下拉选了雪、存进去了、界面一点雪都没有」
         weatherFx: settings.weatherFx,
+        // 同理：密度漏了的表现是「滑杆拖到 200、粒子数一点没变」
+        weatherFxDensity: settings.weatherFxDensity,
         bgImage: settings.bgImage,
         bgOpacity: settings.bgOpacity,
         bgTextMode: settings.bgTextMode,
