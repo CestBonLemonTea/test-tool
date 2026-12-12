@@ -549,6 +549,38 @@ function probe(url) {
 }
 
 /** 下载单个分段 */
+/**
+ * 接线：请求 / 响应被中断时，也必须让上层 Promise 落地。
+ *
+ * ============================================================
+ * 为什么必须有这一层（v0.87.1 的真实 bug）
+ * ============================================================
+ * 「取消下载」走的是 `req.abort()`。而 abort **不保证**触发 'error' ——
+ * 只挂 `res.on('end')` 和 `req.on('error')` 的话，中断之后 done() 永远不被调用：
+ *   `downloadSegment` 的 Promise 一直 pending → `Promise.all` 永不结算 →
+ *   主进程的 `download()` 永远不 resolve → 渲染进程那个 `await` 一直挂着。
+ * 用户看到的就是：点了取消，进度条还在、按钮全部没反应；
+ * 切到别的页再回来（组件重建、本地状态回到初始值）才恢复。
+ *
+ * 抽成纯函数是为了能单测：给一个假 EventEmitter 就能钉住
+ * 「abort / aborted 一定回调」和「close 只在确实取消时才算中断」。
+ *
+ * @param {object} target req 或 res（任何带 on/once 的事件源）
+ * @param {() => boolean} isCancelled 只有用户真的取消了，close 才算异常中断
+ * @param {() => void} onAbort 中断时的回调（调用方自己用 settled 做幂等）
+ */
+function wireAbortSettle(target, isCancelled, onAbort) {
+  if (!target || typeof target.on !== 'function') return;
+  target.on('abort', onAbort);
+  target.on('aborted', onAbort);
+  // close 在正常完成时也会触发，所以只有「确实取消了」才当成中断
+  const onClose = () => {
+    if (isCancelled()) onAbort();
+  };
+  if (typeof target.once === 'function') target.once('close', onClose);
+  else target.on('close', onClose);
+}
+
 function downloadSegment(url, start, end, filePath, onBytes) {
   return new Promise((resolve) => {
     let req;
@@ -563,20 +595,35 @@ function downloadSegment(url, start, end, filePath, onBytes) {
 
     let received = 0;
     let settled = false;
+    let ws = null;
     const done = (v) => {
       if (settled) return;
       settled = true;
+      // 取消 / 出错时把写流收掉：不然文件句柄留到进程退出才释放
+      if (ws && !(v && v.ok)) {
+        try {
+          ws.destroy();
+        } catch (e) {
+          /* ignore */
+        }
+      }
       const i = activeReqs.indexOf(req);
       if (i >= 0) activeReqs.splice(i, 1);
       resolve(v);
     };
 
+    // 请求被中断（abort 不一定触发 error，见函数头）
+    wireAbortSettle(req, () => cancelled, () => done({ ok: false, received, cancelled: true, message: '已取消' }));
+
     req.on('response', (res) => {
+      // 响应被中断：aborted / 取消后的 close
+      wireAbortSettle(res, () => cancelled, () => done({ ok: false, received, cancelled: true, message: '已取消' }));
+
       if (res.statusCode !== 206 && res.statusCode !== 200) {
         res.on('data', () => {});
         return done({ ok: false, received: 0, message: `HTTP ${res.statusCode}` });
       }
-      const ws = fs.createWriteStream(filePath, { flags: 'r+', start });
+      ws = fs.createWriteStream(filePath, { flags: 'r+', start });
       res.on('data', (chunk) => {
         if (cancelled) return;
         const buf = Buffer.from(chunk);
@@ -585,14 +632,7 @@ function downloadSegment(url, start, end, filePath, onBytes) {
         if (onBytes) onBytes(buf.length);
       });
       res.on('end', () => ws.end(() => done({ ok: true, received })));
-      res.on('error', (e) => {
-        try {
-          ws.destroy();
-        } catch (err) {
-          /* ignore */
-        }
-        done({ ok: false, received, message: String((e && e.message) || e) });
-      });
+      res.on('error', (e) => done({ ok: false, received, message: String((e && e.message) || e) }));
     });
     req.on('error', (e) => done({ ok: false, received, message: String((e && e.message) || e) }));
     req.end();
@@ -835,6 +875,8 @@ module.exports = {
   fetchLatestManifest,
   isInsideDownloadDir,
   downloadDir,
+  // 「中断必须让 Promise 落地」的接线（v0.87.1 取消后卡死的根因，单测直接钉）
+  wireAbortSettle,
   DOWNLOAD_PREFIX,
   ASSET_NAME_RE,
   // v0.73.2：代理探测（单测用；readWindowsProxy 只读注册表，不产生副作用）

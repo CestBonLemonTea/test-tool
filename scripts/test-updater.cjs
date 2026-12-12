@@ -89,6 +89,74 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
   const after = (stub2.session.defaultSession._setProxyCalls || []).length;
   check('ensureProxy 幂等（不会每次请求都重设代理）', after === before, { before, after });
 
+  /* ---------- 8. 取消下载必须让 Promise 落地（v0.87.1 真实 bug）----------
+   *
+   * 用户实测：点「下载 v0.87.0」→ 取消 → 界面卡在「下载中」，进度条不动、
+   * 下载和检查更新都点不动；切到别的页再回来才恢复。
+   *
+   * 根因：cancel() 走 req.abort()，而 abort **不保证**触发 'error'。
+   * 只挂 res.end / req.error 的话，中断后 done() 永远不调用 →
+   * downloadSegment 的 Promise 一直 pending → Promise.all 不结算 →
+   * 主进程 download() 不 resolve → 渲染进程那个 await 一直挂着。
+   *
+   * 这两条「中断也算结算」的接线必须一直挂着，所以钉在测试里。
+   */
+  {
+    const { EventEmitter } = require('events');
+    const fs = require('fs');
+    const { wireAbortSettle } = require('../electron/updater.js');
+
+    const mk = (isCancelled) => {
+      const target = new EventEmitter();
+      let hits = 0;
+      wireAbortSettle(target, () => isCancelled, () => { hits += 1; });
+      return { target, hits: () => hits };
+    };
+
+    const a = mk(true);
+    a.target.emit('abort');
+    check('请求 abort → 回调（不然 promise 永远挂着）', a.hits() === 1, a.hits());
+
+    const b = mk(true);
+    b.target.emit('aborted');
+    check('响应 aborted → 回调', b.hits() === 1, b.hits());
+
+    const c = mk(true);
+    c.target.emit('close');
+    check('已取消时 close 也算中断（abort 之后有时只来 close）', c.hits() === 1, c.hits());
+
+    const d = mk(false);
+    d.target.emit('close');
+    check('**没取消**时 close 不算中断（正常下载完成也会 close）', d.hits() === 0, d.hits());
+
+    // 幂等由调用方的 settled 守卫负责，helper 本身不吞事件 —— 这里钉住约定
+    const e = mk(true);
+    e.target.emit('abort');
+    e.target.emit('aborted');
+    check('helper 每次事件都回调（幂等由调用方的 settled 负责）', e.hits() === 2, e.hits());
+
+    let threw = false;
+    try {
+      wireAbortSettle(null, () => true, () => {});
+      wireAbortSettle({}, () => true, () => {});
+    } catch (err) {
+      threw = true;
+    }
+    check('没有 on 的事件源传入不抛（防御性）', threw === false);
+
+    const updaterSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'updater.js'), 'utf8');
+    check('downloadSegment 里 req 与 res 两处都接线了', (updaterSrc.match(/wireAbortSettle\(/g) || []).length >= 3, 'wire up missing');
+    check('中断回调带 cancelled:true（上层据此把界面切回「发现新版本」）', /cancelled:\s*true/.test(updaterSrc), 'no cancelled flag');
+
+    /* 界面兜底：主进程哪天又没结算，也不能让用户对着点不动的按钮发呆 */
+    const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'SettingsPage.tsx'), 'utf8');
+    const cancelBlock = settingsSrc.slice(settingsSrc.indexOf('const doCancelDownload'), settingsSrc.indexOf('const doInstallUpdate'));
+    check('取消路径带兜底复位定时器（window.setTimeout）', /window\.setTimeout/.test(cancelBlock), 'no watchdog');
+    check('兜底复位会作废这一轮（downloadSeq += 1）', /downloadSeq\.current \+= 1/.test(cancelBlock), 'no seq bump');
+    check('兜底复位把状态切回 found', /setUpdateState\('found'\)/.test(cancelBlock), 'no reset');
+    check('进度回调受轮次号保护（晚到的进度不许改界面）', (settingsSrc.match(/downloadSeq\.current !== seq/g) || []).length >= 3, 'no seq guard');
+  }
+
   const failed = results.filter((r) => !r.ok);
   console.log('===== 更新模块测试 =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

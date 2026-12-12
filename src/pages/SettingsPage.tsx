@@ -116,6 +116,20 @@ export default function SettingsPage({ boot, onChanged }: Props) {
   const [updateTotal, setUpdateTotal] = useState(0);
   const [updateError, setUpdateError] = useState('');
   const [updateFile, setUpdateFile] = useState('');
+  /**
+   * 下载轮次号（v0.87.1）。
+   *
+   * 为什么需要它：取消下载后，**上一轮的 promise 可能还会带着结果回来**（或者干脆不回来）。
+   * 回来的话，它会把界面从「已取消」又拽回「下载中 / 已完成」；
+   * 不回来的话，界面就永远卡在「下载中」（用户真实遇到的就是这个）。
+   * 所以每一轮发一个号：进度回调、结果处理、兜底复位都先对号，对不上就一律不认。
+   */
+  const downloadSeq = useRef(0);
+  /** updateState 的镜像：兜底定时器里要读「此刻」的状态，不能读闭包里那个旧值 */
+  const updateStateRef = useRef(updateState);
+  useEffect(() => {
+    updateStateRef.current = updateState;
+  }, [updateState]);
   const [clearTarget, setClearTarget] = useState<string | undefined>(undefined);
   const [clearOpen, setClearOpen] = useState(false);
   const [clearCountdown, setClearCountdown] = useState(0);
@@ -322,7 +336,10 @@ export default function SettingsPage({ boot, onChanged }: Props) {
     setUpdateReceived(0);
     setUpdateTotal(updateInfo.asset.size || 0);
     setUpdateError('');
+    const seq = ++downloadSeq.current;
     const off = api.onUpdateProgress((d: any) => {
+      // 已经被取消（或被新的一轮顶掉）的进度，晚到也不许再改界面
+      if (downloadSeq.current !== seq) return;
       setUpdatePct(d.pct || 0);
       setUpdateSpeed(d.speed || 0);
       setUpdateEta(d.eta || 0);
@@ -332,6 +349,9 @@ export default function SettingsPage({ boot, onChanged }: Props) {
     });
     try {
       const res = await api.updateDownload(updateInfo.asset);
+      // 取消时兜底已经复位过界面并作废了这一轮：晚到的结果直接丢掉，
+      // 否则「已取消」会被它改回「下载中 / 已完成」。
+      if (downloadSeq.current !== seq) return;
       if (res && res.ok) {
         setUpdateFile(res.file);
         setUpdateState('ready');
@@ -345,6 +365,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
         toast((res && res.message) || '下载失败', 'error');
       }
     } catch (e: any) {
+      if (downloadSeq.current !== seq) return;
       setUpdateState('failed');
       setUpdateError(e && e.message ? e.message : String(e));
       toast('下载失败：' + (e && e.message ? e.message : e), 'error');
@@ -355,11 +376,30 @@ export default function SettingsPage({ boot, onChanged }: Props) {
 
   /** 取消下载 */
   const doCancelDownload = async () => {
+    const seq = downloadSeq.current;
     try {
       await api.updateCancel();
     } catch (e: any) {
       toast('取消失败：' + (e && e.message ? e.message : e), 'error');
     }
+    /*
+     * 兜底复位（v0.87.1）。
+     *
+     * 正常路径是「主进程把下载 promise 结算成 cancelled → 上面那段把界面切回『发现新版本』」。
+     * 但用户真实遇到过一次它**没结算**：abort 不必然触发 error，promise 永远挂着，
+     * 界面就停在「下载中」——进度条不动、下载和检查更新都点不动，只能切页回来才恢复。
+     *
+     * 主进程那边已经补了「中断必须结算」，这里再兜一层：2.5 秒还没回来就自己复位并
+     * 作废这一轮（downloadSeq + 1），晚到的结果和进度一律不认。
+     * 宁可让用户重试一次（已下载部分留着、可续传），也不能让他对着一个点不动的按钮发呆。
+     */
+    window.setTimeout(() => {
+      if (downloadSeq.current !== seq) return;
+      if (updateStateRef.current !== 'downloading') return;
+      downloadSeq.current += 1;
+      setUpdateState('found');
+      toast('取消已发出，但下载没在预期时间内停下：按钮已复位，可以直接重试（已下载部分会续传）');
+    }, 2500);
   };
 
   /** 安装：确认后启动安装器，程序自己退出 */
