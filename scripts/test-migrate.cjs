@@ -375,6 +375,34 @@ function userVersionOf(SQLmod, file) {
   store.close();
   store2.close();
 
+  /*
+   * v0.91.8（P0-3）：列表查询的复合索引。
+   * 断言两件事：① 迁移后索引真的建出来了；② EXPLAIN QUERY PLAN 里出现了它 ——
+   * 只建不用等于没建（列序或 DESC 方向不对时，SQLite 会回退到临时排序）。
+   */
+  {
+    const dbFile = path.join(tmp, 'data.db');
+    const bytes = fs.readFileSync(dbFile);
+    const probe = new SQL.Database(bytes);
+    try {
+      const idxRows = probe.exec("PRAGMA index_list('records')");
+      const idxNames = idxRows.length ? idxRows[0].values.map((r) => String(r[1])) : [];
+      check('迁移后存在 idx_records_list（复合索引）', idxNames.indexOf('idx_records_list') >= 0, idxNames.join(','));
+
+      const sql =
+        "EXPLAIN QUERY PLAN SELECT * FROM records WHERE collection = 'x' AND deleted_at = 0 ORDER BY favorite DESC, updated_at DESC";
+      const plan = probe.exec(sql);
+      let planText = "";
+      if (plan.length) {
+        planText = plan[0].values.map((r) => r.join(' ')).join(' | ');
+      }
+      check('列表查询的执行计划用上了 idx_records_list（不是临时排序）', planText.indexOf('idx_records_list') >= 0, planText);
+      check('执行计划里没有 TEMP B-TREE 兜底排序', planText.indexOf('TEMP B-TREE') < 0, planText);
+    } finally {
+      probe.close();
+    }
+  }
+
   const failed = results.filter((r) => !r.ok);
   console.log('\n===== 数据结构升级测试 =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

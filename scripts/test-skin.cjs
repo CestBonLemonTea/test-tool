@@ -400,7 +400,14 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
  */
 {
   const folded = ruleBody('.pg--folded .pg-title') || '';
-  check('折叠态不再单独缩小标题（否则和 12.5px 的计数撞在一起）', folded === '' || !/font-size/.test(folded), folded || '(无规则)');
+  /*
+   * v0.91.8：原来 `folded === "(空)" || !/font-size/` 在**规则被改名/删掉**时直接通过 ——
+   * 恰恰是最该红的时候它绿了。现在把「折叠机制本身存在」当前置条件：
+   * 折叠选择器没了，这条就先红（而不是假装"没有 font-size 所以很好"）。
+   */
+  const foldedHead = ruleBody('.pg--folded .pg-head');
+  check('折叠机制本身存在（否则下面的否定断言是假绿）', foldedHead !== null && /var\(--pg-strip-h-folded\)/.test(foldedHead), foldedHead);
+  check('折叠态不再单独缩小标题（否则和 12.5px 的计数撞在一起）', foldedHead !== null && !/font-size/.test(ruleBody('.pg--folded .pg-title') || ''), ruleBody('.pg--folded .pg-title'));
   const foldedDesc = ruleBody('.pg--folded .pg-desc') || '';
   const foldedCount = ruleBody('.pg--folded .pg-count') || '';
   check('折叠态把描述收掉', /display:\s*none/.test(foldedDesc), foldedDesc);
@@ -438,7 +445,8 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check('有 detail-fade 关键帧（只动透明度）', /@keyframes\s+detail-fade/.test(cssCode), 'no fade keyframes');
 
   const collectionSrc = read('src', 'components', 'CollectionPage.tsx');  check('详情按记录 id 作 key（换记录才重放动画）', /className="collection-detail-body"\s+key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no key');
-  check('空态也有 key（空 → 有记录时同样走动画）', /'empty'/.test(collectionSrc), 'no empty key');
+  /* v0.91.8：原来只要文件里任意一处出现 'empty' 就绿 —— 改绑完整表达式 */
+  check('空态也有 key（绑完整表达式，不是随便一个 empty 就算）', /key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no empty key');
 }
 
 /* PageShell：折叠状态只在组件内存里，不落库 */

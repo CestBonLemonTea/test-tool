@@ -515,8 +515,35 @@ function probe(url) {
     req.setHeader('Range', 'bytes=0-0');
 
     let settled = false;
+    /* idle 计时器：收到数据就重置；超时把这一段判失败（上层负责重试） */
+    let idleTimer = null;
+    const clearIdle = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+    const resetIdle = () => {
+      clearIdle();
+      idleTimer = setTimeout(() => {
+        try {
+          req.abort();
+        } catch (e) {
+          /* 已经结束 */
+        }
+        done({
+          ok: false,
+          received,
+          code: 'SEGMENT_TIMEOUT',
+          message: '分段下载超时（' + Math.round(SEGMENT_IDLE_TIMEOUT_MS / 1000) + ' 秒没有任何数据）'
+        });
+      }, SEGMENT_IDLE_TIMEOUT_MS);
+      if (idleTimer && typeof idleTimer.unref === 'function') idleTimer.unref();
+    };
+
     const done = (v) => {
       if (settled) return;
+      clearIdle();
       settled = true;
       try {
         req.abort();
@@ -619,12 +646,14 @@ function downloadSegment(url, start, end, filePath, onBytes) {
       // 响应被中断：aborted / 取消后的 close
       wireAbortSettle(res, () => cancelled, () => done({ ok: false, received, cancelled: true, message: '已取消' }));
 
+      resetIdle();
       if (res.statusCode !== 206 && res.statusCode !== 200) {
         res.on('data', () => {});
         return done({ ok: false, received: 0, message: `HTTP ${res.statusCode}` });
       }
       ws = fs.createWriteStream(filePath, { flags: 'r+', start });
       res.on('data', (chunk) => {
+        resetIdle();
         if (cancelled) return;
         const buf = Buffer.from(chunk);
         received += buf.length;
@@ -727,7 +756,8 @@ function download(asset, onProgress) {
         const remain = Math.max(0, total - received);
         const eta = speed > 0 ? Math.round(remain / speed) : 0;
         onProgress({
-          pct: Math.min(100, Math.round((received / total) * 100)),
+          // 下限也要夹：分段重试会回滚字节，received 可能短暂为负 → 百分比会算出负数
+        pct: Math.max(0, Math.min(100, Math.round((received / total) * 100))),
           received,
           total,
           speed,
@@ -737,12 +767,34 @@ function download(asset, onProgress) {
       }
     };
 
+    /*
+     * v0.91.8：单段重试 + 进度回滚。
+     * 以前一段失败就整包失败（代理抖一下就白下 120MB）。现在最多试 3 次，退避 300 / 600ms。
+     * **失败那一轮已计入 received 的字节必须减回去**，否则重试会把进度顶过 100%。
+     */
+    const runSegment = async (start, end) => {
+      for (let attempt = 1; attempt <= SEGMENT_MAX_ATTEMPTS; attempt += 1) {
+        let attemptBytes = 0;
+        const r = await downloadSegment(asset.url, start, end, file, (n) => {
+          attemptBytes += n;
+          onBytes(n);
+        });
+        if (r && r.ok) return r;
+        if (cancelled || (r && r.cancelled)) return r;
+        if (attemptBytes) onBytes(-attemptBytes);
+        if (attempt >= SEGMENT_MAX_ATTEMPTS) return r;
+        await new Promise((res) => setTimeout(res, 300 * attempt));
+        if (cancelled) return { ok: false, cancelled: true, message: '已取消' };
+      }
+      return { ok: false, message: '分段下载失败' };
+    };
+
     const tasks = [];
     for (let i = 0; i < parts; i++) {
       const start = i * segSize;
       const end = Math.min(total - 1, start + segSize - 1);
       if (start > end) break;
-      tasks.push(downloadSegment(asset.url, start, end, file, onBytes));
+      tasks.push(runSegment(start, end));
     }
 
     const results = await Promise.all(tasks);
@@ -884,12 +936,21 @@ function buildWaiterBatch(target) {
 const LAUNCH_HANDSHAKE_MS = 1200;
 
 /**
+ * 分段下载的 idle 超时（v0.92.0）。
+ * 代理抖动 / 连接半开时 net.request 既不发 data 也不发 error —— 没有这个计时器，
+ * Promise.all 永远不结算：进度条停在 0%、按钮全无响应，用户只能强杀进程。
+ */
+const SEGMENT_IDLE_TIMEOUT_MS = 30000;
+/** 单个分段最多试几次（首发 1 次 + 重试 2 次） */
+const SEGMENT_MAX_ATTEMPTS = 3;
+
+/**
  * 起一个脱手的等待器（cmd 批处理）去装；**等到它写下第一行日志才算成功**，
  * 起不来就让调用方退回「直接拉起安装包」。
  * @param {string} target 安装包绝对路径
  * @returns {{ ok: boolean, message?: string, log?: string }}
  */
-function launchWhenExited(target) {
+async function launchWhenExited(target) {
   const dir = downloadDir();
   const batchPath = path.join(dir, 'wait-and-install.cmd');
   const logPath = path.join(dir, 'launcher.log');
@@ -927,11 +988,7 @@ function launchWhenExited(target) {
       } catch (e) {
         /* 还没写，下一轮再看 */
       }
-      // 忙等：马上要退出进程了，这里图的是「同步确认」，不要用 await 把 IPC 拖长
-      const until = Date.now() + 40;
-      while (Date.now() < until) {
-        /* spin */
-      }
+      await new Promise((r) => setTimeout(r, 40));
     }
     return { ok: false, message: '等待器没有按时起来（日志里没有第一行）', log: logPath };
   } catch (e) {
@@ -979,7 +1036,7 @@ async function install(exePath) {
    * 原先是 shell.openPath(立即拉起) + 600ms 后 quit —— 安装器先到、进程还在，
    * NSIS 于是弹「程序还在运行」。现在交给等待进程：它等我们真退出，再 Start-Process。
    */
-  const launched = launchWhenExited(target);
+  const launched = await launchWhenExited(target);
   if (launched.ok) {
     pendingInstall = null; // 这一份已经交给启动器了，别让第二次点击复用旧回执
     return { ok: true, file: target, deferred: true, launcherLog: launched.log || '' };

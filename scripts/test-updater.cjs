@@ -315,7 +315,40 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     })();
   }
 
-  const failed = results.filter((r) => !r.ok);
+  
+/*
+ * v0.91.8（P0-5 / P0-6）：两处健壮性修复的接线断言。
+ * 这两条是源码级（网络故障没法在单测里稳定复现），但钉的是很具体的不变量：
+ * 少了任何一条，对应故障就会原样回来。
+ */
+{
+  const fsMod = require('fs');
+  const pathMod = require('path');
+  const u = fsMod.readFileSync(pathMod.join(__dirname, '..', 'electron', 'updater.js'), 'utf8');
+
+  /* P0-5：idle 超时 */
+  check('分段下载有 idle 超时常量（默认 30 秒）', /const SEGMENT_IDLE_TIMEOUT_MS = 30000;/.test(u), 'no idle timeout');
+  check('超时后会 abort 请求并带 SEGMENT_TIMEOUT 码',
+    /req\.abort\(\)/.test(u) && /code: 'SEGMENT_TIMEOUT'/.test(u), 'no abort/code');
+  check('每收到一块数据就重置 idle 计时（否则大文件正常下载也会被判超时）',
+    /res\.on\('data'[\s\S]{0,120}?resetIdle\(\)/.test(u), 'idle not reset on data');
+  check('settle 时清掉计时器（不留悬挂 timer）',
+    /const done = \(v\) => \{[\s\S]{0,80}?clearIdle\(\)/.test(u), 'timer leak');
+
+  /* P0-5：重试与进度回滚 */
+  check('部分失败会重试（最多 ' + 3 + ' 次）', /const SEGMENT_MAX_ATTEMPTS = 3;/.test(u) && /attempt <= SEGMENT_MAX_ATTEMPTS/.test(u), 'no retry');
+  check('失败那一轮的字节要回滚（不然重试会把进度顶过 100%）',
+    /if \(attemptBytes\) onBytes\(-attemptBytes\)/.test(u), 'no rollback');
+  check('取消后不再重试', /cancelled \|\| \(r && r\.cancelled\)\) return r;/.test(u), 'retries after cancel');
+
+  /* P0-6：忙等 → await */
+  check('launchWhenExited 是 async 且调用点 await',
+    /async function launchWhenExited\(target\)/.test(u) && /await launchWhenExited\(target\)/.test(u), 'still sync');
+  check('自旋忙等已删除（不再堵主线程 1.2 秒）',
+    !/\/\* spin \*\//.test(u) && /await new Promise\(\(r\) => setTimeout\(r, 40\)\)/.test(u), 'busy wait back');
+}
+
+const failed = results.filter((r) => !r.ok);
   console.log('===== 更新模块测试 =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
   console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');

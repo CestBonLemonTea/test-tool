@@ -42,33 +42,13 @@ function encodeIpcError(code, message) {
  * 把任意异常收成「带 code 的 Error」，message 里带可解析标记。
  * 已经是规范化过的（带标记）就不再叠一层。
  */
-function toIpcError(err, fallbackCode) {
-  const code = String((err && err.code) || fallbackCode || 'IPC_FAILED');
-  const raw = String((err && err.message) || err || '未知错误');
-  const err2 = new Error(raw.indexOf('[' + code + ']') === 0 ? raw : encodeIpcError(code, raw));
-  err2.code = code;
-  if (err && err.stack) err2.stack = err.stack;
-  return err2;
-}
-
-/**
- * handler 包装：意外失败统一成带 code 的异常。
- *
- * LOCKED 原样抛出（不加工）：ipc-guard 的解锁守卫就是靠 code='LOCKED' 被上层识别的，
- * 这一层不该动它的语义，也不该把它变成结果对象。
+/*
+ * v0.91.8：toIpcError / ipcWrap 已挪到 electron/ipc/ipc-errors.js ——
+ * 它们是所有通道的公共内核，不该住在某个业务域里（main.js 按文件名顺序加载域）。
+ * 这里 re-export 保持老调用方（ipc-app.js 等）不用改。
  */
-function ipcWrap(fn) {
-  return async function wrapped(event, ...args) {
-    try {
-      return await fn(event, ...args);
-    } catch (err) {
-      if (err && err.code === 'LOCKED') throw err;
-      throw toIpcError(err, 'IPC_FAILED');
-    }
-  };
-}
+const { toIpcError, ipcWrap } = require('./ipc-errors');
 
-/** 结果通道的失败对象：code 必须给（没给就按 fallback），message 给人看 */
 function fail(code, message, extra) {
   return Object.assign({ ok: false, code: String(code || 'IPC_FAILED'), message: String(message || '') }, extra || {});
 }

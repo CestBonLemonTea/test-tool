@@ -81,7 +81,7 @@ const { OPTION_SETS, SECRET_KEYS } = require('../shared/collections');
  *   两处口径必须一起前进：**加迁移时只改 SCHEMA_VERSION 一个常量**，
  *   meta 与 user_version 都由 store 自动同步，不要手写。
  */
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 /**
  * 用例级执行结果表 run_cases（唯一事实源，DDL 只写这一份）。
@@ -557,6 +557,40 @@ const MIGRATIONS = [
     note: '新增配置台账 config_outputs（记录生成过的 config.yaml，供「选择已有配置」使用）',
     run(api) {
       api.sql(CONFIG_OUTPUTS_DDL);
+    }
+  },
+  {
+    to: 11,
+    /**
+     * 列表查询的复合索引（v11）。
+     *
+     * 纯新增索引，不搬数据、不改表结构 —— 老库打开后 records 一个字节不动，
+     * 只是从此不必「取出整集合再排序」。
+     *
+     * 列序为什么是这样：等值条件列在前（collection, deleted_at），
+     * 排序列在后，且 **方向必须和 ORDER BY 一致**（favorite DESC, updated_at DESC）——
+     * 方向不一致时 SQLite 用不上索引来排序，等于白建。
+     */
+    note: '新增索引 idx_records_list(collection, deleted_at, favorite DESC, updated_at DESC)：列表页不再全量排序',
+    run(api) {
+      /*
+       * 先探测列再建索引。
+       *
+       * 正常升级路径里 v6 已经把 deleted_at 补上了，这里只是兜底；
+       * 但**恢复外来库**（data-safety 那条链路）会遇到「user_version 报得很高、
+       * 表结构其实还停在上古版本」的库 —— 直接建索引会抛 no such column，
+       * 整个恢复流程跟着失败。缺列就跳过：等真正补齐后再建也不迟，
+       * 而且索引缺失只是慢，不影响正确性。
+       */
+      let cols = [];
+      try {
+        cols = api.query('PRAGMA table_info(records)') || [];
+      } catch (e) {
+        cols = [];
+      }
+      const has = (name) => cols.some((c) => c && c.name === name);
+      if (!has('collection') || !has('deleted_at') || !has('favorite') || !has('updated_at')) return;
+      api.sql('CREATE INDEX IF NOT EXISTS idx_records_list ON records(collection, deleted_at, favorite DESC, updated_at DESC);');
     }
   }
 ];

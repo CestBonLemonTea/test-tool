@@ -1,4 +1,7 @@
 'use strict';
+
+/** 错误整形（v0.91.8）：所有通道的抛错都在这一处统一成带 [CODE] 的异常 */
+const { toIpcError } = require('./ipc/ipc-errors');
 /**
  * ipc-guard.js —— 所有 IPC 通道的统一解锁守卫。
  *
@@ -190,10 +193,24 @@ function createHandle(deps) {
       throw new Error('handle(channel, fn) 参数不合法：' + String(channel));
     }
     const guarded = needsUnlock(channel);
-    const wrapped = function (event, ...args) {
+    const wrapped = async function (event, ...args) {
       // 先解锁校验，再调 handler（锁定态一律拒绝，不做任何副作用）
       if (guarded) assertUnlocked();
-      return fn(event, ...args);
+      /*
+       * v0.91.8：所有通道的错误在**这一处**收口。
+       * 实测：143 个通道里只有 21 个包了 ipcWrap、23 个自己写了 try/catch，
+       * 剩下 99 个一旦抛错，渲染层拿到的是 Electron 原生字符串（没有 code），
+       * 前端只能靠中文字符串猜错误类型。逐个补 ipcWrap 既费事又会漏，
+       * 收在唯一入口之后，新增通道自动获得同样行为。
+       *
+       * LOCKED 必须原样抛出：解锁守卫靠 code 识别，不能变成普通结果对象。
+       */
+      try {
+        return await fn(event, ...args);
+      } catch (err) {
+        if (err && err.code === 'LOCKED') throw err;
+        throw toIpcError(err, 'IPC_FAILED');
+      }
     };
     return ipcMain.handle(channel, wrapped);
   };

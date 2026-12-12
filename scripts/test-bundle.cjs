@@ -247,6 +247,13 @@ const MB = 1024 * 1024;
  */
 const APP_BUDGET_BYTES = Math.round(2.15 * MB);
 
+/**
+ * 预算判据：**真实断言和"方向自检"必须共用这一个函数**。
+ * 原来那条自检是 `APP_BUDGET_BYTES <= APP_BUDGET_BYTES && APP_BUDGET_BYTES + 1 > APP_BUDGET_BYTES`，
+ * 常量自己和自己比，恒真 —— 等于没验。抽成函数后，自检验的就是真正在用的那个判据。
+ */
+const withinBudget = (bytes, budget) => bytes <= budget;
+
 const appBytes = fs.statSync(appPath).size;
 const appMb = appBytes / MB;
 const budgetMb = APP_BUDGET_BYTES / MB;
@@ -255,7 +262,7 @@ const overBytes = appBytes - APP_BUDGET_BYTES;
 
 check(
   `dist/app.js 体积 ≤ 预算 ${budgetMb.toFixed(1)} MB`,
-  appBytes <= APP_BUDGET_BYTES,
+  withinBudget(appBytes, APP_BUDGET_BYTES),
   `当前 ${appMb.toFixed(2)} MB / 预算 ${budgetMb.toFixed(2)} MB / 超了 ${overPct}%（多 ${overBytes} 字节）。` +
     '先确认产物是这次构建的（动过 build.mjs 就得 npm run build:renderer 重建，别拿没压缩的旧包下结论）；' +
     '再定位是谁变大的：下面已按 dist/meta.json 打印体积前 10 模块，' +
@@ -373,7 +380,17 @@ if (appBytes > APP_BUDGET_BYTES) printTopModules(10);
     Number.isFinite(pct) && pct > 0 && pct < 20,
     samplePct
   );
-  check('预算判定方向正确（等于预算算通过，多 1 字节算超）', APP_BUDGET_BYTES <= APP_BUDGET_BYTES && APP_BUDGET_BYTES + 1 > APP_BUDGET_BYTES, '');
+  /*
+   * 双向验真实判据：预算本身算通过、多 1 字节算超。
+   * 只验一个方向不够 —— 判据写成 `>=` 或 `<` 都能蒙对一半。
+   */
+  check(
+    '预算判定方向正确（咬住 withinBudget 本身，不是常量的影子）',
+    withinBudget(APP_BUDGET_BYTES, APP_BUDGET_BYTES) === true &&
+      withinBudget(APP_BUDGET_BYTES + 1, APP_BUDGET_BYTES) === false &&
+      withinBudget(APP_BUDGET_BYTES - 1, APP_BUDGET_BYTES) === true,
+    'withinBudget 方向写反了'
+  );
 }
 
 report();

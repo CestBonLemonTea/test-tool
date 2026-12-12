@@ -70,6 +70,7 @@ const unit = [
   'test-installer-nsh.cjs',
   'test-installer.cjs',
   'test-io-tooltip.cjs',
+  'test-ipc-errors.cjs',
   'test-ipc-unique.cjs',
   'test-json-table.cjs',
   'test-jsx-text.cjs',
