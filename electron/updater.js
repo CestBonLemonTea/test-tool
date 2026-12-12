@@ -814,6 +814,129 @@ function isInsideDownloadDir(p) {
 }
 
 /**
+ * 等待器脚本（v0.89.1 最终方案：用我们自己的 Node 当等待器，内容可单测）。
+ *
+ * ============================================================
+ * 为什么绕了这一大圈（两轮真实反馈换出来的）
+ * ============================================================
+ * 第一版 `powershell -Command Wait-Process`：用户实测「点了退出并安装，程序退了但安装器没起来」。
+ * 第二版批处理 + `tasklist | find` 轮询：**诊断发现 tasklist 在 detached 隐藏控制台里会卡住** ——
+ *   日志停在第一行，目标进程死了也不往下走（helper 活着，但一步没往前）。
+ *
+ * 实测三种启动方式「父进程退出后谁还活着」：直接 spawn 的 cmd 活着；`start` 与 `Start-Process` 都死。
+ * 结论：**别绕外面的壳，直接 spawn 我们自己的可执行文件跑一段 JS** —— Electron 主进程里
+ * 那就是 app.exe + `ELECTRON_RUN_AS_NODE=1`。不用 PowerShell（不吃执行策略、没代码页问题），
+ * 不用 tasklist（就是它卡住的），存活判断用 `process.kill(pid, 0)`（纯 Node 语义）。
+ *
+ * 参数走环境变量（`TT_WAIT_*`）：安装包路径可能带中文和空格，拼命令行就是引号地狱。
+ *
+ * @param {string} target 安装包绝对路径（只写进注释，实际值运行时从 env 读）
+ * @returns {string} 等待器 JS 源码
+ */
+function buildWaiterScript(target) {
+  const note = String(target || '').replace(/[\r\n]/g, ' ');
+  return [
+    "'use strict';",
+    '// test-tool updater waiter (v0.89.1) - wait for the app to exit, then start the setup.',
+    '// target: ' + note,
+    "const fs = require('fs');",
+    "const { spawn } = require('child_process');",
+    "const log = process.env.TT_WAIT_LOG || '';",
+    "const target = process.env.TT_WAIT_TARGET || '';",
+    'const pid = Number(process.env.TT_WAIT_PID);',
+    'function say(msg) {',
+    "  try { fs.appendFileSync(log, '[' + new Date().toISOString() + '] ' + msg + '\\n'); } catch (e) {}",
+    '}',
+    'function alive(p) {',
+    "  try { process.kill(p, 0); return true; } catch (e) { return !!(e && e.code === 'EPERM'); }",
+    '}',
+    'say("waiter started, waiting pid=" + pid);',
+    'if (!target || !Number.isFinite(pid) || pid <= 0) { say("bad args, abort"); process.exit(2); }',
+    'const deadline = Date.now() + 120000;',
+    'const tick = () => {',
+    '  if (!alive(pid)) {',
+    '    say("pid gone, starting setup");',
+    '    const env = Object.assign({}, process.env);',
+    '    delete env.ELECTRON_RUN_AS_NODE;',
+    '    try {',
+    '      const c = spawn(target, [], { detached: true, stdio: "ignore", env: env });',
+    "      c.on('error', (e) => say('spawn setup failed: ' + e.message));",
+    "      c.unref();",
+    "      say('setup launched');",
+    '    } catch (e) { say("spawn setup threw: " + e.message); }',
+    '    setTimeout(() => process.exit(0), 1500);',
+    '    return;',
+    '  }',
+    '  if (Date.now() > deadline) { say("timeout waiting; give up"); process.exit(3); }',
+    '  setTimeout(tick, 250);',
+    '};',
+    'tick();',
+    ''
+  ].join('\r\n');
+}
+
+/** 启动握手的等待上限：等待器第一行日志都不出现，说明它压根没起来 */
+const LAUNCH_HANDSHAKE_MS = 1200;
+
+/**
+ * 起一个脱手的等待器（自己的 Node 进程）去装；**等到它写下第一行日志才算成功**，
+ * 起不来就让调用方退回「直接拉起安装包」。
+ * @param {string} target 安装包绝对路径
+ * @returns {{ ok: boolean, message?: string, log?: string }}
+ */
+function launchWhenExited(target) {
+  const dir = downloadDir();
+  const waiterPath = path.join(dir, 'wait-and-install.js');
+  const logPath = path.join(dir, 'launcher.log');
+  try {
+    try {
+      fs.unlinkSync(logPath);
+    } catch (e) {
+      /* 上次的日志，删掉免得握手误判 */
+    }
+    fs.writeFileSync(waiterPath, buildWaiterScript(target), 'utf8');
+
+    let spawnError = '';
+    const child = spawn(process.execPath, [waiterPath], {
+      detached: true,
+      stdio: 'ignore',
+      windowsHide: true,
+      env: Object.assign({}, process.env, {
+        // Electron 主进程里 process.execPath 是 app.exe：带上它才按 Node 跑脚本
+        ELECTRON_RUN_AS_NODE: '1',
+        TT_WAIT_PID: String(process.pid),
+        TT_WAIT_TARGET: target,
+        TT_WAIT_LOG: logPath
+      })
+    });
+    // spawn 失败不会抛，只会发 'error'：不接住就是「静默成功」（v0.88.1 的坑）
+    child.on('error', (e) => {
+      spawnError = String((e && e.message) || e);
+    });
+    child.unref();
+
+    // 等它写下第一行日志（证明它真的跑起来了）
+    const deadline = Date.now() + LAUNCH_HANDSHAKE_MS;
+    while (Date.now() < deadline) {
+      if (spawnError) return { ok: false, message: '启动等待器失败：' + spawnError, log: logPath };
+      try {
+        if (fs.statSync(logPath).size > 0) return { ok: true, log: logPath };
+      } catch (e) {
+        /* 还没写，下一轮再看 */
+      }
+      // 忙等：马上要退出进程了，这里图的是「同步确认」，不要用 await 把 IPC 拖长
+      const until = Date.now() + 40;
+      while (Date.now() < until) {
+        /* spin */
+      }
+    }
+    return { ok: false, message: '等待器没有按时起来（日志里没有第一行）', log: logPath };
+  } catch (e) {
+    return { ok: false, message: String((e && e.message) || e), log: logPath };
+  }
+}
+
+/**
  * 启动安装器。
  *
  * 老实现只要文件存在就 `shell.openPath` —— 等于「传什么执行什么」。
@@ -821,61 +944,6 @@ function isInsideDownloadDir(p) {
  *
  * @param {string} exePath
  */
-/**
- * 构造「等本进程退出后再启动安装器」的命令（纯函数，可单测）。
- *
- * ============================================================
- * 为什么需要它（v0.88.1 的真实问题）
- * ============================================================
- * 原来 `install()` 是 `shell.openPath(安装包)` —— **安装器立刻起来了，而我们还活着**，
- * 隔 600ms 才 quit。NSIS 一启动就找同名进程，找到就弹「程序还在运行，请先退出」，
- * 于是用户点了「退出并安装」，反而被自己弹的警告拦下。
- *
- * 顺序必须是：**我们先死透 → 安装器再起**。这件事没法在本进程里做（我们要退出），
- * 所以交给一个脱离的等待进程：它 `Wait-Process -Id <我们的 pid>`，然后 `Start-Process`。
- *
- * 为什么用 PowerShell 而不是 shell.openPath + 延时：
- *   延时是赌，机器慢一点、杀软扫一下就会赌输；Wait-Process 是**等真的没了**。
- * 为什么不用 .ps1 文件：会撞执行策略（Restricted 下 .ps1 一律不许跑），
- *   `-Command` 内联不受脚本策略管。
- *
- * @param {number} pid 本进程 pid
- * @param {string} target 安装包绝对路径
- * @returns {{ file: string, args: string[], command: string }}
- */
-function buildWaitAndLaunchCommand(pid, target) {
-  const safePid = Math.max(0, Math.floor(Number(pid) || 0));
-  // PowerShell 单引号字符串里，单引号用两个单引号转义（'' 表示 '）
-  const quoted = "'" + String(target || '').replace(/'/g, "''") + "'";
-  const command = [
-    'Wait-Process -Id ' + safePid + ' -ErrorAction SilentlyContinue',
-    // 进程刚消失时文件锁可能还没完全释放，给一点喘息
-    'Start-Sleep -Milliseconds 600',
-    'Start-Process -FilePath ' + quoted
-  ].join('; ');
-  return {
-    file: 'powershell.exe',
-    args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command],
-    command
-  };
-}
-
-/**
- * 起一个脱离的等待进程去装；本进程随后自己退出。
- * @param {string} target 安装包绝对路径
- * @returns {{ ok: boolean, message?: string }}
- */
-function launchWhenExited(target) {
-  try {
-    const { file, args } = buildWaitAndLaunchCommand(process.pid, target);
-    const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true });
-    child.unref();
-    return { ok: true };
-  } catch (e) {
-    return { ok: false, message: String((e && e.message) || e) };
-  }
-}
-
 async function install(exePath) {
   const target = String(exePath === undefined || exePath === null ? '' : exePath).trim();
   if (!target) return { ok: false, code: 'BAD_PATH', message: '缺少安装包路径' };
@@ -918,19 +986,25 @@ async function install(exePath) {
    */
   const launched = launchWhenExited(target);
   if (launched.ok) {
-    pendingInstall = null; // 这一份已经交给安装器了，别让第二次点击复用旧回执
-    return { ok: true, file: target, deferred: true };
+    pendingInstall = null; // 这一份已经交给启动器了，别让第二次点击复用旧回执
+    return { ok: true, file: target, deferred: true, launcherLog: launched.log || '' };
   }
 
   /*
-   * 兜底：等待进程起不来（极少见：PowerShell 被安全软件摘掉）。
-   * 这时退回「立刻拉起」——安装器会自己弹「程序还在运行」，用户点一下也能装，
-   * 总比「点了没反应」强。返回 deferred:false 让日志能区分这两条路径。
+   * 兜底：等待进程没起来（v0.88.1 上线后真实发生过：点了「退出并安装」，程序退了但
+   * 安装器没起）。这时**立刻拉起安装包**——安装器自己会弹「程序还在运行，是否关闭」，
+   * 用户点一下照样能装。宁可多一次确认，也不能「只退不装」。
    */
   const err = await shell.openPath(target);
   if (err) return { ok: false, message: err };
   pendingInstall = null;
-  return { ok: true, file: target, deferred: false, message: launched.message || '' };
+  return {
+    ok: true,
+    file: target,
+    deferred: false,
+    message: '等待进程没起来（' + (launched.message || '未知') + '），已改为直接启动安装包',
+    launcherLog: launched.log || ''
+  };
 }
 
 module.exports = {
@@ -950,8 +1024,8 @@ module.exports = {
   downloadDir,
   // 「中断必须让 Promise 落地」的接线（v0.87.1 取消后卡死的根因，单测直接钉）
   wireAbortSettle,
-  // 「先退出再装」的命令构造（v0.88.1，单测钉顺序与转义）
-  buildWaitAndLaunchCommand,
+  // 「先退出再装」的等待器（v0.88.1 引入；v0.89.1 换成自己的 Node 进程 + 启动握手）
+  buildWaiterScript,
   launchWhenExited,
   DOWNLOAD_PREFIX,
   ASSET_NAME_RE,
