@@ -1,8 +1,9 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { SettingOutlined, LockOutlined } from '@ant-design/icons';
 import Icon from '../icons';
 import { BRAND_ICON } from '../assets/brand';
 import { COLLECTIONS, TOOLS } from '../../shared/collections';
+import EnvSwitcher from '../features/env/EnvSwitcher';
 import type { OnNavigate } from '../route';
 
 type Props = {
@@ -12,9 +13,22 @@ type Props = {
   onLock: () => void;
   /** 回收站条数（单独传：它不在 counts 里，counts 只统计各集合的未删除记录） */
   trashCount?: number;
+  /** 应用版本（来自 app:init 的 boot.version，即 package.json 那个号）；不写死 */
+  version?: string;
 };
 
-export default function Sidebar({ route, onNavigate, counts, onLock, trashCount = 0 }: Props) {
+/**
+ * 侧栏（v0.91.0 改版）：品牌块 → 分组标签 → 列表 → 环境块 → 底部动作。
+ *
+ * 改版的三个动因：
+ *   1. 原来 4 个分组标题一路竖排下去，15 个入口在小屏上要滚两三屏才看得全；
+ *      改成一排分段标签之后，一次只显示一组，视线不用来回扫。
+ *   2. 分组标签**只存组件内存**（和折叠状态同一套路），不落设置库：
+ *      这是「我这一下想看哪组」，不是配置项；哪天顺手改了你的设置才叫烦。
+ *   3. 页头那组「当前环境 + 根地址 + 环境标签」整组搬进侧栏底部（见 EnvSwitcher），
+ *      页头不再有第二处真源。
+ */
+export default function Sidebar({ route, onNavigate, counts, onLock, trashCount = 0, version }: Props) {
   const caseItem = { key: 'cases', name: '测试用例', icon: 'ProfileOutlined', isCase: true };
   const jmxItem = { key: 'jmx', name: '压测脚本', icon: 'DashboardOutlined', isJmx: true };
   const kbItem = { key: 'kb', name: '知识库', icon: 'BookOutlined', isKb: true };
@@ -62,6 +76,24 @@ export default function Sidebar({ route, onNavigate, counts, onLock, trashCount 
     return route.type === 'collection' && route.key === item.key;
   };
 
+  /**
+   * 当前分组：**只存组件内存**，不落设置库（也就不进 SettingsPage）。
+   *
+   * 初值按当前路由反推 —— 从「接口记录」跳到「代码生成」时，侧栏该跟着翻到
+   * 「自动化」那组，否则用户点完发现侧栏里一个选中项都没有（人就开始怀疑点击没生效）。
+   * 之后用户手点标签就以手点的为准，不再被路由拉着跳。
+   */
+  const groupOfRoute = (() => {
+    for (const g of groups) {
+      if (g.items.some((it: any) => isActive(it))) return g.label;
+    }
+    return '';
+  })();
+  const [picked, setPicked] = useState<string>('');
+  /** 用户手动选过就用他的选择；没选过就跟着路由走（不写进 localStorage，见上） */
+  const activeLabel = picked || groupOfRoute || groups[0].label;
+  const activeGroup = groups.find((g) => g.label === activeLabel) || groups[0];
+
   const go = (item: any) => {
     if (item.isTool) onNavigate({ type: 'tool', key: item.key });
     else if (item.isCase) onNavigate({ type: 'cases' });
@@ -94,41 +126,71 @@ export default function Sidebar({ route, onNavigate, counts, onLock, trashCount 
 
   return (
     <aside className="sidebar">
+      {/*
+        品牌块（v0.91.0）：原来这里是 .brand（LOGO + 测试工作台 + 本地 · 加密存储）。
+        现在同一块位置放三行事实：工作台 / 版本号 / 存储方式 ——
+        版本号从 build 注入的 boot.version 拿（和「设置 → 关于」、配置文件头的
+        「由 X 生成」是同一个 number），不在这里写死。
+      */}
       <div className="brand">
         {/* 品牌图标：用户提供的立绘（裁成正方形 + 内联 base64） */}
         <div className="brand-mark">
           <img src={BRAND_ICON} alt="" className="brand-mark-img" />
         </div>
         <div className="brand-text">
-          <b>测试工作台</b>
-          <span>本地 · 加密存储</span>
+          <b>工作台</b>
+          {/* 用户批注（v0.91.0）：存储方式在前、版本号在后，和「工作台 / 本地存储 / v…」的读法一致 */}
+          <span>本地存储</span>
+          <span className="brand-ver">{version ? 'v' + version : 'v—'}</span>
         </div>
       </div>
 
+      {/*
+        分组标签（分段控件）：点一下就换一组，一次只显示一组的入口。
+        原来 4 个分组标题竖排，15 个入口要滚两屏；收起成 4 个标签后总高度稳定。
+      */}
+      <div className="nav-tabs" role="tablist" aria-label="导航分组">
+        {groups.map((g) => {
+          const on = g.label === activeGroup.label;
+          return (
+            <button
+              key={g.label}
+              type="button"
+              role="tab"
+              aria-selected={on}
+              className={'nav-tab' + (on ? ' active' : '')}
+              onClick={() => setPicked(g.label)}
+            >
+              {g.label}
+            </button>
+          );
+        })}
+      </div>
+
       <nav className="nav" aria-label="主导航">
-        {groups.map((group) => (
-          <div className="nav-group" key={group.label}>
-            <div className="nav-group-label">{group.label}</div>
-            {group.items.map((item: any) => (
-              <div
-                key={item.key}
-                className={'nav-item' + (isActive(item) ? ' active' : '')}
-                role="link"
-                tabIndex={0}
-                aria-current={isActive(item) ? 'page' : undefined}
-                onClick={() => go(item)}
-                onKeyDown={(e) => onItemKeyDown(e, item)}
-              >
-                <span className="nav-icon">
-                  <Icon name={item.icon} />
-                </span>
-                <span className="nav-name">{item.name}</span>
-                {badgeOf(item) ? <span className="nav-count">{badgeOf(item)}</span> : null}
-              </div>
-            ))}
-          </div>
-        ))}
+        <div className="nav-group">
+          {activeGroup.items.map((item: any) => (
+            <div
+              key={item.key}
+              className={'nav-item' + (isActive(item) ? ' active' : '')}
+              role="link"
+              tabIndex={0}
+              aria-current={isActive(item) ? 'page' : undefined}
+              onClick={() => go(item)}
+              onKeyDown={(e) => onItemKeyDown(e, item)}
+            >
+              <span className="nav-icon">
+                <Icon name={item.icon} />
+              </span>
+              <span className="nav-name">{item.name}</span>
+              {badgeOf(item) ? <span className="nav-count">{badgeOf(item)}</span> : null}
+            </div>
+          ))}
+        </div>
       </nav>
+
+      {/* 环境块：全站唯一一处「当前环境」（页头那组已经删掉，见 App.tsx） */}
+      <EnvSwitcher />
 
       <div className="sidebar-foot">
         {/* 选中态用主题色变量：原来写死 #efecff / #5443d6，换主题后这一颗按钮不变色 */}

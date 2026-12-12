@@ -49,7 +49,18 @@ check('CSS 有 brand-mark-img', /\.brand-mark-img/.test(cssSrc), 'no css');
 check('图片 cover 裁切', /object-fit:\s*cover/.test(cssSrc), 'no cover');
 check('不再有紫色渐变', !/\.brand-mark \{[^}]*linear-gradient/.test(cssSrc), 'still gradient');
 check('圆角保留', /\.brand-mark \{[^}]*border-radius/.test(cssSrc), 'no radius');
-check('尺寸放大到 36px', /\.brand-mark \{[^}]*width:\s*36px/.test(cssSrc), 'size not 36');
+/*
+ * v0.91.0：尺寸从「写死 36px」改成「宽度 56px + 高度靠 align-self: stretch 跟随三行文字」。
+ * 这条断言也跟着变严：要求 ① 宽度是 56 ② 必须有 align-self: stretch（高度跟着文字块走）
+ * ③ **不许**再写死 height —— 写死高度就回到「图标和文字块不等高」的老问题。
+ */
+check(
+  '品牌图标尺寸跟着三行文字走（宽 56px + align-self: stretch 等高、不写死高度）',
+  /\.brand-mark \{[^}]*width:\s*56px/.test(cssSrc) &&
+    /\.brand-mark \{[^}]*align-self:\s*stretch/.test(cssSrc) &&
+    !/\.brand-mark \{[^}]*height:\s*\d+px/.test(cssSrc),
+  'size not 56 / stretch, or height hardcoded'
+);
 
 /* ---------- 4. 构建链路：图标得真的被拷进产物 ---------- */
 check('build.mjs 会把 brand.png 拷进产物', /copyFileSync\(brandPng/.test(buildSrc), 'not copied');

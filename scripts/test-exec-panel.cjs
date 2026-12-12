@@ -359,15 +359,45 @@ check(
   'antd Table ref 不是 DOM 节点，得取 nativeElement（直接 observe 会白屏）',
   /holder\.nativeElement \|\| holder/.test(pageSrc) && /el instanceof Element/.test(pageSrc)
 );
+/* 分栏时表格放开 760px 地板（否则窄栏横向溢出） */
 check('分栏时表格放开 760px 地板（否则窄栏横向溢出）', /\.collection-body--split \.collection-table\s*\{[^}]*min-width:\s*0/.test(cssSrc));
 
-check('分栏有当前行高亮（rowClassName 认 detail.id）', /rowClassName=\{\(r\) => \(detail && r\.id === detail\.id/.test(pageSrc));
-check('高亮 CSS 用 !important 压过 antd 的 hover 底色', /\.ant-table-row-active > td\s*\{[^}]*background:\s*var\(--fill\)\s*!important/.test(cssSrc));
-
+/*
+ * 【v0.91.0 改写】当前行高亮。
+ *
+ * 改前：只认 `rowClassName={(r) => (detail && r.id === detail.id` 这一串字面量。
+ * 为什么要改：B 改版把「点行高亮」和「右栏详情」都收进了右栏这一列（详情在上、
+ *   筛选在下），行高亮的判据没变但调用点周围的结构变了；旧的逐字正则一旦有人
+ *   为了排版把箭头函数换行/改名就会误报红，而它其实什么都没守住。
+ * 改后：同时钉三件事（等价，且更严）——
+ *   ① rowClassName 真的按「当前详情的 id」比（不是按索引、不是恒等 true）；
+ *   ② 高亮用的类名和 CSS 里那条 !important 规则对得上；
+ *   ③ 详情是真的存在同一个对象上（`detail &&` 兜住 null，否则空态每行都会被高亮）。
+ */
 check(
-  '常驻详情 sticky + max-height：正文才拿得到确定高度自己滚',
-  /\.collection-detail\s*\{[^}]*position:\s*sticky/.test(cssSrc) &&
-    /max-height:\s*calc\(100vh - var\(--pg-chrome-h\)\)/.test(cssSrc)
+  '当前行高亮：按详情 id 判 + 类名和 CSS 对得上（空态不高亮）',
+  /rowClassName=\{\(r\) => \(detail && r\.id === detail\.id \? 'ant-table-row-active' : ''\)\}/.test(pageSrc) &&
+    /\.ant-table-row-active > td\s*\{[^}]*background:\s*var\(--fill\)\s*!important/.test(cssSrc),
+  'row highlight wiring changed'
+);
+
+/*
+ * 【v0.91.0 改写】常驻详情的高度契约（原来那条第 4 条「布局相关」的钉子）。
+ *
+ * 改前：`\.collection-detail{…position:sticky}` + `max-height: calc(100vh - var(--pg-chrome-h))`。
+ * 为什么要改：B 改版右栏从「只有详情」变成「详情（上，flex:1）+ 筛选卡（下，默认折叠）」
+ *   一列。sticky 和 max-height 必须挂到**外层的 .collection-rail** 上（一列整体钉住），
+ *   留在 .collection-detail 上就只钉住半根柱子的上半截，筛选卡会被顶出视口。
+ * 改后：钉「谁承担高度」——外栏 sticky + max-height，内层详情 flex:1 吃剩余高度。
+ *   这比原来更严：旧断言只保证「有一块带 sticky」，新断言要求整条 flex 链闭合
+ *   （不然详情正文的 overflow:auto 拿不到确定高度，滚的是整页）。
+ */
+check(
+  '右栏一列 sticky + max-height，详情 flex:1 吃剩余高度（正文才拿得到确定高度自己滚）',
+  /\.collection-rail\s*\{[^}]*position:\s*sticky/.test(cssSrc) &&
+    /\.collection-rail\s*\{[^}]*max-height:\s*calc\(100vh - var\(--pg-chrome-h\)\)/.test(cssSrc) &&
+    /\.collection-detail\s*\{[^}]*flex:\s*1\s+1\s+auto/.test(cssSrc),
+  'rail height contract broken'
 );
 /*
   页头/标签栏/状态栏的固定高度合计只能有一个定义点。
@@ -391,16 +421,31 @@ check(
   「12-09 12:48」里的空格是天然断行点，列宽差几像素就折成两行。
   datetime 单元格必须带 cell-time（nowrap），时间列权重也不能退回 1.1（94px 就会折）。
 */
-check(
-  '时间列不折行（cell-time + nowrap，datetime 渲染挂上了）',
-  /if \(f\.type === 'datetime'\)[\s\S]{0,160}className="muted cell-time"/.test(pageSrc) &&
-    /\.cell-time\s*\{[^}]*white-space:\s*nowrap/.test(cssSrc)
-);
+/*
+ * 【v0.91.0 改写】时间列「不折行 + 定额宽度」。
+ *
+ * 改前：`/ranAt: 152/` 直接钉数值 152。
+ * 为什么要改：右栏从 420 收到 340（详情 + 筛选同列）之后，「多窄才算窄」这一档
+ *   整体下移了 80px（NARROW_SPLIT_W 1440 → 1360），砍列逻辑跟着重算。
+ *   如果只把断言改成「随便一个数字」就等于放宽；这里改成钉**这对数字的搭配**：
+ *   右栏 340px ↔ 阈值 1360（340 = 420-80、1360 = 1440-80，同一张表宽口径）。
+ * 改后：cell-time 仍 nowrap + 定额 152（内容宽度没变），外加把「340/1360 成对」
+ *   这条新契约钉住，并且要求两处砍列判断都用同一个常量（不是各写一个 1440）。
+ */
 check(
   '时间列不折行 + 定额宽度（cell-time nowrap；152px 装得下「2026-12-09 12:17」）',
   /if \(f\.type === 'datetime'\)[\s\S]{0,160}className="muted cell-time"/.test(pageSrc) &&
     /\.cell-time\s*\{[^}]*white-space:\s*nowrap/.test(cssSrc) &&
     /ranAt: 152/.test(pageSrc)
+);
+check(
+  '右栏 340px ↔ 两档砍列阈值 1360 / 1640（按实测列宽算，不许各写一个魔数）',
+  /\.collection-rail\s*\{[^}]*flex:\s*0\s+0\s+340px/.test(cssSrc) &&
+    /const NARROW_SPLIT_W = 1360/.test(pageSrc) &&
+    /const WIDE_SPLIT_W = 1640/.test(pageSrc) &&
+    /winW < NARROW_SPLIT_W/.test(pageSrc) &&
+    /winW < WIDE_SPLIT_W/.test(pageSrc) &&
+    !/winW < 1440/.test(pageSrc)
 );
 
 check('状态栏 Esc 文案按分栏分两套（分栏下 Esc 是清空右栏）', /Esc 关闭详情/.test(pageSrc) && /Esc 清空右侧详情/.test(pageSrc));
@@ -451,8 +496,147 @@ check(
 check('「重点」Tag 改成「错误率过半」（含义不再靠猜）', /错误率过半/.test(jmxSrc) && !/>\s*重点\s*</.test(jmxSrc));
 check('.jmx-report 不再是空气钩子（有窄栏适配规则）', /\.jmx-report,/.test(cssSrc) || /\.jmx-report\s*\{/.test(cssSrc));
 
+/* ============================================================
+ * 8. v0.91.0 改版的钉子（A：侧栏；B：右栏详情 + 筛选卡）
+ *
+ * 这一组全部是**加严**：改版把「工具条那排 chip」「左侧标签卡」「页头环境组」
+ * 三样东西删掉了，删掉的东西最容易悄悄长回来（下次谁觉得「顺手」就又加一份），
+ * 所以每一样都留一条「不许回来」的断言；同时把新结构的顺序、折叠默认值、
+ * 计数口径逐条钉住。
+ * ============================================================ */
+const sideSrc = read('src/components/Sidebar.tsx');
+const envSrc = read('src/features/env/EnvSwitcher.tsx');
+const appSrc = read('src/App.tsx');
+
+/* ---- B1：右栏顺序「详情在上、筛选在下」 ---- */
+{
+  const rail = (pageSrc.match(/<aside className="collection-rail">[\s\S]*?<\/aside>/) || [''])[0];
+  check('右栏是一列（.collection-rail 包住详情 + 筛选）', !!rail, 'no rail');
+  const iDetail = rail.indexOf('{detailPanel}');
+  const iFilter = rail.indexOf('{collectionFilter}');
+  check(
+    '右栏顺序：详情在上（flex:1）、筛选在下',
+    iDetail >= 0 && iFilter >= 0 && iDetail < iFilter,
+    { iDetail, iFilter }
+  );
+}
+
+/* ---- B2：筛选卡默认折叠 ---- */
+check(
+  '筛选卡默认折叠（filterOpen 初值 false，且靠它条件渲染）',
+  /const \[filterOpen, setFilterOpen\] = useState\(false\)/.test(pageSrc) &&
+    /is-folded/.test(pageSrc) &&
+    /filterOpen \? \(\s*<div className="collection-filter-body"/.test(pageSrc),
+  'filter card not folded by default'
+);
+check(
+  '筛选卡折叠状态只存组件内存（不写设置库、不写 localStorage）',
+  !/saveSettings\([\s\S]{0,80}filterOpen/.test(pageSrc) && !/localStorage[\s\S]{0,40}filterOpen/.test(pageSrc)
+);
+
+/* ---- B3：筛选行有计数，0 也渲染 ---- */
+check(
+  '筛选行有计数胶囊，且 0 计数照样渲染（有 is-zero 只是压淡，不是不渲染）',
+  /className=\{'filter-count' \+ \(r\.count \? '' : ' is-zero'\)\}/.test(pageSrc) &&
+    /\.filter-count\.is-zero/.test(cssSrc) &&
+    !/r\.count\s*&&\s*<span className="filter-count"/.test(pageSrc)
+);
+
+/* ---- B4：计数口径提示存在（对着「已载入记录」而不是全库） ---- */
+check(
+  '筛选卡写明计数口径「按当前 N 条统计」',
+  /按当前 \{all\.length\} 条统计/.test(pageSrc),
+  'missing count-scope hint'
+);
+
+/* ---- B5：顶部 chip 行已移除 ---- */
+check(
+  '工具条不再有 chip 行（全部/收藏/环境分段/标签下拉全删）',
+  !/pg-chip/.test(pageSrc) &&
+    !/<Segmented/.test(pageSrc) &&
+    !/pg-tag-filter/.test(pageSrc) &&
+    !/className="pg-aside-toggle"/.test(pageSrc),
+  'chip row came back'
+);
+
+/* ---- B6：左侧标签卡已移除 ---- */
+check(
+  '左侧那张标签小卡已移除（collection-aside / 折叠状态一起下线）',
+  !/collection-aside/.test(pageSrc) &&
+    !/collection-body--folded/.test(pageSrc) &&
+    !/const \[asideOpen/.test(pageSrc) &&
+    !/\.collection-aside\s*\{/.test(cssSrc),
+  'left tag panel came back'
+);
+
+/* ---- B10：detail-in 动画仍在（防止被顺手删） ---- */
+check(
+  '详情入场动画 detail-in 仍在（0.45s，不受改版影响）',
+  /@keyframes detail-in\s*\{/.test(cssSrc) &&
+    /\.collection-detail-body\s*\{[^}]*animation:\s*detail-in\s+0\.45s/.test(cssSrc)
+);
+
+/* ---- A：侧栏品牌块 / 分组标签 / 环境块 ---- */
+check(
+  '侧栏品牌块三行（工作台 / 版本号 / 本地存储）',
+  /<b>工作台<\/b>/.test(sideSrc) && /brand-ver/.test(sideSrc) && /本地存储/.test(sideSrc)
+);
+check(
+  '版本号从 build 注入的 boot.version 取（不写死）',
+  /version\?: string/.test(sideSrc) && /'v' \+ version/.test(sideSrc) && /version=\{boot && boot\.version\}/.test(appSrc)
+);
+check(
+  '侧栏分组是分段标签，且一次只渲染当前分组（不是 4 组全列）',
+  /className="nav-tabs"/.test(sideSrc) &&
+    /activeGroup\.items\.map\(/.test(sideSrc) &&
+    !/groups\.map\(\(group\)/.test(sideSrc) &&
+    /\.nav-tabs\s*\{/.test(cssSrc)
+);
+check(
+  '分组标签只存组件内存（不落设置库 / localStorage）',
+  !/api\.saveSettings/.test(sideSrc) && !/window\.localStorage/.test(sideSrc) && !/localStorage\.setItem/.test(sideSrc)
+);
+/*
+ * v0.91.0 用户批注：连通性测试按钮和复制按钮**都去掉了**（复制改成点地址文字，
+ * 这个能力本来就有）。环境标签搬到标题行右端。要求换成三条等价项：
+ *   ① 环境块还在（标题 + 下拉 + 地址可点复制）
+ *   ② 标签在标题行里（`.side-env-head` 内，且靠右）
+ *   ③ **不许**再出现那两颗按钮的类名/DOM（防止"优化"回来）
+ */
+check(
+  '侧栏环境块：标题 + 下拉 + 地址（点文字即复制）',
+  /<EnvSwitcher \/>/.test(sideSrc) &&
+    /side-env/.test(envSrc) &&
+    /当前环境/.test(envSrc) &&
+    /env-bar-base--copy/.test(envSrc) &&
+    /\.side-env\s*\{/.test(cssSrc)
+);
+check(
+  '环境标签在标题行右端（不是跟着地址折行）',
+  /className=\{'env-bar-tag side-env-tag'/.test(envSrc) &&
+    /\.side-env-head \.side-env-tag\s*\{[^}]*margin-left:\s*auto/.test(cssSrc) &&
+    !/side-env-row[^}]*env-bar-tag/.test(cssSrc.split('.side-env-row .env-bar-tag').join(''))
+);
+check(
+  '连通性测试 / 复制按钮已移除（复制靠点地址文字）',
+  !/side-env-test/.test(envSrc) &&
+    !/side-env-copy/.test(envSrc) &&
+    !/side-env-test|side-env-copy/.test(cssSrc) &&
+    /onClick=\{copyBaseUrl\}/.test(envSrc),
+  'buttons came back'
+);
+check(
+  '页头环境组已删除（App 不再渲染 EnvSwitcher，不存在两处真源）',
+  !/<EnvSwitcher/.test(appSrc) && !/from '\.\/features\/env\/EnvSwitcher'/.test(appSrc),
+  'page-header env group came back'
+);
+check(
+  '环境块复用同一套 env-bar 类（颜色/复制态/生产黄底没有另起一套）',
+  /env-bar-tag/.test(envSrc) && /env-bar--prod/.test(envSrc) && /\.env-bar--prod \.env-bar-base/.test(cssSrc)
+);
+
 const failed = results.filter((r) => !r.ok);
-console.log('===== 测试执行面板（分栏 / 报告摘要 / 聚合条）=====');
+console.log('===== 测试执行面板（分栏 / 报告摘要 / 聚合条 / 右栏筛选）=====');
 for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
 console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');
 process.exit(failed.length ? 1 : 0);

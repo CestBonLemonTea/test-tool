@@ -28,7 +28,6 @@ import JmxPage from './pages/JmxPage';
 import KnowledgePage from './pages/KnowledgePage';
 import NotesPage from './pages/NotesPage';
 import TrashPage from './pages/TrashPage';
-import EnvSwitcher from './features/env/EnvSwitcher';
 import { COLLECTIONS, TOOLS } from '../shared/collections';
 
 /* ============================================================================
@@ -659,18 +658,28 @@ function AppBody({
         但它自己不吃布局（fixed 脱离文档流），所以放这儿不会挤动侧栏。
       */}
       <TipBarHost />
-      <Sidebar route={route} onNavigate={setRoute} counts={counts} onLock={doLock} trashCount={trashCount} />
+      <Sidebar
+        route={route}
+        onNavigate={setRoute}
+        counts={counts}
+        onLock={doLock}
+        trashCount={trashCount}
+        /* 版本号：app:init 的 boot.version（= package.json 的 version），侧栏品牌块第二行用它 */
+        version={boot && boot.version}
+      />
       {/*
         shell 接线：只有集合页走 PageShell（.main 不再滚动，.pg-body 是唯一滚动区）。
         其他页面继续用 .main 自身滚动，CSS 里按 .main--collection 作用域区分。
       */}
       <main ref={mainRef} className={'main' + (conf ? ' main--collection' : '')}>
         {/*
-          全局「当前环境」切换器（v0.81.0）：挂在 main 顶上而不是各页面自己的 .pg-actions ——
-          设置页、用例页这些没走 PageShell 的页面也得看得见。
-          它留在文档流里（不是浮层）：下面紧跟着各页自己的标题，做成浮层会压住页头按钮。
+          全局「当前环境」切换器 v0.91.0 已经搬进侧栏底部（Sidebar 里的 EnvSwitcher），
+          这个位置原来渲染的就是那个组件，现在整组删掉。
+          删掉页头这一份是本次改版的重点之一：
+          环境是全局动作，跟「当前是哪一页」无关，挂在页面上方既吃高度又误导；
+          更要紧的是**不许两处真源** —— 两处都写着 currentSiteId 时，
+          总有一处会在某次刷新后显示旧值，用户会开始不信这个控件。
         */}
-        <EnvSwitcher />
         {/*
           路由表对账失败时给一条可见的提示：console.error 只有开发者看得到，
           而「加了个工具页没加分支」恰恰是使用者会先撞上的（点开一片空白）。

@@ -396,11 +396,23 @@ body {
   padding: var(--sp-1) var(--sp-2) var(--sp-3);
 }
 
+/*
+ * 品牌图标尺寸跟着文字块走（v0.91.0 用户批注：图标要和三行文字等高）。
+ *
+ * 高度靠 align-self: stretch 等于文字块高度，宽度写死 56px ——
+ * 为什么不能只写 aspect-ratio: 1：图片有 128px 的固有宽度，flex 的 flex-basis:auto
+ * 会先拿固有宽度当年纪基准，实测撑成 128×128（我踩过，别再去掉这个 width）。
+ * 56 是「工作台 / 本地存储 / v…」三行在 --fs-md/--fs-xs 下的实测高度。
+ */
+.brand {
+  align-items: stretch;
+}
+
 .brand-mark {
-  /* 30 → 36：立绘缩到 30px 只剩一团色块，放大一档能看出轮廓 */
-  width: 36px;
-  height: 36px;
-  flex: 0 0 36px;
+  width: 56px;
+  height: auto;
+  flex: 0 0 56px;
+  align-self: stretch;
   border-radius: var(--radius-lg);
   overflow: hidden;
   /* 图片本身有底色，这里只兜底（加载失败时不会露出白块） */
@@ -428,6 +440,64 @@ body {
   margin-top: 1px;
 }
 
+/**
+ * 品牌块第二行：版本号（v0.91.0）。
+ * 等宽 + 主色字：这一行是「你装的到底是哪个版本」的唯一出口，
+ * 报 bug 时用户会照抄它，所以别和第三行「本地存储」糊成一片灰。
+ */
+.brand-text .brand-ver {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, 'Microsoft YaHei', monospace;
+  font-size: var(--fs-xs);
+  color: var(--primary-text);
+  letter-spacing: 0.3px;
+}
+
+/**
+ * 分组标签（分段控件，v0.91.0）。
+ *
+ * 取代原来 4 个竖排的 .nav-group-label：宽度四等分、贴着侧栏内边距，
+ * 选中项用 --primary-soft 软底 + 主色文字（和 .nav-item.active 同一套语言，
+ * 但**不用**左侧 3px 竖条 —— 竖条在这个高度上会变成一小截色块，反而脏）。
+ * 一行 4 个字最长，用 flex:1 + 居中，中文字号压到 --fs-sm 保证 4 个都放得下。
+ */
+.nav-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin: var(--sp-1) 0 0;
+  background: var(--line-soft);
+  border-radius: var(--radius-md);
+}
+
+.nav-tab {
+  flex: 1;
+  height: 26px;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.nav-tab:hover {
+  color: var(--text);
+}
+
+.nav-tab.active {
+  background: var(--surface);
+  color: var(--primary-text);
+  box-shadow: 0 1px 2px rgba(20, 24, 40, 0.08);
+}
+
+.nav-tab:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
 .nav {
   flex: 1;
   overflow-y: auto;
@@ -435,7 +505,8 @@ body {
 }
 
 .nav-group {
-  margin-top: var(--sp-3);
+  /* 分组标题没了，列表自己顶上：留 6px 让第一行别贴着分段控件 */
+  margin-top: 6px;
 }
 
 .nav-group-label {
@@ -899,11 +970,6 @@ body {
   flex: 0 0 118px;
 }
 
-.pg-tag-filter {
-  width: 128px;
-  flex: 0 0 128px;
-}
-
 /* 「筛选中…」：useDeferredValue 让筛选慢一拍，这一拍要让用户看见（否则像卡住） */
 .pg-searching {
   flex: 0 0 auto;
@@ -912,49 +978,12 @@ body {
   opacity: 0.75;
 }
 
-.pg-aside-toggle {
-  flex: 0 0 auto;
-  width: 26px;
-  padding-inline: 0;
-}
-
-/* 工具条 chip：原「全部 / 收藏」统计卡降级成一行小胶囊 */
-.pg-chip {
-  flex: 0 0 auto;
-  height: 24px;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 0 var(--sp-2);
-  border: 1px solid var(--line-soft);
-  border-radius: var(--radius-pill);
-  background: var(--surface);
-  color: var(--text-body);
-  font-size: var(--fs-sm);
-  line-height: 22px;
-  cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease, color 0.12s ease;
-}
-
-.pg-chip b {
-  font-weight: 600;
-  color: var(--text-3);
-}
-
-.pg-chip:hover {
-  border-color: var(--primary-line);
-  color: var(--primary-text);
-}
-
-.pg-chip.active {
-  background: var(--primary-soft);
-  border-color: var(--primary-line-soft);
-  color: var(--primary-text);
-}
-
-.pg-chip.active b {
-  color: var(--primary-text);
-}
+/*
+ * v0.91.0：`.pg-chip`（工具条上那排 全部/收藏 胶囊）、`.pg-aside-toggle`（左栅折叠钮）、
+ * `.pg-tag-filter`（标签下拉）三条规则整组删掉 —— 它们对应的控件已经搬进右栏筛选卡，
+ * 留着规则就等于留着一套没人用的样式，下次改主题时还得逐个确认它有没有用。
+ * 筛选卡自己的样式在「集合页两栏骨架」那一段（.filter-*）。
+ */
 
 /* 页头「⋯」菜单：一条动作 + 一行灰字说明 */
 .pg-menu-item {
@@ -978,6 +1007,18 @@ body {
 }
 
 /* 集合页：左标签栏 + 表格，都在唯一滚动区 .pg-body 里 */
+/**
+ * 集合页两栏骨架（v0.91.0）。
+ *
+ * 改造前是「左栅标签栏 176px + 表格 + 右栏详情 420px」三栏。标签栏下线之后：
+ *   左 = 表格（.collection-main，拿回那 176px）
+ *   右 = 一列（.collection-rail）= 详情在上（flex:1）+ 筛选卡在下（默认折叠）
+ * 右栏只剩一列，所以宽度从 420 收到 340：320~360 之间正好，
+ * 再宽就是白白从表格身上割肉（≥1280 窗口要保证表格不砍列）。
+ *
+ * 非分栏集合（layout 不是 split）没有常驻详情，右栏就只有筛选卡 ——
+ * 所以这条栅栏对**所有**集合页生效（.collection-body--rail 只是标一下「这一页无详情」）。
+ */
 .collection-body {
   display: flex;
   align-items: flex-start;
@@ -986,16 +1027,8 @@ body {
   padding: var(--sp-3);
 }
 
-.collection-body--folded {
-  padding-left: var(--sp-3);
-}
-
-.collection-aside {
-  width: 176px;
-  flex: 0 0 176px;
-  margin: 0;
-  border-radius: var(--radius-lg);
-}
+/* 左栅下线后这条类名已经没有任何调用方（CollectionPage 不再拼 collection-body--folded），
+   规则一并删掉：留着一条「永远不生效」的规则，下一个人会以为折叠能力还在。 */
 
 .collection-main {
   flex: 1;
@@ -1089,10 +1122,6 @@ body {
     flex-basis: 190px;
     width: 190px;
   }
-  .pg-tag-filter {
-    width: 108px;
-    flex-basis: 108px;
-  }
 }
 
 @media (max-width: 1020px) {
@@ -1106,12 +1135,9 @@ body {
   }
 }
 
-/* 更窄时优先保住筛选和搜索：标签下拉让位（左侧标签栏仍可筛选） */
+/* 更窄时优先保住搜索和排序（筛选维度已经在右栏筛选卡里，不再和工具条抢宽度） */
 @media (max-width: 980px) {
   /* 选择器带 .pg-bar 才压得住 antd 后注入的 .ant-select { display:flex } */
-  .pg-bar .pg-tag-filter {
-    display: none;
-  }
   .pg-bar .ant-segmented-item-label {
     padding: 0 var(--sp-2);
   }
@@ -6299,19 +6325,31 @@ body {
 }
 
 /*
- * 分栏 + 常驻详情：右栏自己滚（v0.80 修 P1）。
+ * 右栏（v0.91.0）= 详情卡（上，flex:1）+ 筛选卡（下，默认折叠）。
  *
- * 旧实现只有 `.detail-inline{flex:1}`，而 .collection-body 是 align-items:flex-start，
- * 右栏高度等于内容高，flex:1 拿不到确定高度，正文的 overflow:auto 永远不触发 ——
- * 真正滚动的是整个页面，点头部跟着滚出视口，详情就「没有头」了。
- * 用 sticky + max-height 给这条链一个确定高度：右栏钉在视口里，正文自己滚。
- * 那个「页头 + 标签栏 + 状态栏」的合计数已收进 --pg-chrome-h（定义在 :root 的 H 尺寸段），
- * 改页头高度只改那一个变量，别回来改这里。
+ * 这条链的高度契约原封不动搬过来，只是承担者从 .collection-detail 换成了 .collection-rail：
+ *   .collection-body 是 align-items:flex-start，右栏不给确定高度的话，
+ *   详情正文的 overflow:auto 永远不触发，真正滚动的是整页 —— 一滚，详情头就没了。
+ *   sticky + max-height 给一个确定高度：右栏钉在视口里，正文自己滚。
+ * 「页头 + 工具条 + 状态栏」的合计仍在 --pg-chrome-h（:root 的 H 尺寸段），
+ * 改页头高度只改那一个变量。
+ *
+ * 宽度 340px（v0.90 及以前是 420）：右栏从「只有详情」变成「详情 + 筛选」一列之后，
+ * 420 就是白白从表格身上割肉。340 落在需求给的 320~360 中间，
+ * ≥1280 窗口下表格拿到的宽度比改造前还多 80px（也就是砍列的阈值能整体下移 80px，
+ * 见 CollectionPage 的 NARROW_SPLIT_W）。
  */
-.collection-detail {
+.collection-rail {
   position: sticky;
   top: var(--sp-3);
   max-height: calc(100vh - var(--pg-chrome-h));
+  flex: 0 0 340px;
+  width: 340px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  align-self: stretch;
+  min-width: 0;
 }
 
 /* 分栏时高亮「右边正开着的那一条」：从左列表滚两屏回来要能一眼认出在看哪行 */
@@ -6324,7 +6362,7 @@ body {
 
 /*
  * .jmx-report 以前是个「空气钩子」：组件上挂了类名，样式表里一条规则都没有。
- * 既然压测报告要在 420px 的右栏里活，就把窄栏适配挂在这儿：
+ * 既然压测报告要在窄右栏（340px）里活，就把窄栏适配挂在这儿：
  * antd 的横向滚动需要整条 flex 链 min-width:0，否则滚动条根本不出、内容被裁。
  */
 .jmx-report,
@@ -6335,9 +6373,10 @@ body {
 }
 
 .collection-detail {
-  flex: 0 0 420px;
-  width: 420px;
-  min-width: 320px;
+  /* 右栏里的第一块：吃掉剩余高度（筛选卡按自身高度，默认折叠时只有一行） */
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
   display: flex;
   flex-direction: column;
   /*
@@ -6345,10 +6384,10 @@ body {
    *
    * 以前这里是「贴边 + 一条 border-left + 直角」：全屏时因为左右都很宽看不出来，
    * 小屏分栏时左边是圆角卡片、右边是一块直边板子，两块材料不一样，看着割裂。
-   * 现在右栏补上圆角 + 整圈淡边，并用 align-self: stretch 跟左边等高
-   * （外层 .collection-body 是 align-items: flex-start，不拉伸的话右栏只有内容那么高，
-   *  上边对齐、下边悬空，看着还是两张不一样的卡）。
-   * 间距交给外层的 gap，这里**不再加 margin**，否则就是双倍留白。
+   * 现在右栏补上圆角 + 整圈淡边，并用 align-self: stretch 横向撑满右栏 ——
+   * 等高这件事 v0.91.0 起由外层 .collection-rail 负责（它自己 align-self: stretch），
+   * 详情卡跟着拉伸到同样的宽度，两块材料仍然是一套。
+   * 间距交给 .collection-rail 的 gap，这里**不再加 margin**，否则就是双倍留白。
    */
   align-self: stretch;
   border: 1px solid var(--line-card);
@@ -6404,12 +6443,205 @@ body {
   }
 }
 
-/* 窄窗口下详情不能把列表挤没：让详情先收窄 */
+/* 窄窗口下右栏不能把列表挤没：让右栏先收窄（详情 + 筛选一起收） */
 @media (max-width: 1200px) {
-  .collection-detail {
-    flex-basis: 360px;
-    width: 360px;
+  .collection-rail {
+    flex-basis: 300px;
+    width: 300px;
   }
+}
+
+/* ---------------- 右栏筛选卡（v0.91.0） ----------------
+ *
+ * 折叠态：一行标题 + 一句口径提示；展开态：各维度一行一个选项。
+ * 折叠状态只存组件内存（CollectionPage 的 filterOpen），不落设置库。
+ */
+.collection-filter {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  border: 1px solid var(--line-card);
+  border-radius: var(--radius-card);
+  background: var(--panel);
+  overflow: hidden;
+}
+
+/*
+ * 非分栏页的筛选条（v0.91.0）：通栏压在表格上方，折叠时只占一行高。
+ *
+ * 为什么非分栏页不放进右栏：那里没有常驻详情，右栏就只剩这一张卡，
+ * 白占 340px 宽度（实测 1264 窗口下表格只剩 611px，内容却按 760px 排，
+ * 直接从卡底下穿过去）。改成通栏后既不吃宽度，也不跟表格抢空间。
+ */
+.collection-filter-bar {
+  flex: 0 0 auto;
+  margin: 0 0 var(--sp-2);
+}
+
+/* 通栏时标题行不需要「卡片式」的上下留白，压扁一档，免得每页先看到一个大白条 */
+.collection-filter-bar .collection-filter-head {
+  padding: 7px 12px;
+}
+
+/* 标题行本身就是折叠开关（button，键盘可达；焦点环走全局 :focus-visible） */
+.collection-filter-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  width: 100%;
+  padding: 8px 10px;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.collection-filter-title {
+  flex: 0 0 auto;
+}
+
+/* 「2 项生效」：折叠时唯一能看出「现在不是全部」的线索 */
+.collection-filter-badge {
+  flex: 0 0 auto;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 18px;
+}
+
+.collection-filter-caret {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+}
+
+/*
+ * 计数口径提示：**折叠时也必须在**。
+ * 这是「按当前已载入的 N 条统计」的唯一出口 —— 列表有载入上限，
+ * 不写清楚就会被当成全库结论（仓库里对静默截断有过明确教训）。
+ */
+.collection-filter-note {
+  flex: 1 1 100%;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: 1.5;
+}
+
+.collection-filter-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 8px 10px;
+  /* 展开后自己滚：右栏总高被 sticky 的 max-height 卡住，不能让它把详情挤没 */
+  overflow-y: auto;
+  min-height: 0;
+}
+
+.filter-dim {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.filter-dim-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--text-3);
+  padding: 0 4px 2px;
+}
+
+/*
+ * 一行一个选项：名称 + 计数胶囊。
+ * 选中态 = 软底 + 主色文字（和侧栏 .nav-item.active 同一套语言）。
+ */
+.filter-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.filter-row:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.filter-row.active {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+.filter-row-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 计数胶囊：和侧栏 .nav-count 同一个配色口径（--text-3 on --line-soft，对比度 4.57:1） */
+.filter-count {
+  flex: 0 0 auto;
+  min-width: 20px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+  background: var(--line-soft);
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  line-height: 17px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+.filter-row.active .filter-count {
+  background: var(--surface);
+  color: var(--primary-text);
+}
+
+/*
+ * 计数为 0 的选项照样渲染（「异常 0」本身是信息），但把它压淡一档：
+ * 一眼能看出「这个选项现在筛不出东西」，同时不影响「它存在」这件事。
+ */
+.filter-count.is-zero {
+  opacity: 0.65;
+}
+
+.filter-clear {
+  align-self: flex-start;
+  margin-top: 2px;
+  padding: 0 6px;
+  height: 24px;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+}
+
+.filter-clear:hover {
+  border-color: var(--primary-line);
+  color: var(--primary-text);
 }
 
 .collection-detail-empty {
@@ -6720,10 +6952,11 @@ body {
   border-radius: 6px;
 }
 
-/* ================= 接口环境管理（v0.81.0） =================
+/* ================= 接口环境管理（v0.81.0，v0.91.0 入口搬到侧栏） =================
  *
- * 三块新面：
- *   1. 页头的全局「当前环境」胶囊 .env-bar（App.tsx 里挂在 .main 顶上，所有页面都有）
+ * 三块面：
+ *   1. 侧栏底部的「当前环境」块 .side-env（v0.91.0 从页头 .env-bar 搬来；
+ *      页头那一组已经删掉，全站只有这一处环境真源，见 Sidebar / EnvSwitcher）
  *   2. 列表里的环境列（根地址 / 变量数 / 引用接口数 / 完整地址）
  *   3. 网站管理表单里的环境变量编辑器 .env-vars
  *
@@ -6733,11 +6966,13 @@ body {
  */
 
 /*
- * 为什么用 `.main > .env-bar` 这种更高的选择器：
- * 表里有一条 `.main > div { min-height:100%; display:flex; flex-direction:column }`
- * （给列表页撑高的），它比 `.env-bar` 的优先级高 —— 只写 `.env-bar` 的话
- * flex-direction 会从 column 生效，整条胶囊会被竖着摞起来、高 100px。
- * 这里把方向、对齐、min-height 一次性按行内横排压回去。
+ * 为什么还留着 `.main > .env-bar` 这一条（v0.91.0 之后页头已经没有环境条了）：
+ *
+ * 它不是给环境条看的，是**整页高度契约的锚点**：
+ *   scripts/test-column-widths.cjs 用这对选择器钉住
+ *   「.main 是竖向 flex、环境条按自身高度占位(flex:0 0 auto)、页面本体 flex:1 1 0%」。
+ * 只要以后有人再把通栏控件挂回 .main 顶上，这张契约表就自动生效；删掉它等于把
+ * 那条测试变成永远绿的空壳（选择器匹配不到任何规则时 rule() 返回空串，断言会挂）。
  */
 .main > .env-bar {
   display: flex;
@@ -6745,28 +6980,8 @@ body {
   align-items: center;
   justify-content: flex-end;
   min-height: 0;
-  /*
-   * v0.82.4：环境条按自身高度占位，不参与高度分配。
-   *
-   * main 现在是竖向 flex，页面本体吃剩余高度（flex: 1 1 0%）。环境条如果也允许
-   * 收缩，窗口一矮它会被压成一条缝、选择框挤到半高 —— 它是「决定地址打到哪台机器」
-   * 的那条信息，宁可让页面矮一点也不能让它变形的。
-   */
+  /* 通栏控件按自身高度占位，不参与高度分配（页面本体吃剩余高度） */
   flex: 0 0 auto;
-  /*
-   * v0.81.1：这条胶囊要钉在页头（sticky）。
-   *
-   * 起因是用户截图：压测页往下滚，环境和根地址一起滚走了 ——
-   * 而「当前环境」正是决定「下面这些地址打到哪台机器」的东西，
-   * 滚到列表中间时它偏偏看不见，等于最需要它的时刻它不在。
-   *
-   * z-index 6 的理由：.main 里好几种 sticky（表格 wrapper、分组标题、动作栏），
-   * 它们默认 z-index:auto，滚动时会画在后面的定位元素之上 ——
-   * 不给这条胶囊抬层，表头滚过来会盖住它。
-   *
-   * 背景必须自己带（.main 是透明底，底色在 .app 上）：
-   * 不带的话下面滚过去的文字会从胶囊缝里穿出来。
-   */
   position: sticky;
   top: 0;
   z-index: 6;
@@ -6776,47 +6991,68 @@ body {
 }
 
 /*
- * 两层结构：.env-bar 是通栏的「吸顶条」（负责背景 + sticky + 右对齐），
- * .env-bar-inner 是承内容的胶囊（负责边框/底色/间距）。
+ * ---------------- 侧栏「当前环境」块（v0.91.0） ----------------
  *
- * 为什么拆两层：v0.81.0 把生产环境的黄底直接画在 .env-bar 上，
- * 于是整条通栏变成一条大黄带 —— 看着像「页面级报错横幅」，
- * 而它其实只是一个状态标签。拆开后黄色只包住内容本身。
+ * 页头那条 .env-bar / .env-bar-inner / .env-bar-label 已经删掉（两处真源问题），
+ * 内容整体搬进侧栏底部。这里只补**新壳**的排版，里面每一项都复用原来的
+ * .env-bar-base / .env-bar-tag / .env-bar-error / .env-bar-select / .env-bar-popup
+ * —— 颜色、圆角、复制态、生产黄底那一整套一个字都没动，换主题照样跟着变。
+ *
+ * 为什么用 .side-env 而不是给 .env-bar 加修饰类：`.env-bar` 原来带
+ * `justify-content: flex-end` / `min-height: 28px` 这类「通栏右对齐」的意图，
+ * 塞进侧栏会被这些值拽歪；分一个壳出来，两边各自的布局互不干扰。
  */
-.env-bar {
+.side-env {
   display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  min-height: 28px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-
-/*
- * 内层胶囊（v0.81.2：任何环境都是一枚胶囊，只是颜色不同）。
- *
- * 上一版只有生产环境才有底色，测试环境就是一串裸文字 —— 同一条页头，
- * 切个环境整个控件的形态就变了，看着像在两种设计之间跳。
- * 现在统一：灰底 + 细边（测试/预发/未选），黄底 + 黄边（生产），
- * 尺寸、圆角、内边距完全一致，只换颜色。
- */
-.env-bar-inner {
-  display: inline-flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--sp-2);
-  box-sizing: border-box;
-  max-width: 100%;
-  padding: 2px 10px;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: var(--sp-2);
+  padding: var(--sp-2);
   border: 1px solid var(--line-soft);
   border-radius: var(--radius-lg);
   background: var(--bg-subtle);
 }
-.env-bar-label {
-  color: var(--muted);
-  font-size: var(--fs-sm);
-  white-space: nowrap;
+
+.side-env-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
 }
+
+
+/* 标题用 --text-3（不是 --muted）：11px 的灰字在浅底上压不住，会糊成一条线 */
+.side-env-title {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  color: var(--text-3);
+}
+
+/*
+ * 环境标签挂在标题行右端（v0.91.0 用户批注）：它和「当前环境」是同一句话的两半，同行才读得通。
+ * 原来它跟在地址后面 —— 地址一长就折行，标签被挤到第二行最右，孤零零一颗。
+ */
+.side-env-head .side-env-tag {
+  margin-left: auto;
+}
+
+/* 下拉吃满整块宽度：侧栏只有 200 上下，留个 168 的下限会让它顶出去 */
+.side-env .env-bar-select {
+  width: 100%;
+  min-width: 0;
+  max-width: none;
+}
+
+
+/* 生产环境：整块变黄（样式语言和页头那一版一致，只是换了壳） */
+.side-env.env-bar--prod {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+}
+.side-env.env-bar--prod .side-env-title {
+  color: var(--warning);
+}
+
 .env-bar-select {
   min-width: 168px;
   max-width: 260px;
@@ -6941,20 +7177,13 @@ body {
   white-space: nowrap;
 }
 /*
- * 生产环境：把「内容胶囊」染成黄底（v0.81.2 起测试环境是灰胶囊，两者只差颜色）。
+ * 生产环境：把整块染成黄底（v0.81.2 起测试环境是灰底，两者只差颜色）。
  *
- * v0.81.0 原本画在 .env-bar 通栏上，用户反馈「黄框样式不太对」—— 通栏大黄带既抢眼
- * 又像报错。现在是同一枚胶囊换色：垫色 + 边框 + 文字统一变黄，尺寸与灰胶囊一致。
+ * v0.81.0 原本画在通栏上，用户反馈「黄框样式不太对」—— 通栏大黄带既抢眼
+ * 又像报错。现在是同一枚小卡换色：垫色 + 边框 + 文字统一变黄，尺寸与灰卡一致。
  * v0.81.2 连「生产环境 · 接口地址是真的，别乱复制」那句也删了 —— 黄底 + 标签够了。
+ * v0.91.0：外面那层从 .env-bar-inner 换成 .side-env（页头环境组已删）。
  */
-.env-bar--prod .env-bar-inner {
-  border-color: var(--warning-line);
-  background: var(--warning-soft);
-}
-.env-bar--prod .env-bar-label {
-  color: var(--warning);
-  font-weight: 600;
-}
 .env-bar--prod .env-bar-base {
   color: var(--warning);
 }

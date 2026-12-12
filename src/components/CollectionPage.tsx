@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Table, Input, Button, Tag, Popconfirm, Segmented, Select, Dropdown, Modal, Tooltip, Space } from 'antd';
+import { Table, Input, Button, Tag, Popconfirm, Select, Dropdown, Modal, Tooltip, Space } from 'antd';
 import type { InputRef } from 'antd';
 import {
   PlusOutlined,
@@ -12,14 +12,11 @@ import {
   GlobalOutlined,
   DownloadOutlined,
   UploadOutlined,
-  TagOutlined,
   CloudDownloadOutlined,
   BarChartOutlined,
   MoreOutlined,
   ImportOutlined,
   FileTextOutlined,
-  MenuFoldOutlined,
-  MenuUnfoldOutlined,
   SettingOutlined,
   CodeOutlined,
   InboxOutlined
@@ -81,6 +78,27 @@ const PAGE_SIZE = 50;
  * 否则正好 1180px 时会出现「侧栏已经变窄、列却没砍」这种半套状态。
  */
 const NARROW_W = 1180;
+
+/**
+ * 「分栏 + 窄窗口砍列」的两档阈值（v0.91.0 跟着右栏宽度重算）。
+ *
+ * 这两个数管的不是窗口宽度，是**表格能拿到多少像素**。实测（1440 窗口、右栏 340）：
+ *   表格宽 = 窗口宽 − 653（侧栏 226 + main 内边距 40 + 右栏 340 + 两处 gap/内边距）
+ * 而各列下限加起来（含勾选/操作/更新这些定额列）：
+ *   · 全 7 列（标题/关联接口/类型/状态/执行时间/结果/更新）≈ 970px → 窗口要 ≥ 1640
+ *   · 去掉关联接口/执行时间后 5 列 ≈ 636px              → 窗口要 ≥ 1289
+ *
+ * 所以：
+ *   WIDE_SPLIT_W  = 1640  低于它就砍「关联接口 + 执行时间」（这两条右边详情第一屏就有）
+ *   NARROW_SPLIT_W = 1360 低于它再砍「更新时间」（列表本来就按最近修改排序）
+ * v0.90 及以前右栏是 420，同样的表宽出现在窗口大 80px 处（1440），现在整体下移 80px。
+ *
+ * 为什么非得算这么细：这两个数写大了，宽屏上也白砍两列；写小了，1440 的笔记本上
+ * 7 列塞进 787px —— 最后一列「更新」会被切在屏幕边上（实测截图），比砍列更难懂。
+ * scripts/test-exec-panel.cjs 把这两档和右栏宽度钉在一起。
+ */
+const NARROW_SPLIT_W = 1360;
+const WIDE_SPLIT_W = 1640;
 
 /**
  * 三态槽位（抄 CasePage / CodeScanPage 那套 `{data, error, detail, at}`）。
@@ -305,7 +323,6 @@ export default function CollectionPage({
   const [showSkeleton, setShowSkeleton] = useState(false);
 
   const [keyword, setKeyword] = useState('');
-  const [favOnly, setFavOnly] = useState(false);
   const [detail, setDetail] = useState<any>(null);
   const [formOpen, setFormOpen] = useState(false);
   const [formRecord, setFormRecord] = useState<any>(null);
@@ -322,9 +339,28 @@ export default function CollectionPage({
   const [formWarnings, setFormWarnings] = useState<any[]>([]);
   const [varTarget, setVarTarget] = useState<any>(null);
   const [linkMap, setLinkMap] = useState<Record<string, string>>({});
-  const [envFilter, setEnvFilter] = useState('');
+  /**
+   * 筛选状态（v0.91.0）：从「工具条上一排 chip」改成「右栏筛选卡里的四组维度」。
+   *
+   * 一个 Record 装所有维度，key 是维度标识、value 是选中值（'' = 全部）：
+   *   'kind' / 'result' / 'env'  → 对应记录 data 上的同名字段
+   *   '__fav'                    → 只看收藏
+   *   '__tag'                    → 标签
+   * 为什么不再一个维度一个 useState：五个维度就有五份「重置 / 判空 / 记依赖」，
+   * 漏一处就是「切了集合筛选还留着」那种界面撒谎（v0.86 就踩过 tagFilter 漏重置）。
+   * 现在清空、判空、记依赖全走这一个对象。
+   */
+  const [dimFilters, setDimFilters] = useState<Record<string, string>>({});
+  /**
+   * 筛选卡折叠状态：**默认折叠**，只存组件内存（不落设置库）。
+   *
+   * 为什么默认折叠：详情卡是右栏的主角（用户点行就是为了看它），
+   * 筛选卡一展开就吃掉一半高度，等于每次进门先把详情挤小。
+   * 为什么不持久化：这是「我这一下要不要看筛选项」，跟折叠标签栏同一个性质，
+   * 记到设置库里只会变成「上次关掉了，这次怎么还是关的」。
+   */
+  const [filterOpen, setFilterOpen] = useState(false);
   const [openCopy, setOpenCopy] = useState(true);
-  const [tagFilter, setTagFilter] = useState('');
   const [sortKey, setSortKey] = useState('updated_desc');
   const [busyIO, setBusyIO] = useState(false);
   /** 「设为环境」正在写哪一条（按 id 禁用那一行的按钮，别整表转圈） */
@@ -348,26 +384,16 @@ export default function CollectionPage({
   const [reportOpen, setReportOpen] = useState(false);
   const [impactOpen, setImpactOpen] = useState(false);
   /**
-   * 左侧标签栏可折叠（窄窗口时把 176px 让给表格）。
+   * 左侧标签栏已经在 v0.91.0 下线（标签改成右栏筛选卡里的一维），
+   * 这里的 asideOpen / asideUserSet 两个状态随之删除 —— 留着就是两个没人读的
+   * useState，下一个人会以为还在控制什么。
    *
-   * v0.82.6：宽度不够时**默认收起**，而且是跟着窗口变的。
-   * 起因：窗口最小宽 1080，扣掉侧栏 200 与 .main 内边距 40 只剩 840；
-   * 标签栏 176 之后表格只剩 ~650，而各列下限加起来 704 ——
-   * 「可切换 / 操作」两列被推到视口外，横向滚动条又躺在列表底部，
-   * 实测就是「那一列点了没反应，其实它在屏幕外」。
-   *
-   * 三种状态要分清（asideUserSet 是「用户亲手点过」）：
-   *   · 没点过 → 跟着窗口宽度走（拖窄自动收起、拖宽自动展开）；
-   *   · 点过 → 之后就听用户的，不再被 resize 推翻 —— 否则用户在宽窗口里
-   *     主动收起标签栏，稍微拖一下窗口它又弹回来，等于按钮失灵。
-   * 切到别的集合页时组件按 conf.key 重新挂载，回到「跟着窗口走」的默认行为，
-   * 这是可预期的：换了一页，用户不会期待上一页的折叠状态跟过来。
+   * 记一笔历史原因，免得以后有人想把左栅加回来时又踩一遍：
+   * v0.82.6 之所以让标签栏「窄窗口自动收起」，是因为窗口最小宽 1080、
+   * 扣掉侧栏与内边距只剩 840，标签栏 176 之后表格只剩 ~650，
+   * 而各列下限加起来 704 —— 「可切换 / 操作」两列被推到视口外。
+   * 现在那 176px 直接不存在了，表格拿到的就是它该拿的宽度。
    */
-  const [asideOpen, setAsideOpen] = useState<boolean>(
-    () => typeof window === 'undefined' || window.innerWidth > NARROW_W
-  );
-  /** 用户是否亲手点过折叠按钮（点过之后不再由窗口宽度改写） */
-  const [asideUserSet, setAsideUserSet] = useState(false);
   /** 「⋯ → 管理模块… / 管理项目…」弹窗（只嵌 OptionEditor 的单套件模式） */
   const [manageKind, setManageKind] = useState<'module' | 'project' | ''>('');
   const searchRef = useRef<InputRef>(null);
@@ -524,22 +550,20 @@ export default function CollectionPage({
    * 原来空状态只有一句「换个关键词，或点左侧「全部」清空筛选」——
    * 让用户自己去找，而且「全部」在左侧标签栏第一项，不好找。
    * 空状态必须自带下一步按钮（三态组件的设计原则）。
+   *
+   * v0.91.0：维度收进一个对象，所以这里就一行 —— 不必再逐个 setXxx('')。
    */
   const clearAllFilters = () => {
     setKeyword('');
-    setFavOnly(false);
-    setEnvFilter('');
-    setTagFilter('');
+    setDimFilters({});
   };
 
   /** 当前是否有任何筛选条件生效 */
-  const hasAnyFilter = !!(keyword || favOnly || envFilter || tagFilter);
+  const hasAnyFilter = !!(keyword || Object.keys(dimFilters).some((k) => dimFilters[k]));
 
   useEffect(() => {
     setKeyword('');
-    setFavOnly(false);
-    setEnvFilter('');
-    setTagFilter('');
+    setDimFilters({});
     setSortKey('updated_desc');
     setDetail(null);
     /**
@@ -648,14 +672,6 @@ export default function CollectionPage({
   const noFav = !caps.favorite;
   const opensInBrowser = !!caps.open;
 
-  const filterOptions = useMemo(() => {
-    if (!conf.filterField) return [];
-    const f = conf.fields.find((x: any) => x.key === conf.filterField);
-    if (!f) return [];
-    const list = fieldOptions(f, opts);
-    return list.map((o: any) => ({ label: o.label, value: o.value }));
-  }, [conf, opts]);
-
   const tagList = useMemo(() => {
     const map = new Map<string, number>();
     for (const r of all) for (const t of r.tags || []) map.set(t, (map.get(t) || 0) + 1);
@@ -663,6 +679,120 @@ export default function CollectionPage({
       .map(([name, count]) => ({ name, count }))
       .sort((a, b) => b.count - a.count || a.name.localeCompare(b.name, 'zh-Hans-CN'));
   }, [all]);
+
+  /* ---------------- 筛选维度（v0.91.0：右栏筛选卡的四组） ---------------- */
+
+  /** 取某个维度的当前选中值（'' = 全部） */
+  const dimVal = (key: string) => String(dimFilters[key] || '');
+
+  /**
+   * 点一行：再点一次同一个值 = 取消（回到「全部」）。
+   * 单选语义（一个维度同时只能有一个值），和原来那排 chip 的行为一致。
+   */
+  const pickDim = (key: string, value: string) =>
+    setDimFilters((prev) => {
+      const next = { ...prev };
+      if (!value || prev[key] === value) delete next[key];
+      else next[key] = value;
+      return next;
+    });
+
+  /**
+   * 一条记录在某维度上是否命中。
+   *
+   * `env` / `kind` 这类字段可能是多选（数组），命中任意一个就算 ——
+   * 这条口径原来只写在 filterField 那条分支里，现在所有字段维度共用一份，
+   * 免得「类型支持多选、结果不支持」这种只在某个集合上复现的怪事。
+   */
+  const matchDim = (r: any, key: string, val: string) => {
+    if (key === '__fav') return !!r.favorite;
+    if (key === '__tag') return (r.tags || []).indexOf(val) >= 0;
+    const v = (r.data || {})[key];
+    return Array.isArray(v) ? v.indexOf(val) >= 0 : String(v === undefined || v === null ? '' : v) === val;
+  };
+
+  /**
+   * 每个选项旁边那个计数（v0.91.0）。
+   *
+   * 口径：**只在「当前已载入的记录」上统计**（`all`），不是全库、也不是「叠加其它筛选之后」。
+   * 为什么不叠加：用户要的是「这一维里各有多少」，叠加了别的维度之后，
+   * 「异常 0」会因为他先点了某个标签而变成 0，看上去像「库里没有异常」——那才是撒谎。
+   * 界面上把口径写在标题行（「按当前 N 条统计」），因为 `records:list` 有 LIMIT，
+   * 载入的行数可能小于库里总数（U5 那条教训：静默截断不许含糊）。
+   */
+  const countOf = (key: string, val: string) => {
+    if (key === '__tag') {
+      const hit = tagList.find((t) => t.name === val);
+      return hit ? hit.count : 0;
+    }
+    if (key === '__fav') return favoriteCount;
+    let n = 0;
+    for (const r of all) if (matchDim(r, key, val)) n += 1;
+    return n;
+  };
+
+  /**
+   * 维度表：按**集合自己的字段声明**长出来，不写死集合名。
+   *
+   *   · filterField 那一维（站点/接口是「环境」，测试执行是「类型」）—— 原来那排
+   *     chip 唯一表达得清楚的维度，现在给上「全部 + 各选项 + 计数」；
+   *   · result —— 有「结果」字段的集合才有（测试执行：正常/异常/未判定）；
+   *   · env —— 有环境字段且不是 filterField 的集合才有（测试执行）；
+   *   · 收藏 / 标签 —— 由记录本身的 favorite / tags 算。
+   *
+   * 0 计数的选项**照样渲染**：「异常 0」本身是信息（说明这一批里没有异常），
+   * 把它滤掉会让人以为这个维度不存在。
+   */
+  const filterDims = useMemo(() => {
+    const dims: { key: string; title: string; rows: { value: string; label: string; count: number }[] }[] = [];
+    const pushFieldDim = (key: string, title: string) => {
+      const f = conf.fields.find((x: any) => x.key === key);
+      if (!f) return;
+      const list = fieldOptions(f, opts);
+      if (!list.length) return;
+      dims.push({
+        key,
+        title,
+        rows: list.map((o: any) => ({
+          value: String(o.value),
+          label: String(o.label),
+          count: countOf(key, String(o.value))
+        }))
+      });
+    };
+
+    if (conf.filterField) {
+      const f = conf.fields.find((x: any) => x.key === conf.filterField);
+      pushFieldDim(conf.filterField, String((f && f.label) || conf.filterField));
+    }
+    // 结果维度：字段名就叫 result（RUN_RESULT_OPTIONS：正常 / 异常 / 未判定）
+    if (conf.filterField !== 'result' && conf.fields.some((x: any) => x.key === 'result')) {
+      pushFieldDim('result', '结果');
+    }
+    // 环境维度：字段声明了 optionsKey='env' 且它不是 filterField（否则就是上面第一维）
+    const envField = conf.fields.find((x: any) => x.key === 'env' || x.optionsKey === 'env');
+    if (envField && envField.key !== conf.filterField) {
+      pushFieldDim(envField.key, '环境');
+    }
+    if (!noFav) {
+      dims.push({
+        key: '__fav',
+        title: '收藏',
+        rows: [{ value: '1', label: '仅看收藏', count: favoriteCount }]
+      });
+    }
+    if (tagList.length) {
+      dims.push({
+        key: '__tag',
+        title: '标签',
+        rows: tagList.map((t) => ({ value: t.name, label: t.name, count: t.count }))
+      });
+    }
+    return dims;
+  }, [conf, opts, noFav, favoriteCount, all, tagList]);
+
+  /** 有几维正在生效（折叠状态下也要看得出「现在不是全部」） */
+  const activeDimCount = Object.keys(dimFilters).filter((k) => dimFilters[k]).length;
 
   /**
    * 搜索索引：**每批数据（loadAll）算一次**，不是每次按键算一次。
@@ -692,14 +822,16 @@ export default function CollectionPage({
 
   const filtered = useMemo(() => {
     let rows = all;
-    if (favOnly && !noFav) rows = rows.filter((r) => r.favorite);
-    if (tagFilter) rows = rows.filter((r) => (r.tags || []).indexOf(tagFilter) >= 0);
-    if (conf.filterField && envFilter) {
-      // 环境可能是多选（数组），命中任意一个就算
-      rows = rows.filter((r) => {
-        const v = (r.data || {})[conf.filterField];
-        return Array.isArray(v) ? v.indexOf(envFilter) >= 0 : v === envFilter;
-      });
+    /*
+     * 维度筛选（v0.91.0）：一个循环管所有维度，不再每个维度一条 if。
+     *
+     * 旧写法是「收藏 / 标签 / filterField」三条并列分支，加第四个维度就得回来改这里，
+     * 而且总有人忘了把新维度写进下面那个「回第 1 页」的依赖数组。
+     */
+    for (const key of Object.keys(dimFilters)) {
+      const val = dimFilters[key];
+      if (!val) continue;
+      rows = rows.filter((r) => matchDim(r, key, val));
     }
     if (kw) {
       // 搜索范围：标题 + 标签 + data（**排除密码字段**，脱敏在 searchableText 里做完）
@@ -712,7 +844,7 @@ export default function CollectionPage({
     else if (sortKey === 'title_desc') sorted.sort((a, b) => String(b.title).localeCompare(String(a.title), 'zh-Hans-CN'));
     else sorted.sort((a, b) => b.updated_at - a.updated_at);
     return sorted;
-  }, [all, kw, favOnly, envFilter, tagFilter, sortKey, conf, noFav, hayIndex]);
+  }, [all, kw, dimFilters, sortKey, hayIndex]);
 
   /**
    * 换集合 / 改筛选 / 改排序 → 回第 1 页。
@@ -723,7 +855,7 @@ export default function CollectionPage({
    */
   useEffect(() => {
     setPage(1);
-  }, [conf.key, kw, favOnly, envFilter, tagFilter, sortKey]);
+  }, [conf.key, kw, dimFilters, sortKey]);
 
   useEffect(() => {
     const max = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
@@ -1455,17 +1587,9 @@ export default function CollectionPage({
   }, []);
 
   /**
-   * 标签栏跟着窗口宽度走（v0.82.6）。见 asideOpen 上面那段说明：
-   * 用户没亲手点过折叠按钮之前，宽度是唯一的事实源。
-   */
-  useEffect(() => {
-    if (asideUserSet) return;
-    setAsideOpen(winW > NARROW_W);
-  }, [winW, asideUserSet]);
-  /**
    * 表格实际宽度（像素）。分栏时必须量出来才能算像素列宽 —— 见下面 shareWidth 的注释。
-   * 用 ResizeObserver 而不是只靠 window.resize：左栏宽度还会被「标签栏收起/展开」、
-   * 窗口内面板折叠影响到，窗口尺寸不变而表格变宽的情况真实存在。
+   * 用 ResizeObserver 而不是只靠 window.resize：右栏筛选卡展开/折叠也会改变表格宽度，
+   * 窗口尺寸不变而表格变宽的情况真实存在。
    */
   // antd v5 的 Table ref 不是 DOM 节点，是 { nativeElement, scrollTo } 这种对象 ——
   // 直接 observe(ref.current) 会抛「parameter 1 is not of type 'Element'」，整页白掉
@@ -1534,9 +1658,9 @@ export default function CollectionPage({
       扣掉勾选列/更新/操作 三个固定列（228px）后，四列内容根本分不开 ——
       实测「通过 11 失败 2」被压成「» 11 失 2」，「退款接口·改动后回归」压成「退款接…」。
       这两条右边详情第一屏就有，不算丢；留 标题/类型/状态/结果/更新 五列刚好。
-      阈值 1440：1920 全宽时左栏 1238px，全留着也不挤。
+      阈值见 WIDE_SPLIT_W（v0.91.0 按实测列宽重算过，不再是写死的 1440）。
     */
-    .filter((x: any) => !(isSplitLayout && winW < 1440 && (x.key === 'apiRef' || x.key === 'ranAt')));
+    .filter((x: any) => !(isSplitLayout && winW < WIDE_SPLIT_W && (x.key === 'apiRef' || x.key === 'ranAt')));
   /**
    * 环境相关的列（v0.81.0）。
    *
@@ -1598,11 +1722,11 @@ export default function CollectionPage({
    * 「结果」「更新时间」就跟着缩一分（实测 2.4 时「结果」表头已经变成「结…」）。
    */
   /*
-    分栏窄栏（1366）时把权重抬到 2.6：「TPS 320 错误率 0.2%」这类两个字段的结果
+    分栏窄栏时把权重抬到 2.6：「TPS 320 错误率 0.2%」这类两个字段的结果
     比「通过 11 失败 2」长三成，2.0 时会被压成「T… 320 错… 0.2%」——
     标签被省略就等于只有数字没有含义。标题列本来就有 tooltip 兜底，让一点给它更划算。
   */
-  const metricsWeight = conf.rowMetrics && conf.rowMetrics.length ? (isSplitLayout && winW < 1440 ? 2.6 : 2.0) : 0;
+  const metricsWeight = conf.rowMetrics && conf.rowMetrics.length ? (isSplitLayout && winW < NARROW_SPLIT_W ? 2.6 : 2.0) : 0;
 
   /**
    * 固定像素列：更新时间 104 / 执行时间 152 / 操作 112 / 勾选 40。
@@ -1657,8 +1781,11 @@ export default function CollectionPage({
     而各列下限加起来是 808px，「可切换 / 操作」两列直接被推到视口外。
     去掉「更新时间」104px 后是 704px，配合标签栏默认收起（176px 让出来）正好装得下，
     不需要横向滚动 —— 这一列是整张表里唯一「去掉不损失信息」的（详情里有全量时间）。
+
+    v0.91.0：标签栏那 176px 已经不存在（左栅下线），分栏阈值也统一到
+    NARROW_SPLIT_W（右栏 420 → 340 之后跟着重算）。
   */
-  const showUpdatedCol = !(isSplitLayout && winW < 1440) && winW > NARROW_W;
+  const showUpdatedCol = !(isSplitLayout && winW < NARROW_SPLIT_W) && winW > NARROW_W;
   /**
    * 执行时间列是不是真的在渲染（v0.81.1）。
    * 不能再用 showRanAtCol 判：那个变量只描述「分栏窄栏砍不砍」，
@@ -2178,6 +2305,111 @@ export default function CollectionPage({
     </div>
   ) : null;
 
+  /**
+   * 筛选卡（v0.91.0，右栏下半）。
+   *
+   * 形态：默认折叠成一行标题 —— 「筛选」+「N 项生效」+ 展开箭头，
+   * 标题行下面再挂一句口径提示（折叠时也看得见，这是重点，见 countOf 的注释）。
+   * 展开后是各维度：一行一个选项，右边挂计数胶囊，选中态是软底 + 主色文字
+   * （和侧栏 .nav-item.active 同一套语言）。
+   *
+   * 为什么不用 antd 的 Collapse：它自带一层内边距和 16px 的字号节奏，
+   * 塞进 320~360px 的窄栏会把每一行都顶到两行高；这里只有一个折叠开关，
+   * 一个 button + 条件渲染就够了，不引组件（也就不引入新的样式依赖）。
+   */
+  const collectionFilter = (
+    <div className={'collection-filter' + (filterOpen ? '' : ' is-folded')}>
+      <button
+        type="button"
+        className="collection-filter-head"
+        aria-expanded={filterOpen}
+        aria-controls="collection-filter-body"
+        onClick={() => setFilterOpen((v) => !v)}
+      >
+        <span className="collection-filter-title">筛选</span>
+        {activeDimCount ? (
+          <span className="collection-filter-badge">{activeDimCount} 项生效</span>
+        ) : null}
+        <span className="collection-filter-caret" aria-hidden="true">
+          {filterOpen ? '⌃' : '⌄'}
+        </span>
+        {/*
+          口径提示（折叠时也在）：这是对**当前已载入记录**的统计。
+          `records:list` 有 LIMIT，列表本质上是「一页/限量」，不是全库 ——
+          不写清楚，用户会把「异常 0」当成「库里有零条异常」，
+          那正是仓库里反复修过的「静默截断」（U5）。
+        */}
+        <span className="collection-filter-note">
+          按当前 {all.length} 条统计（列表有载入上限，不是全库）
+        </span>
+      </button>
+      {filterOpen ? (
+        <div className="collection-filter-body" id="collection-filter-body">
+          {filterDims.map((d) => (
+            <div className="filter-dim" key={d.key}>
+              <div className="filter-dim-title">{d.title}</div>
+              {/*
+                「全部」行：每个维度都有，点它 = 清掉这一维。
+                （原来工具条上那颗「全部」是全局清空，语义和这个不一样，
+                 全局清空留给空状态里的「清空筛选」按钮。）
+              */}
+              <button
+                type="button"
+                className={'filter-row' + (!dimVal(d.key) ? ' active' : '')}
+                onClick={() => pickDim(d.key, '')}
+                aria-pressed={!dimVal(d.key)}
+              >
+                <span className="filter-row-name">全部</span>
+                <span className="filter-count">{all.length}</span>
+              </button>
+              {d.rows.map((r) => (
+                <button
+                  key={r.value}
+                  type="button"
+                  className={'filter-row' + (dimVal(d.key) === r.value ? ' active' : '')}
+                  onClick={() => pickDim(d.key, r.value)}
+                  aria-pressed={dimVal(d.key) === r.value}
+                  title={d.title + '：' + r.label + '（' + r.count + ' 条）'}
+                >
+                  <span className="filter-row-name">{r.label}</span>
+                  {/*
+                    0 也渲染：「异常 0」是一句结论，不是空行 ——
+                    滤掉它等于把「这一批里没有异常」这条信息也一起藏了。
+                  */}
+                  <span className={'filter-count' + (r.count ? '' : ' is-zero')}>{r.count}</span>
+                </button>
+              ))}
+            </div>
+          ))}
+          {activeDimCount || keyword ? (
+            <button type="button" className="filter-clear" onClick={clearAllFilters}>
+              清空全部筛选
+            </button>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+
+  /**
+   * 右栏一列（v0.91.0）：详情在上（flex:1，占主要高度）→ 筛选在下（默认折叠）。
+   *
+   * **只有分栏集合才有这根右栏**。非分栏集合的详情还在抽屉里，右栏就只剩筛选卡一张，
+   * 而它会白占 340px：实测（1264 窗口）左列只剩 611px，表格却按 760px 排 ——
+   * 表格从筛选卡底下穿过去，被盖住的那几列既看不见也点不到。
+   * 所以非分栏页把筛选做成「表格上方一条通栏折叠条」（见下面的 filterBar）：
+   * 折叠时只占一行高，展开时才往下长，不跟表格抢宽度。
+   */
+  const sideRail = split ? (
+    <aside className="collection-rail">
+      {detailPanel}
+      {collectionFilter}
+    </aside>
+  ) : null;
+
+  /** 非分栏：筛选卡压在表格上方，通栏、默认折叠 */
+  const filterBar = split ? null : <div className="collection-filter-bar">{collectionFilter}</div>;
+
   /*
     页头计数用 `total`（同过滤条件下的全量条数），不是 `all.length`（本次载入的行数）：
     库里 6300 条而接口只给了 200 条时，写 200 就是在静默截断（U5 / 报告 C4）。
@@ -2231,77 +2463,15 @@ export default function CollectionPage({
               <span className="pg-status-sep">·</span>
             </Space>
           ) : null}
-          {/* 没有标签时左栅整个不渲染，折叠按钮跟着一起收（留着就是一个点了没反应的摆设） */}
-          {tagList.length ? (
-            <Button
-              type="text"
-              size="small"
-              className="pg-aside-toggle"
-              icon={asideOpen ? <MenuFoldOutlined /> : <MenuUnfoldOutlined />}
-              aria-label={asideOpen ? '收起标签栏' : '展开标签栏'}
-              title={asideOpen ? '收起标签栏' : '展开标签栏'}
-              onClick={() => {
-                // 记下「用户亲手点过」：之后窗口宽度变化不再改写他的选择
-                setAsideUserSet(true);
-                setAsideOpen((v) => !v);
-              }}
-            />
-          ) : null}
 
           {/*
-            「全部 / 收藏」只保留工具条这一处（左栅原来还有一份，加上页头计数和状态栏，
-            同屏出现过 4 次「共 N 条」）。条数只在页头 PageShell 的 count 里保留一个。
+            顶部工具行（v0.91.0 精简）：只剩「搜索 + 排序」。
+            
+            原来这一排是 全部 / 收藏 / 环境分段 / 标签下拉 四组控件，加上页头计数和状态栏，
+            同屏出现过 4 次「共 N 条」。现在所有筛选维度都搬进右栏的筛选卡
+            （见下面的 collectionFilter），这里只留「找东西」和「排顺序」两件事 ——
+            一行控件说一件事，谁也不会再把「收藏」当成一个入口。
           */}
-          <button
-            type="button"
-            className={'pg-chip' + (!favOnly && !tagFilter ? ' active' : '')}
-            onClick={() => {
-              setFavOnly(false);
-              setTagFilter('');
-            }}
-          >
-            全部
-          </button>
-          {!noFav ? (
-            <button
-              type="button"
-              className={'pg-chip' + (favOnly ? ' active' : '')}
-              title="只看收藏"
-              onClick={() => {
-                setFavOnly((v) => !v);
-                setTagFilter('');
-              }}
-            >
-              收藏 <b>{favoriteCount}</b>
-            </button>
-          ) : null}
-
-          {filterOptions.length ? (
-            <Segmented
-              size="small"
-              value={envFilter || 'all'}
-              onChange={(v) => setEnvFilter(v === 'all' ? '' : String(v))}
-              options={[{ label: '全部环境', value: 'all' }, ...filterOptions]}
-            />
-          ) : null}
-
-          {tagList.length ? (
-            <Select
-              size="small"
-              allowClear
-              className="pg-tag-filter"
-              value={tagFilter || undefined}
-              placeholder="标签"
-              onChange={(v) => {
-                setTagFilter(v ? String(v) : '');
-                setFavOnly(false);
-              }}
-              options={tagList.map((t) => ({ value: t.name, label: `${t.name}（${t.count}）` }))}
-            />
-          ) : null}
-
-          <span className="pg-bar-spacer" />
-
           <Input
             ref={searchRef}
             allowClear
@@ -2378,54 +2548,13 @@ export default function CollectionPage({
         </>
       }
     >
-      {/* 左栅只在真有标签时才出现：没标签时让它消失，把 176px 还给表格 */}
-      <div
-        className={
-          'collection-body' +
-          (asideOpen && tagList.length ? '' : ' collection-body--folded') +
-          (split ? ' collection-body--split' : '')
-        }
-      >
-        {asideOpen && tagList.length ? (
-          <aside className="tag-panel collection-aside">
-            <div className="tag-panel-head">
-              <span>
-                <TagOutlined /> 标签
-              </span>
-              <span className="tag-panel-count">{tagList.length}</span>
-            </div>
-            {/* 「全部 / 收藏」已经在工具条上了，这里只列标签本身 */}
-            {tagList.map((t) => {
-              const pick = () => {
-                setTagFilter(tagFilter === t.name ? '' : t.name);
-                setFavOnly(false);
-              };
-              return (
-                /*
-                  标签筛选原来是 `<div onClick>`：纯键盘用户 Tab 一圈根本停不到它上面，
-                  只能用鼠标（报告 U2）。这里补最小键盘通道：
-                  role="button" + tabIndex + Enter/Space 激活（焦点环由 styles.css 的全局 :focus-visible 给，不用额外类名）。
-                  为什么不用 `<button>`：见 activateOnEnterSpace 的注释。
-                */
-                <div
-                  key={t.name}
-                  className={'tag-item' + (tagFilter === t.name ? ' active' : '')}
-                  role="button"
-                  tabIndex={0}
-                  aria-pressed={tagFilter === t.name}
-                  title={t.name}
-                  onClick={pick}
-                  onKeyDown={(e) => activateOnEnterSpace(e, pick)}
-                >
-                  <span className="tag-dot" />
-                  <span className="tag-name">{t.name}</span>
-                  <span className="tag-count">{t.count}</span>
-                </div>
-              );
-            })}
-          </aside>
-        ) : null}
-
+      {/*
+        两栏：左边表格，右边一列（详情在上、筛选在下）。
+        v0.91.0 之前这里是「左栅标签栏 + 表格 + 右栏详情」三栏，标签占掉 176px，
+        而它表达的能力（按标签筛）在右栏筛选卡里一模一样 —— 删掉左边那张卡，
+        把宽度还给表格。
+      */}
+      <div className={'collection-body' + (split ? ' collection-body--split' : ' collection-body--rail')}>
         <div className="collection-main">
           {/*
             顶部聚合条（只对配了 statsBar 的集合出现）。
@@ -2526,6 +2655,8 @@ export default function CollectionPage({
               但筛选条 / 状态栏又会被拆成第二个滚动上下文——正是这次要消灭的。
               所以这里用 sticky 属性 + 作用域 CSS（.pg-body .ant-table-thead th）兜底背景。
           */}
+          {/* 非分栏页：筛选条在表格上方（分栏页这里是 null，筛选在下方的右栏里） */}
+          {filterBar}
           <Table
             ref={tableRef}
             className="collection-table"
@@ -2635,8 +2766,8 @@ export default function CollectionPage({
             })}
           />
         </div>
-        {/* 分栏右侧：详情常驻，点行只换这里的内容 */}
-        {detailPanel}
+        {/* 右栏：详情在上、筛选在下（v0.91.0，原来是「左栅标签栏 + 右栏详情」） */}
+        {sideRail}
       </div>
       </PageShell>
 
