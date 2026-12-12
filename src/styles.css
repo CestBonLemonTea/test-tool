@@ -709,15 +709,27 @@ body {
  */
 .page-head {
   display: flex;
-  /* 顶端对齐而不是居中：描述折行时页头会变高，居中会把标题往下推，
-     于是「一行描述」和「两行描述」的页面标题又差几像素。顶端对齐后
-     标题起点恒等于 .main 上内边距，跟描述几行无关。 */
-  align-items: flex-start;
+  /*
+   * v0.91.1：普通页面（索引 / 自动化 / 辅助 三组共 15 个页）也补上同一条渐变窄条。
+   *
+   * 之前只有集合页（走 PageShell 的 .pg-head）有这条 72px 渐变带，其它页还是
+   * 44px 无底色的老页头 —— 用户从「网站管理」点到「测试用例」，顶部突然少一条带子，
+   * 观感上像换了个软件。现在两套页头共用同一组视觉数值：
+   *   高度 --pg-strip-h(72) / 同一个渐变 / 同一条下边线 / 同样 12px 横向内边距。
+   *
+   * 为什么还可以 align-items: center：老注释担心「描述折行会把标题往下推」，
+   * 现在整条是 72px 固定带，标题+描述作为一整块居中；描述真的折行时这一块仍居中，
+   * 标题的位移最多 8px，而不再像 44px 时代那样一折行就顶破页头。
+   */
+  align-items: center;
   gap: 10px;
   min-width: 0;
-  min-height: var(--pg-head-h);
-  padding: 0 2px;
-  margin: 0 0 var(--sp-1);
+  min-height: var(--pg-strip-h);
+  padding: 0 var(--sp-3);
+  margin: 0 0 var(--sp-3);
+  background: linear-gradient(90deg, var(--primary-soft) 0%, transparent 62%);
+  border-bottom: 1px solid var(--primary-line-soft);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
 }
 
 /**

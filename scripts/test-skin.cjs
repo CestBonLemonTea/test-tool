@@ -293,6 +293,22 @@ check(
 );
 check('顶部条下边线是浅主色', /border-bottom:\s*1px\s+solid\s+var\(--primary-line-soft\)/.test(headBody), headBody);
 check('折叠档单独一条规则（.pg--folded .pg-head 用 36px）', /var\(--pg-strip-h-folded\)/.test(ruleBody('.pg--folded .pg-head') || ''), 'no folded rule');
+
+/*
+ * v0.91.1：普通页面（索引 / 自动化 / 辅助 三组）也要有同一条渐变窄条。
+ *
+ * 用户实测：从「网站管理」（集合页，走 .pg-head）点到「测试用例」，顶部突然少一条带子，
+ * 观感像换了软件。根因是两套页头只升级了一套 —— .page-head 还停在 44px 无底色。
+ * 这条断言要求两套页头在「高度 / 渐变 / 下边线」三件事上必须一致，
+ * 以后谁再单独给其中一套改数值就会红。
+ */
+{
+  const normal = ruleBody('.page-head') || '';
+  check('普通页页头也按 --pg-strip-h 定高（不再是 44px 那套）', /min-height:\s*var\(--pg-strip-h\)/.test(normal), normal);
+  check('普通页页头同一条主色渐变（和 .pg-head 一样）', /linear-gradient\(90deg,\s*var\(--primary-soft\)\s+0%,\s*transparent\s+62%\)/.test(normal), normal);
+  check('普通页页头同一条浅主色下边线', /border-bottom:\s*1px\s+solid\s+var\(--primary-line-soft\)/.test(normal), normal);
+  check('不许再写回旧的 --pg-head-h（否则两套页头又差 28px）', !/min-height:\s*var\(--pg-head-h\)/.test(normal), normal);
+}
 check('折叠后工具行隐藏', /display:\s*none/.test(ruleBody('.pg--folded .pg-bar') || ''), 'bar not hidden');
 const barBody = ruleBody('.pg-bar') || '';
 check('工具行住在顶部条里（透明底、无下边线）', /background:\s*transparent/.test(barBody) && !/border-bottom:\s*1px/.test(barBody), barBody);
