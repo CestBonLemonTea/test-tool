@@ -213,8 +213,116 @@ check('设置页接入 SkinCard', /<SkinCard/.test(settingsSrc), 'not used');
 check('有 sec-skin 锚点', /id="sec-skin"/.test(settingsSrc), 'no anchor');
 check('导航有「外观」', /label: '外观'/.test(settingsSrc), 'no nav item');
 
+/* ============================================================
+ * 11. 观感复兴（v0.89.0）：侧栏竖条 / 卡片 / 顶部渐变条
+ *
+ * 这三处是用户看过原型后拍板的数值，不是随手调的：
+ *   侧栏  3px 竖条 + 行高 32px
+ *   卡片  12px 圆角 + #eceef6 极淡边 + 两层投影
+ *   顶部条 72px ↔ 36px 两档可折叠（工具行住在条内）
+ *
+ * 为什么要钉死数值而不是只钉「存在」：
+ *   下一轮很容易为了「再好看一点」把 3px 改成 4px、72 改成 64。
+ *   原型是用户亲眼验过的，改了就等于重新设计 —— 所以这里连注释一起比。
+ * ============================================================ */
+/** 从去注释的 CSS 里抠一条规则体；抠不到返回 null（写成 null 而不是 '' 才能和「规则存在但为空」区分）
+ *  选择器必须从行首开始匹配：否则找 `.pg-bar` 会先命中 `.pg--folded .pg-bar { display:none }`。 */
+const ruleBody = (sel) => {
+  const esc = sel.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const m = new RegExp('(?:^|\\n)\\s*' + esc + '\\s*\\{([^}]*)\\}').exec(cssCode);
+  return m ? m[1] : null;
+};
+const hasToken = (name, value) => new RegExp('--' + name + ':\\s*' + value + '\\s*;').test(cssCode);
+
+/* ---------- 11.1 令牌：原型数值只允许在这里出现一次 ---------- */
+check('有 --radius-card: 12px（卡片圆角）', hasToken('radius-card', '12px'), cssToken('radius-card'));
+check('有 --line-card: #eceef6（卡片极淡边）', hasToken('line-card', '#eceef6'), cssToken('line-card'));
+check(
+  '--shadow-card 是 0 1px 3px rgba(24,28,40,.06)',
+  hasToken('shadow-card', '0\\s+1px\\s+3px\\s+rgba\\(24,\\s*28,\\s*40,\\s*0?\\.06\\)'),
+  'shadow-card'
+);
+check(
+  '--shadow-card-hover 是 0 4px 14px rgba(24,28,40,.1)',
+  hasToken('shadow-card-hover', '0\\s+4px\\s+14px\\s+rgba\\(24,\\s*28,\\s*40,\\s*0?\\.1\\)'),
+  'shadow-card-hover'
+);
+
+/* ---------- 11.2 侧栏选中态：3px 主色竖条 ---------- */
+const navBody = ruleBody('.nav-item') || '';
+const navActiveBar = ruleBody('.nav-item.active::before');
+check('侧栏行高统一 32px（切选中项时不跳）', /height:\s*32px/.test(navBody), navBody);
+check('侧栏行是竖条的定位基准（position: relative）', /position:\s*relative/.test(navBody), navBody);
+check('选中项有 ::before 竖条', !!navActiveBar, 'no .nav-item.active::before');
+check('竖条宽 3px', !!navActiveBar && /width:\s*3px/.test(navActiveBar), navActiveBar);
+check('竖条贴在侧栏内边距之外（left: -var(--sp-2)）', !!navActiveBar && /left:\s*calc\(-1\s*\*\s*var\(--sp-2\)\)/.test(navActiveBar), navActiveBar);
+check('竖条上下各内缩 6px', !!navActiveBar && /top:\s*6px/.test(navActiveBar) && /bottom:\s*6px/.test(navActiveBar), navActiveBar);
+check('竖条只有朝内两角圆（0 3px 3px 0）', !!navActiveBar && /border-radius:\s*0\s+3px\s+3px\s+0/.test(navActiveBar), navActiveBar);
+check('竖条用主题色 --primary（不许写死色值）', !!navActiveBar && /background:\s*var\(--primary\)/.test(navActiveBar), navActiveBar);
+check('未选中行有 hover 底（.active 不参与）', !!ruleBody('.nav-item:not(.active):hover'), 'no hover rule');
+
+/* ---------- 11.3 卡片化 ---------- */
+const cardBody = ruleBody('.tool-card') || '';
+check('.tool-card 圆角走 --radius-card', /border-radius:\s*var\(--radius-card\)/.test(cardBody), cardBody);
+check('.tool-card 边线走 --line-card', /border:\s*1px\s+solid\s+var\(--line-card\)/.test(cardBody), cardBody);
+check('.tool-card 有 --shadow-card 投影', /box-shadow:\s*var\(--shadow-card\)/.test(cardBody), cardBody);
+check('.tool-card 内外边距没动（--sp-3 / --sp-4）', /padding:\s*var\(--sp-3\)\s+var\(--sp-4\)/.test(cardBody), cardBody);
+const cardHover = ruleBody('.tool-card:hover') || '';
+check('.tool-card hover 抬 1px', /transform:\s*translateY\(-1px\)/.test(cardHover), cardHover);
+check('.tool-card hover 换成 --shadow-card-hover', /box-shadow:\s*var\(--shadow-card-hover\)/.test(cardHover), cardHover);
+for (const sel of ['.panel', '.pg-surface']) {
+  const body = ruleBody(sel) || '';
+  check(`${sel} 换成卡片圆角与极淡边`, /border-radius:\s*var\(--radius-card\)/.test(body) && /border:\s*1px\s+solid\s+var\(--line-card\)/.test(body), body);
+  check(`${sel} 不加投影（表格容器加了会晃眼）`, !/box-shadow/.test(body), body);
+}
+check(
+  '表格容器也没有 hover 投影（表格不该浮起来）',
+  !/\.(panel|pg-surface)(:hover|\s*:hover)/.test(cssCode) && !/\.panel:hover/.test(cssCode),
+  'panel hover shadow'
+);
+
+/* ---------- 11.4 顶部 72px 渐变条（可折叠到 36px） ---------- */
+check('有 --pg-strip-h: 72px', hasToken('pg-strip-h', '72px'), 'strip');
+check('有 --pg-strip-h-folded: 36px', hasToken('pg-strip-h-folded', '36px'), 'strip folded');
+const headBody = ruleBody('.pg-head') || '';
+check('顶部条按 --pg-strip-h 定高', /flex:\s*0\s+0\s+var\(--pg-strip-h\)/.test(headBody), headBody);
+check(
+  '顶部条是主色浅底渐变（linear-gradient 90deg + --primary-soft + transparent）',
+  /linear-gradient\(90deg,\s*var\(--primary-soft\)\s+0%,\s*transparent\s+62%\)/.test(headBody),
+  headBody
+);
+check('顶部条下边线是浅主色', /border-bottom:\s*1px\s+solid\s+var\(--primary-line-soft\)/.test(headBody), headBody);
+check('折叠档单独一条规则（.pg--folded .pg-head 用 36px）', /var\(--pg-strip-h-folded\)/.test(ruleBody('.pg--folded .pg-head') || ''), 'no folded rule');
+check('折叠后工具行隐藏', /display:\s*none/.test(ruleBody('.pg--folded .pg-bar') || ''), 'bar not hidden');
+const barBody = ruleBody('.pg-bar') || '';
+check('工具行住在顶部条里（透明底、无下边线）', /background:\s*transparent/.test(barBody) && !/border-bottom:\s*1px/.test(barBody), barBody);
+
+/*
+ * 灰主题的 soft 必须比「几乎看不见」深一档（v0.89.0）。
+ *
+ * 顶部条是「--primary-soft → 透明」的渐变。其它四套的 soft 都带色相，1.14:1 也读得出来；
+ * 灰是纯中性色，同样的明度差看上去就是「一片白」，用户实测说「渐变像没生效」。
+ * 所以这里钉一条下限：灰的 soft 对白底必须 ≥1.25:1。
+ * 真有人把它调回 #eef0f4（1.14），这条会红，不必等用户再发现一次。
+ */
+{
+  const gray = THEMES.find((t) => t.key === 'gray');
+  const ratio = gray ? contrast(gray.soft, WHITE) : 0;
+  check(`灰主题 soft 对白底 ≥1.25（顶部渐变才看得出来；实际 ${fmt(ratio)}）`, ratio >= 1.25, gray && gray.soft);
+  const textRatio = gray ? contrast(gray.primaryText, gray.soft) : 0;
+  check(`灰主题选中项文字压 soft 仍 ≥4.5（实际 ${fmt(textRatio)}）`, textRatio >= AA, gray && gray.soft);
+}
+
+/* PageShell：折叠状态只在组件内存里，不落库 */
+const shellSrc = read('src', 'components', 'shell', 'PageShell.tsx');
+check('PageShell 用 useState 存折叠（默认展开 = useState(false)）', /useState\(false\)/.test(shellSrc), 'not in component state');
+check('PageShell 不读写设置库（折叠状态不落库）', !/window\.api|settings\.get|settings\.set|localStorage/.test(shellSrc), 'persisted');
+check('折叠按钮挂在条右端（.pg-fold）', /className="pg-fold"/.test(shellSrc), 'no fold button');
+check('折叠后挂 .pg--folded 类', /pg--folded/.test(shellSrc), 'no folded class');
+check('顶部条是 .pg-surface 的第一个子元素（渐变被卡片圆角裁住）', /<section className="pg-surface">[\s\S]{0,80}<header className="pg-head">/.test(shellSrc), 'head not inside surface');
+
 const failed = results.filter((r) => !r.ok);
-console.log('===== 皮肤收口测试（主题色 5 选 1） =====');
+console.log('===== 皮肤收口测试（主题色 5 选 1 + 观感复兴） =====');
 for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
 console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');
 process.exit(failed.length ? 1 : 0);

@@ -372,10 +372,20 @@ check(
 /*
   页头/标签栏/状态栏的固定高度合计只能有一个定义点。
   以前 207px 直接写在 calc(100vh - 207px) 里，改页头高度得回来找魔数 —— 现在钉住它不许再出现硬编码。
+  v0.89.0：PageShell 页头从「44 + 4 + 40 = 88」并成 72px 渐变条，整块省 16px，
+  所以 207 → 191。这条断言除了钉数值，还要求它和 --pg-strip-h 对得上：
+  页头再改高度而忘了改 chrome，右栏就会多算/少算一截。
 */
+const chromeH = /--pg-chrome-h:\s*(\d+)px/.exec(cssSrc);
+const chromeHead = /--pg-strip-h:\s*(\d+)px/.exec(cssSrc);
 check(
   '固定高度魔数收敛成 --pg-chrome-h（calc 里不许再写 207px）',
-  /--pg-chrome-h:\s*207px/.test(cssSrc) && !/calc\(100vh - 207px\)/.test(cssSrc)
+  !!chromeH && !/calc\(100vh - 207px\)/.test(cssSrc)
+);
+check(
+  '--pg-chrome-h 与 72px 顶部条对得上（191 = 207 - 88 + 72）',
+  !!chromeH && !!chromeHead && Number(chromeH[1]) === 207 - 88 + Number(chromeHead[1]),
+  { chromeH: chromeH && chromeH[1], stripH: chromeHead && chromeHead[1] }
 );
 /*
   「12-09 12:48」里的空格是天然断行点，列宽差几像素就折成两行。

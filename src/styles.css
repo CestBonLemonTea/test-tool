@@ -40,9 +40,9 @@
  *   C 文字    --text/--text-body/--muted/--text-3（四档，按重要性排）
  *   D 语义    --danger-* / --success-* / --warning-* / --info / --code-*
  *   E 字号    --fs-*          5 档文本 + 3 档图形
- *   F 圆角    --radius-*      3 档 + 胶囊
+ *   F 圆角    --radius-*      3 档 + 胶囊 + 卡片（--radius-card）
  *   G 间距    --sp-*          4px 基数
- *   H 尺寸    --sidebar-w / --pg-head-h
+ *   H 尺寸    --sidebar-w / --pg-head-h / --pg-strip-h（PageShell 顶部条）
  *
  * 为什么灰只留四档：
  *   改造前文件里有 8 种「深灰正文」（#333 / #2f3446 / #2b3143 / #2b3040 /
@@ -120,6 +120,19 @@
   --line-faint: #f4f5fa;
   /* 滚动条滑块、强分隔、装饰性图形 */
   --line-strong: #d7dbe8;
+  /**
+   * 卡片边线 + 投影（v0.89.0 观感复兴）。
+   *
+   * 边线为什么比 --line(#e9ebf3) 再淡一档：卡片有了投影之后，边线只负责「收口」，
+   * 不再是分隔线；继续用 --line 会和表格行线抢同一档灰度，整页看着糊。
+   *
+   * 投影色为什么写死 rgba(24,28,40)：阴影是**中性**的，不属于主题色。
+   * 跟着 --primary 走的话，红主题的卡片会泛粉、绿主题泛青，看着像脏了；
+   * 主题色只负责「选中的那一条」和顶部渐变，不碰阴影。
+   */
+  --line-card: #eceef6;
+  --shadow-card: 0 1px 3px rgba(24, 28, 40, 0.06);
+  --shadow-card-hover: 0 4px 14px rgba(24, 28, 40, 0.1);
   /**
    * 装饰性图形（空态大图标、状态点、状态栏里的分隔点）：
    * 不承载语义，要求「看得见」而不是「读得清」。白底 2.58:1、--bg-subtle 上 2.38:1，
@@ -214,6 +227,12 @@
   --radius-sm: 4px;
   /* 胶囊（计数徽标、chip）；圆形仍写 50% */
   --radius-pill: 999px;
+  /**
+   * 卡片容器圆角（v0.89.0）：原型定的 12px，比 --radius-lg 再大一档。
+   * 单独命名而不是改 --radius-lg：后者还被弹窗、侧栏品牌块等 20+ 处引用，
+   * 动它等于全站换一遍圆角，不是这次要的「只改卡片观感」。
+   */
+  --radius-card: 12px;
 
   /* ---------- G 间距（4px 基数） ---------- */
   /* 约定：1~3px 是视觉微调、28px 以上是一次性布局宽度，都不进这套节奏 */
@@ -226,17 +245,32 @@
 
   /* ---------- H 尺寸 ---------- */
   --sidebar-w: 226px;
-  /* 页头高度基准：.pg-head 与 .page-head 共用，切页时标题不再上下跳 */
+  /* 页头高度基准：.page-head 用（PageShell 的渐变条另有 --pg-strip-h） */
   --pg-head-h: 44px;
+  /**
+   * PageShell 顶部渐变条（v0.89.0 观感复兴）：展开 72px / 折叠 36px。
+   *
+   * 它取代原来「.pg-head 44px + .pg-bar 40px = 84px」两层结构，所以列表页正文
+   * 反而多出 12px 高度。折叠状态**只存 PageShell 组件内存**（默认展开），
+   * 不落设置库 —— v0.76.5 的教训是「记住了反而让人找不到设置」。
+   * 所以这里只有两档常量，没有任何持久化字段。
+   */
+  --pg-strip-h: 72px;
+  --pg-strip-h-folded: 36px;
   /**
    * 一页除正文以外、由上到下占掉的固定高度合计（页头 + 标签栏 + 状态栏），
    * 用于「右栏钉在视口里、正文自己滚」那类 calc()。
    *
    * 以前这个 207 是直接写在 calc() 里的魔数，改页头就得回来找它。
    * 现在只有这一个定义点；页头/标签栏/状态栏任何一处改高度，改这里。
-   * 数值来源：1366×768 实测（44 + 48 + 32 + 各处内边距 83）。
+   * 数值来源：1366×768 实测（44 + 48 + 32 + 各处内边距 83 = 207，其中 83 含
+   * 4px 页头下边距与 40px 工具条 + main 上下内边距 28 + 详情内部 11）。
+   * v0.89.0：PageShell 的「44px 页头 + 4px 间距 + 40px 工具条 = 88」换成
+   * 72px 顶部渐变条（工具条并进条内），净省 16px，所以 207 → 191。
+   * 折叠到 36px 时右栏会比可用高度再短 36px —— 宁可短一点（底部留白），
+   * 也不能算大了把常驻详情切出视口。
    */
-  --pg-chrome-h: 207px;
+  --pg-chrome-h: 191px;
   /**
    * 弹窗宽度 4 档。
    *
@@ -414,10 +448,18 @@ body {
 }
 
 .nav-item {
+  /*
+   * position: relative 是给选中项的 3px 竖条（::before）当定位基准的。
+   * 竖条必须贴在**侧栏内边距之外**（left: -8px），也就是紧贴侧栏左边缘；
+   * 如果直接放进行内（left:0）就成了「缩进里的色块」，和选中底色糊在一起。
+   */
+  position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
-  height: 34px;
+  /* 32px（v0.89.0 观感复兴）：选中竖条按「行高 32 - 上下各 6」= 20px 画，
+     所有行统一 32px，切换选中项时列表不会跳 2px。 */
+  height: 32px;
   padding: 0 var(--sp-2);
   border-radius: var(--radius-md);
   color: var(--text-body);
@@ -426,7 +468,8 @@ body {
   transition: background 0.12s ease, color 0.12s ease;
 }
 
-.nav-item:hover {
+/* 未选中行补一层极淡 hover 底；.active 不参与，否则选中态会被 hover 冲淡 */
+.nav-item:not(.active):hover {
   background: var(--fill);
   color: var(--text);
 }
@@ -435,6 +478,28 @@ body {
   background: var(--primary-soft);
   color: var(--primary-text);
   font-weight: 600;
+}
+
+/**
+ * 选中项左边缘的 3px 主色竖条（v0.89.0）。
+ *
+ *   left: calc(-1 * var(--sp-2))  侧栏内边距是 var(--sp-2)=8px，负出去正好贴到
+ *                                侧栏左边缘（和品牌块、分组标题同一条竖线）
+ *   top/bottom: 6px               上下各内缩 6px，行高 32 时竖条实高 20px
+ *   border-radius: 0 3px 3px 0    只有朝内两角是圆的，贴壁那一侧保持直角
+ *
+ * 颜色用 --primary（不是 --primary-text）：竖条是色块不是文字，不参与对比度要求，
+ * 5 套主题下都会跟着换色。
+ */
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: calc(-1 * var(--sp-2));
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  background: var(--primary);
+  border-radius: 0 3px 3px 0;
 }
 
 .nav-item .nav-icon {
@@ -545,10 +610,10 @@ body {
 }
 
 /**
- * 五区骨架。
+ * 五区骨架（v0.89.0 起页头改成一条 72px 渐变窄条，见下面 .pg-head）。
  *
- * Z1 .pg-head    44px 页头，无底色
- * Z2 .pg-bar     40px 工具条（白底 + 下边线，在 .pg-surface 内）
+ * Z1 .pg-head    72px 渐变窄条（内含标题行 + 36px 工具行），折叠 36px
+ * Z2 .pg-bar     36px 工具行，住在 .pg-head 里（不再是独立白底条）
  * Z3 .pg-body    1fr，唯一滚动区
  * Z4 .pg-dock    可选 40%，独立滚动
  * Z5 .pg-status  26px 状态栏
@@ -564,19 +629,13 @@ body {
 }
 
 /**
- * 页头：.pg-head（PageShell 的 5 个集合页）与 .page-head（其余 9 个页面）
- * 现在是同一套骨架。
+ * 页头：.page-head（其余 9 个自建页面）保持原来的 44px 骨架。
  *
- * 为什么合并：两套原来是各写各的 —— .pg-head 是 44px 定高 + padding 0 2px，
- * .page-head 是一行 flex + margin-bottom 16px（后置块又改成 12px），
- * 加上 .main 内边距两套，实测切页时标题 x 差 6px（244 vs 250）、
- * y 差 4px、标题盒高差 7px（22 vs 29）。同一批页面之间来回点，
- * 整块内容会上下左右跳一下。
- *
- * 现在两个类名共用一个规则组：44px 基准高度、同样的 padding 和 gap。
- * .page-head 这个类名在 9 个 tsx 里还在用，所以不删，只做别名。
+ * 为什么只留 .page-head：v0.89.0 观感复兴把 PageShell 的 .pg-head 单独升级成
+ * 72px 渐变窄条（见下面那条），两套页头从此**不再共用**一组规则 —— 这里
+ * 保留的是「普通页面」的那一套，数值一个没动，切页时标题不会跳。
+ * .page-head 这个类名在 9 个 tsx 里还在用，所以不删。
  */
-.pg-head,
 .page-head {
   display: flex;
   /* 顶端对齐而不是居中：描述折行时页头会变高，居中会把标题往下推，
@@ -590,18 +649,65 @@ body {
   margin: 0 0 var(--sp-1);
 }
 
-/* 只有 PageShell 的页头是 flex 列里的一格，定高参与分配；
-   普通页面的页头按内容长高（描述可能折行），所以只给 min-height */
+/**
+ * PageShell 顶部窄条（v0.89.0 观感复兴）。
+ *
+ * 结构变了：以前是「.pg-head 44px 无底色 + .pg-bar 40px 白底」上下两层共 84px，
+ * 现在合并成一条 72px 的渐变带（工具条并进条内第二行），列表页正文反而多 12px。
+ *
+ * 三条要点：
+ *   1. 它是 .pg-surface 的第一个子元素（不再是 .pg 的兄弟）—— 这样渐变色被
+ *      卡片自己的 overflow:hidden 裁进圆角里，不需要再给条单独画圆角。
+ *   2. 底色是 90° 渐变：从 --primary-soft 到透明（62% 处已经全透明）。
+ *      用主题色而不是写死紫：5 套主题（紫/蓝/绿/红/灰）跟着换。
+ *   3. 下边线用 --primary-line-soft（主色 18% + 白），比 --line 更有主题感，
+ *      又不会压过正文的分隔线。
+ *
+ * 标题 18px 走 --fs-lg（本来就是），折叠后回 --fs-md。
+ * 折叠状态只存 PageShell 的组件内存，不落设置库。
+ */
 .pg-head {
-  flex: 0 0 var(--pg-head-h);
+  flex: 0 0 var(--pg-strip-h);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  background: linear-gradient(90deg, var(--primary-soft) 0%, transparent 62%);
+  border-bottom: 1px solid var(--primary-line-soft);
+}
+
+/* 条内第一行：标题（+ 计数 + 描述）→ 推到右边的是页头动作和折叠按钮 */
+.pg-head-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/* 折叠档：整条 36px，工具区隐藏，标题回小一号 */
+.pg--folded .pg-head {
+  flex-basis: var(--pg-strip-h-folded);
+}
+
+.pg--folded .pg-title {
+  font-size: var(--fs-md);
+}
+
+.pg--folded .pg-bar {
+  display: none;
 }
 
 .pg-head-main {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
+  /* 行内横排而不是「标题一行、描述一行」：72px 里只有一行文字的高度，
+     描述竖排会把它自己挤出条外。描述本来就自带省略号，横排更耐窄窗口。 */
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-start;
   min-width: 0;
-  gap: 1px;
+  gap: 8px;
 }
 
 .pg-title {
@@ -621,6 +727,10 @@ body {
 }
 
 .pg-title-text {
+  /* flex 子项的自动最小尺寸默认等于内容宽，不归零就永远省略不了 ——
+     顶部条只有一行，长标题必须让位给右边的工具区 */
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -634,6 +744,9 @@ body {
 }
 
 .pg-desc {
+  /* 横排进顶部条后，描述必须能被压缩（min-width:0 是 ellipsis 在 flex 里的前提） */
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -650,26 +763,58 @@ body {
   gap: 8px;
 }
 
+/**
+ * 顶部条右端的折叠按钮（v0.89.0）。
+ * 24×24 图标钮：比 antd 默认 32px 按钮小一档，免得在 72px 条里显得笨重。
+ * 没有工具条（bar 未传）的页面不渲染它 —— 点了没反应比不显示更糟。
+ */
+.pg-fold {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.pg-fold:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
 .pg-surface {
   flex: 1;
   min-height: 0;
   display: flex;
   flex-direction: column;
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  /* 圆角/边线与 .panel / .tool-card 统一成一套卡片语言（v0.89.0），
+     但**不加投影**：它里面是带 sticky 表头的长表格，影子会跟着滚，晃眼。 */
+  border: 1px solid var(--line-card);
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
 .pg-bar {
-  flex: 0 0 40px;
+  /* 36px 是「28px 控件 + 上下各 4px」的实测高度；原来独立成条时是 40px，
+     并进 72px 顶部条后让出 4px，标题行才塞得下 antd 的 32px 按钮。 */
+  flex: 0 0 36px;
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
-  padding: 0 var(--sp-3);
-  border-bottom: 1px solid var(--line-soft);
-  background: var(--panel);
+  /* 横向内边距交给 .pg-head（12px），这里再加一层会跟标题错开 */
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
 }
 
 .pg-bar-spacer {
@@ -903,16 +1048,11 @@ body {
 }
 
 @media (max-height: 800px) {
-  /* 矮屏（1366×768 这种）把页头压到 40px：两套页头一起压，不然又开始抖 */
-  .pg-head,
+  /* 矮屏（1366×768 这种）：普通页面页头压到 40px。
+     PageShell 那条 72px 顶部条不再跟着压 —— 它已经把原来 44+4+40=88 的两层
+     并成一层，本来就比旧结构矮 16px，再压就会把工具行挤没。 */
   .page-head {
     min-height: 40px;
-  }
-  .pg-head {
-    flex-basis: 40px;
-  }
-  .pg-bar {
-    flex-basis: 36px;
   }
   .pg-status {
     flex-basis: 24px;
@@ -1039,10 +1179,17 @@ body {
 /* 统计卡已下线：全部/收藏进工具条 chip，本周新增进 .pg-status。 */
 
 /* 表格容器 */
+/**
+ * 表格容器（v0.89.0 观感复兴：圆角 10 → 12、边线 --line → --line-card）。
+ *
+ * **故意不加 box-shadow**：这里装的是带 sticky 表头的表格，卡片一浮起来，
+ * 表头滚到边缘时那道影子会跟着晃，看久了眼睛累。同样理由见 .pg-surface。
+ * 需要「浮起来」的是 .tool-card 那种内容卡，不是表格。
+ */
 .panel {
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-card);
+  border-radius: var(--radius-card);
   overflow: hidden;
 }
 
@@ -1258,10 +1405,30 @@ body {
 }
 
 .tool-card {
+  /* 卡片三件套（v0.89.0）：12px 圆角 + 极淡边 + 一层薄投影。
+     内外边距/行高/字号一律不动 —— 这次只换「皮」，不重排版面。 */
   background: var(--panel);
-  border: 1px solid var(--line);
-  border-radius: var(--radius-lg);
+  border: 1px solid var(--line-card);
+  border-radius: var(--radius-card);
   padding: var(--sp-3) var(--sp-4);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow 0.16s ease, transform 0.16s ease;
+}
+
+/* hover 抬 1px：幅度必须小，工具箱是 8~9 张卡片的网格，抬多了整页都在动 */
+.tool-card:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-card-hover);
+}
+
+/* 用户明确要求减少动效时，连这 1px 的位移也别做（阴影可以留，它不产生运动感） */
+@media (prefers-reduced-motion: reduce) {
+  .tool-card {
+    transition: none;
+  }
+  .tool-card:hover {
+    transform: none;
+  }
 }
 
 .tool-card-title {
@@ -5460,8 +5627,9 @@ body {
 /* 注：原来这里还有一段「页头压缩」的后置覆盖块
  *   （.page-head { margin-bottom: 12px } + .page-title { font-size: 18px }），
  *   它的存在本身就是两套页头没有合并的证据：主规则写 16px/19px，末尾再改一遍。
- *   现在 .page-head 与 .pg-head 已在第 03 节共用同一组规则，19px 也统一进了
- *   --fs-lg，这段覆盖没有存在意义，已合并删除，此处留注说明别再加回来。 */
+ *   v0.89.0 之后 .page-head（普通页面，44px）与 .pg-head（PageShell，72px
+ *   渐变条）是两套各写各的规则 —— 不再是别名，但也不要再加「后置覆盖」：
+ *   改哪个页头就改它自己那条，别再在文件末尾补刀。 */
 
 
 /* ============================================================
