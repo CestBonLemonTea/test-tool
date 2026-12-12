@@ -77,12 +77,19 @@ function register(deps) {
   handle('update:install', async (e, { file } = {}) => {
     const res = await updater.install(file);
     if (res.ok) {
-      // 安装器已启动，自己退出让出文件占用
-      logStartup('update install started, quitting');
+      /*
+       * 安装器由 updater 里的**等待进程**在咱们退出后才拉起（v0.88.1），
+       * 所以这里只需要干净地退出：先让 IPC 回执回到渲染进程（它要弹提示），
+       * 再置 isQuitting（绕过「点 X 缩到托盘」那条分支）并 quit。
+       *
+       * 为什么从 600ms 缩到 150ms：以前那个 600ms 是在等安装器先起来，
+       * 现在不需要了 —— 等待进程盯着我们的 pid，我们死得越快它开工越早。
+       */
+      logStartup('update install scheduled (launcher waits for exit), quitting');
       setTimeout(() => {
         app.isQuitting = true;
         app.quit();
-      }, 600);
+      }, 150);
     }
     return res;
   });

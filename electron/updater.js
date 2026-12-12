@@ -38,7 +38,7 @@
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const { execFileSync } = require('child_process');
+const { execFileSync, spawn } = require('child_process');
 const yaml = require('js-yaml');
 const { shell, app, net, session } = require('electron');
 
@@ -821,6 +821,61 @@ function isInsideDownloadDir(p) {
  *
  * @param {string} exePath
  */
+/**
+ * 构造「等本进程退出后再启动安装器」的命令（纯函数，可单测）。
+ *
+ * ============================================================
+ * 为什么需要它（v0.88.1 的真实问题）
+ * ============================================================
+ * 原来 `install()` 是 `shell.openPath(安装包)` —— **安装器立刻起来了，而我们还活着**，
+ * 隔 600ms 才 quit。NSIS 一启动就找同名进程，找到就弹「程序还在运行，请先退出」，
+ * 于是用户点了「退出并安装」，反而被自己弹的警告拦下。
+ *
+ * 顺序必须是：**我们先死透 → 安装器再起**。这件事没法在本进程里做（我们要退出），
+ * 所以交给一个脱离的等待进程：它 `Wait-Process -Id <我们的 pid>`，然后 `Start-Process`。
+ *
+ * 为什么用 PowerShell 而不是 shell.openPath + 延时：
+ *   延时是赌，机器慢一点、杀软扫一下就会赌输；Wait-Process 是**等真的没了**。
+ * 为什么不用 .ps1 文件：会撞执行策略（Restricted 下 .ps1 一律不许跑），
+ *   `-Command` 内联不受脚本策略管。
+ *
+ * @param {number} pid 本进程 pid
+ * @param {string} target 安装包绝对路径
+ * @returns {{ file: string, args: string[], command: string }}
+ */
+function buildWaitAndLaunchCommand(pid, target) {
+  const safePid = Math.max(0, Math.floor(Number(pid) || 0));
+  // PowerShell 单引号字符串里，单引号用两个单引号转义（'' 表示 '）
+  const quoted = "'" + String(target || '').replace(/'/g, "''") + "'";
+  const command = [
+    'Wait-Process -Id ' + safePid + ' -ErrorAction SilentlyContinue',
+    // 进程刚消失时文件锁可能还没完全释放，给一点喘息
+    'Start-Sleep -Milliseconds 600',
+    'Start-Process -FilePath ' + quoted
+  ].join('; ');
+  return {
+    file: 'powershell.exe',
+    args: ['-NoProfile', '-NonInteractive', '-WindowStyle', 'Hidden', '-Command', command],
+    command
+  };
+}
+
+/**
+ * 起一个脱离的等待进程去装；本进程随后自己退出。
+ * @param {string} target 安装包绝对路径
+ * @returns {{ ok: boolean, message?: string }}
+ */
+function launchWhenExited(target) {
+  try {
+    const { file, args } = buildWaitAndLaunchCommand(process.pid, target);
+    const child = spawn(file, args, { detached: true, stdio: 'ignore', windowsHide: true });
+    child.unref();
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, message: String((e && e.message) || e) };
+  }
+}
+
 async function install(exePath) {
   const target = String(exePath === undefined || exePath === null ? '' : exePath).trim();
   if (!target) return { ok: false, code: 'BAD_PATH', message: '缺少安装包路径' };
@@ -855,9 +910,27 @@ async function install(exePath) {
     return { ok: false, code: 'SHA512_MISMATCH', message: '安装包在下载后被改动过（sha512 不一致），已拒绝启动' };
   }
 
+  /*
+   * 启动方式：**先退出，再装**（v0.88.1）。
+   *
+   * 原先是 shell.openPath(立即拉起) + 600ms 后 quit —— 安装器先到、进程还在，
+   * NSIS 于是弹「程序还在运行」。现在交给等待进程：它等我们真退出，再 Start-Process。
+   */
+  const launched = launchWhenExited(target);
+  if (launched.ok) {
+    pendingInstall = null; // 这一份已经交给安装器了，别让第二次点击复用旧回执
+    return { ok: true, file: target, deferred: true };
+  }
+
+  /*
+   * 兜底：等待进程起不来（极少见：PowerShell 被安全软件摘掉）。
+   * 这时退回「立刻拉起」——安装器会自己弹「程序还在运行」，用户点一下也能装，
+   * 总比「点了没反应」强。返回 deferred:false 让日志能区分这两条路径。
+   */
   const err = await shell.openPath(target);
   if (err) return { ok: false, message: err };
-  return { ok: true, file: target };
+  pendingInstall = null;
+  return { ok: true, file: target, deferred: false, message: launched.message || '' };
 }
 
 module.exports = {
@@ -877,6 +950,9 @@ module.exports = {
   downloadDir,
   // 「中断必须让 Promise 落地」的接线（v0.87.1 取消后卡死的根因，单测直接钉）
   wireAbortSettle,
+  // 「先退出再装」的命令构造（v0.88.1，单测钉顺序与转义）
+  buildWaitAndLaunchCommand,
+  launchWhenExited,
   DOWNLOAD_PREFIX,
   ASSET_NAME_RE,
   // v0.73.2：代理探测（单测用；readWindowsProxy 只读注册表，不产生副作用）

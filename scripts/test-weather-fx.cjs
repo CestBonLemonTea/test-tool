@@ -350,12 +350,21 @@ function seeded(seed) {
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'main.js'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'styles.css'), 'utf8');
 
-  check('SkinCard 有密度滑杆（原生 range，不引 antd Slider）', /<input[\s\S]{0,300}?type="range"[\s\S]{0,300}?weatherFxDensity/.test(skinSrc), 'no range input');
+  check('SkinCard 有密度滑杆（原生 range，不引 antd Slider）', /<input[\s\S]{0,320}?type="range"/.test(skinSrc), 'no range input');
   check('没有把 antd Slider 拖进包（rc-slider 实测 +30.7 KB）', !/from 'antd'[\s\S]{0,80}?Slider/.test(skinSrc), 'antd Slider came back');
   check('滑杆范围取 DENSITY 常量（不写死数字）', /min=\{DENSITY\.min\}/.test(skinSrc) && /max=\{DENSITY\.max\}/.test(skinSrc), 'hardcoded range');
   check('过阈值时用红字提示（is-warn，且不禁止滑动）', /is-warn/.test(skinSrc) && !/disabled=\{dense\}/.test(skinSrc), 'warn missing or blocks sliding');
   check('特效关着时滑杆禁用（先开特效才有密度可谈）', /disabled=\{fx === 'none'\}/.test(skinSrc), 'not disabled on none');
   check('滑杆样式用主题色（accent-color: var(--primary)）', /\.skin-density-range\s*\{[^}]*accent-color:\s*var\(--primary\)/.test(cssSrc), 'not themed');
+
+  /* v0.88.1：拖一下弹十几个「已保存」——必须防抖 + 静默。
+     注意只扫**滑杆那一段**：文件里还有「背景特效」下拉的 onChange，它本来就该立刻存。 */
+  const sliderBlock = skinSrc.slice(skinSrc.indexOf('type="range"'), skinSrc.indexOf('type="range"') + 700);
+  check('滑杆拖动时不逐格写库（onChange 直接 saveSettings 是错的）', sliderBlock.length > 0 && !/saveSettings\(/.test(sliderBlock), 'saves on every tick');
+  check('有防抖落库（setTimeout 400）', /setTimeout\([\s\S]{0,200}?400\)/.test(skinSrc), 'no debounce');
+  check('落库是静默的（第二个参数 true，不刷 toast）', /saveRef\.current\(\{\s*weatherFxDensity:\s*draft\s*\},\s*true\)|saveSettings\(\{\s*weatherFxDensity:[^)]*?,\s*true\)/.test(skinSrc), 'not silent');
+  check('松手 / 失焦会立即 flush（最后那个值不能丢）', /onPointerUp=\{flush\}/.test(skinSrc) && /onBlur=\{flush\}/.test(skinSrc), 'no flush');
+  check('用户要求删掉的那句主题色说明已删', !/主题色只改主色/.test(skinSrc), 'old hint remains');
   check('App 把密度传给 WeatherLayer', /density=\{boot && boot\.settings/.test(appSrc), 'not passed');
   check('设置白名单包含 weatherFxDensity（否则存不进去）', /'weatherFxDensity'/.test(settingsIpc), 'not whitelisted');
   check('默认值里有 weatherFxDensity: 100', /weatherFxDensity:\s*100/.test(mainSrc), 'no default');

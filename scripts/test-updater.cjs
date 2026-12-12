@@ -157,6 +157,42 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     check('进度回调受轮次号保护（晚到的进度不许改界面）', (settingsSrc.match(/downloadSeq\.current !== seq/g) || []).length >= 3, 'no seq guard');
   }
 
+  /* ---------- 9. 「先退出，再装」（v0.88.1）----------
+   *
+   * 用户实测：点「退出并安装」之后，安装包自己弹「平台还在运行，请先退出」。
+   * 根因是顺序反了 —— 原来 shell.openPath 立刻拉起安装器，600ms 后才 quit，
+   * NSIS 一启动就找同名进程，找到就拦。
+   *
+   * 现在交给一个等待进程：Wait-Process 盯我们的 pid → Start-Process 拉安装器。
+   * 这两条断言钉的是**顺序与转义**，钉不住「真的等到了」（那要真装一次）。
+   */
+  {
+    const fs = require('fs');
+    const path = require('path');
+    const { buildWaitAndLaunchCommand } = require('../electron/updater.js');
+
+    const cmd = buildWaitAndLaunchCommand(4321, 'C:\\Users\\me\\AppData\\Local\\Temp\\test-tool-update\\test-tool-Setup-1.2.3-x64.exe');
+    check('等待进程用 powershell（-Command 内联，不吃执行策略）', cmd.file === 'powershell.exe' && cmd.args.indexOf('-Command') >= 0, cmd.file);
+    check('命令里有 Wait-Process 且盯着我们的 pid', /Wait-Process -Id 4321/.test(cmd.command), cmd.command);
+    check('命令里先等待、后 Start-Process（顺序不能反）', cmd.command.indexOf('Wait-Process') < cmd.command.indexOf('Start-Process'), cmd.command);
+    check('路径用单引号包住（含空格也不用转义）', cmd.command.indexOf("'C:\\Users\\me\\") >= 0, cmd.command);
+    check('路径里的单引号按 PowerShell 规矩转义成两个', buildWaitAndLaunchCommand(1, "C:\\a'b\\x.exe").command.indexOf("'C:\\a''b\\x.exe'") >= 0, buildWaitAndLaunchCommand(1, "C:\\a'b\\x.exe").command);
+    check('脏 pid 不产出 NaN', /Wait-Process -Id 0/.test(buildWaitAndLaunchCommand(NaN, 'x').command), buildWaitAndLaunchCommand(NaN, 'x').command);
+    check('参数表里带上 -NonInteractive / -WindowStyle Hidden（不闪窗）', cmd.args.indexOf('-NonInteractive') >= 0 && cmd.args.indexOf('Hidden') >= 0, cmd.args);
+
+    const updaterSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'updater.js'), 'utf8');
+    const installBlock = updaterSrc.slice(updaterSrc.indexOf('async function install'), updaterSrc.indexOf('module.exports'));
+    check('install() 走「等待退出后再装」', /launchWhenExited\(target\)/.test(installBlock), 'not deferred');
+    check('install() 返回 deferred 标记（日志能区分两条路径）', /deferred:\s*true/.test(installBlock) && /deferred:\s*false/.test(installBlock), 'no flag');
+    check('兜底仍在：等待进程起不来时还能 openPath', /shell\.openPath\(target\)/.test(installBlock), 'no fallback');
+    check('四道闸一个没少（路径 / 文件名 / 校验记录 / 重新算 sha512）', /isInsideDownloadDir\(target\)/.test(installBlock) && /safeAssetName\(/.test(installBlock) && /UNVERIFIED/.test(installBlock) && /verifyFileSha512\(target, expected\)/.test(installBlock), 'gate removed');
+
+    const miscSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'ipc', 'ipc-misc.js'), 'utf8');
+    const installIpc = miscSrc.slice(miscSrc.indexOf("handle('update:install'"), miscSrc.indexOf("handle('apis:sync'"));
+    check('IPC 在 ok 后置 isQuitting 再 quit（绕过托盘）', /app\.isQuitting = true/.test(installIpc) && /app\.quit\(\)/.test(installIpc), 'no quit');
+    check('退出延时缩短到 150ms（不再等安装器先起）', /150\)/.test(installIpc), 'still 600ms');
+  }
+
   const failed = results.filter((r) => !r.ok);
   console.log('===== 更新模块测试 =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

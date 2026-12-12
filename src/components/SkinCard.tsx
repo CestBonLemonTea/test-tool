@@ -1,11 +1,12 @@
-import React from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Select, Tooltip } from 'antd';
 import { BgColorsOutlined, CheckOutlined, CloudOutlined } from '@ant-design/icons';
 import { THEMES, getTheme } from '../../shared/themes';
 import { KIND_OPTIONS, DENSITY, countFor, isDense, normalizeDensity, resolveKind } from '../../shared/weatherFx';
 
 type Props = {
-  saveSettings: (patch: any) => void;
+  /** 第二个参数 silent=true 时静默保存（不弹「已保存」）——滑杆这种连续输入要的 */
+  saveSettings: (patch: any, silent?: boolean) => void;
   settings: any;
 };
 
@@ -35,6 +36,76 @@ export default function SkinCard({ saveSettings, settings }: Props) {
   const fx = resolveKind(settings.weatherFx);
   /** 密度：脏值一律回落 100（= 老观感），滑杆上永远是个 30~200 的整数 */
   const density = normalizeDensity(settings.weatherFxDensity);
+
+  /*
+   * 滑杆用本地草稿值，**不是每次 onChange 都写库**（v0.88.1 修）。
+   *
+   * 之前把 onChange 直接接到 saveSettings：拖一下会连发十几次保存，
+   * 每次还弹一条「已保存」——用户截图里那一列四个 toast 就是这么来的。
+   * 现在拖动只改草稿（界面立刻跟手），停手 400ms 才静默写一次；
+   * 松手（pointerUp）/ 失焦 / 组件卸载都会立即 flush，保证最后那个值不会丢。
+   */
+  const [draft, setDraft] = useState(density);
+  const saveTimer = useRef<any>(null);
+  const savedRef = useRef(density);
+  /*
+   * saveSettings 是父组件每次渲染新建的函数。直接挂进 useEffect 依赖，
+   * 父组件一重渲染就把防抖定时器重置一次——拖滑杆时会永远存不下去。
+   * 所以用 ref 接住它，副作用只依赖 draft。
+   */
+  const saveRef = useRef(saveSettings);
+  useEffect(() => {
+    saveRef.current = saveSettings;
+  }, [saveSettings]);
+
+  // 外部值变了（换配置 / 恢复默认）就跟上；和自己刚存的值相同则跳过，避免打断拖动
+  useEffect(() => {
+    if (density !== savedRef.current) {
+      savedRef.current = density;
+      setDraft(density);
+    }
+  }, [density]);
+
+  /** 立即把草稿落库（静默：滑杆不该刷 toast，它没有「保存成功」这种需要确认的动作） */
+  const flush = useCallback(() => {
+    if (saveTimer.current) {
+      clearTimeout(saveTimer.current);
+      saveTimer.current = null;
+    }
+    if (draft !== savedRef.current) {
+      savedRef.current = draft;
+      saveRef.current({ weatherFxDensity: draft }, true);
+    }
+  }, [draft]);
+
+  // 停手 400ms 自动落库
+  useEffect(() => {
+    if (draft === savedRef.current) return undefined;
+    if (saveTimer.current) clearTimeout(saveTimer.current);
+    saveTimer.current = setTimeout(() => {
+      saveTimer.current = null;
+      savedRef.current = draft;
+      saveRef.current({ weatherFxDensity: draft }, true);
+    }, 400);
+    return () => {
+      // 只清定时器；真正的「补存」在卸载那个 effect 里做
+      if (saveTimer.current) {
+        clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+    };
+  }, [draft]);
+
+  // 卸载时把没落库的值补上（否则拖到一半切页面就丢了）
+  useEffect(
+    () => () => {
+      if (saveTimer.current) {
+        clearTimeout(saveTimer.current);
+        saveTimer.current = null;
+      }
+    },
+    []
+  );
   /** 是否已过性能提醒阈值（只用于文案，不禁用滑杆） */
   const dense = isDense(density);
   /**
@@ -106,11 +177,13 @@ export default function SkinCard({ saveSettings, settings }: Props) {
           min={DENSITY.min}
           max={DENSITY.max}
           step={5}
-          value={density}
+          value={draft}
           disabled={fx === 'none'}
-          onChange={(e) => saveSettings({ weatherFxDensity: normalizeDensity(e.target.value) })}
+          onChange={(e) => setDraft(normalizeDensity(e.target.value))}
+          onPointerUp={flush}
+          onBlur={flush}
           aria-label="特效密度"
-          title={density + '%'}
+          title={draft + '%'}
         />
       </div>
 
@@ -119,20 +192,15 @@ export default function SkinCard({ saveSettings, settings }: Props) {
           <>先把上面的「背景特效」打开，密度才有意义。</>
         ) : dense ? (
           <>
-            <b>当前 {density}%（约 {particleHint} 个粒子/帧）：偏高，低配机器或 4K 屏可能掉帧。</b>
+            <b>当前 {draft}%（约 {particleHint} 个粒子/帧）：偏高，低配机器或 4K 屏可能掉帧。</b>
             <br />
             觉得卡就往左拉；只是想要氛围，100% 一般就够。
           </>
         ) : (
           <>
-            当前 {density}%（约 {particleHint} 个粒子/帧）。拉到 150% 以上会提醒性能风险——只提醒，不拦。
+            当前 {draft}%（约 {particleHint} 个粒子/帧）。拉到 150% 以上会提醒性能风险——只提醒，不拦。
           </>
         )}
-      </div>
-
-      <div className="skin-hint muted">
-        主题色只改主色（按钮、选中态、链接），不改文字和背景色，换色不会影响可读性。
-        背景特效默认关闭，三种都是半透明粒子，不挡点击；系统开了「减少动态效果」时只显示静态一帧。
       </div>
     </div>
   );

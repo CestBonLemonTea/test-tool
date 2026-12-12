@@ -408,7 +408,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
       title: '安装新版本',
       content: (
         <div style={{ fontSize: 13, lineHeight: 1.8 }}>
-          <div>安装程序会启动，当前程序将自动退出。</div>
+          <div>先退出当前程序，等进程真的结束后，安装程序会自动启动。</div>
           <div style={{ marginTop: 8, color: 'var(--muted)' }}>
             安装时可能弹出 UAC 确认框，点「是」即可。
             <br />
