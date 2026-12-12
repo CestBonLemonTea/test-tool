@@ -13,6 +13,10 @@
  *
  * 删什么：
  *   · 其它版本的 `test-tool-Setup-*` / `test-tool-docs-*` / 其 blockmap
+ *   · **旧打包日志** `pack-*.log`：只留最新一份（排查刚那次打包用）。v0.89.5 起
+ *   · **`win-unpacked/` 目录**（345 MB 左右）：打包中间产物，asar 验证完就没用了。v0.89.5 起
+ *     注意：删了它之后 `verify:asar` 会回退出码 2（无法验证）—— 那是「重新打包后再验」的意思，
+ *     不是失败。想留着就加 `--keep-unpacked`。
  *
  * 版本号来源优先级：
  *   1. `--keep <ver>` 显式指定
@@ -20,11 +24,12 @@
  *   3. `latest.yml` 里的 version
  *
  * 用法：
- *   node scripts/clean-release.cjs            # 真删
- *   node scripts/clean-release.cjs --dry-run  # 只报告，不删
+ *   node scripts/clean-release.cjs                 # 真删
+ *   node scripts/clean-release.cjs --dry-run       # 只报告，不删
+ *   node scripts/clean-release.cjs --keep-unpacked # 保留 win-unpacked（想再跑一次 verify:asar 时）
  *
- * 安全：只动 `release/` 目录里**名字符合产物模式**的文件；
- * 目录、非产物文件、以及白名单里的四类一律不碰。
+ * 安全：只动 `release/` 里的**产物文件**、`pack-*.log`、以及 `win-unpacked/` 这一个目录；
+ * 其它文件、其它目录一律不碰。
  */
 const fs = require('fs');
 const path = require('path');
@@ -96,9 +101,29 @@ function main() {
   const dropList = [];
   const ignored = [];
 
+  // 打包日志：按时间倒序，只留最新一份
+  const logFiles = files
+    .filter((n) => /^pack-.*\.log$/i.test(n))
+    .map((n) => {
+      let at = 0;
+      try {
+        at = fs.statSync(path.join(REL_DIR, n)).mtimeMs;
+      } catch (e) {
+        /* ignore */
+      }
+      return { name: n, at };
+    })
+    .sort((a, b) => b.at - a.at);
+  const keepLog = logFiles.length ? logFiles[0].name : '';
+
   for (const name of files) {
     if (ALWAYS_KEEP.has(name)) {
       keepList.push(name);
+      continue;
+    }
+    if (/^pack-.*\.log$/i.test(name)) {
+      if (name === keepLog) keepList.push(name);
+      else dropList.push({ name, ver: '旧打包日志' });
       continue;
     }
     if (!ARTIFACT_RE.test(name)) {
@@ -114,16 +139,32 @@ function main() {
     else dropList.push({ name, ver });
   }
 
+  /*
+   * win-unpacked：electron-builder 的中间产物（约 345 MB）。
+   * 留着的唯一用途是再跑一次 `verify:asar`；发完版就没必要了。
+   * 但**只认这一个名字**，别的目录一律不碰。
+   */
+  const keepUnpacked = process.argv.indexOf('--keep-unpacked') >= 0;
+  let unpackedDir = '';
+  const unpackedPath = path.join(REL_DIR, 'win-unpacked');
+  try {
+    if (!keepUnpacked && fs.statSync(unpackedPath).isDirectory()) unpackedDir = unpackedPath;
+  } catch (e) {
+    /* 没有就没有 */
+  }
+
   console.log('保留版本：' + keep);
   console.log('');
   console.log('保留：');
   for (const n of keepList) console.log('  · ' + n);
+  if (unpackedDir) console.log('  （win-unpacked/ 会删；想留着跑 verify:asar 就加 --keep-unpacked）');
+  else if (keepUnpacked) console.log('  （--keep-unpacked：win-unpacked/ 保留）');
   if (ignored.length) {
     console.log('');
     console.log('不认识、不动：');
     for (const n of ignored) console.log('  ? ' + n);
   }
-  if (!dropList.length) {
+  if (!dropList.length && !unpackedDir) {
     console.log('');
     console.log('没有旧产物需要清理。');
     return 0;
@@ -149,8 +190,41 @@ function main() {
         continue;
       }
     }
-    console.log('  - v' + ver + '  ' + name + '  ' + (size / 1024 / 1024).toFixed(1) + ' MB');
+    console.log('  - ' + (ver.charAt(0) === 'v' ? ver : (ver === '旧打包日志' ? '' : 'v' + ver)) + '  ' + name + '  ' + (size / 1024 / 1024).toFixed(1) + ' MB');
   }
+
+  /* win-unpacked：递归算一下体积再删（它是目录，上面那套按文件大小的口径管不到） */
+  if (unpackedDir) {
+    let dirBytes = 0;
+    try {
+      const walk = (d) => {
+        for (const e of fs.readdirSync(d, { withFileTypes: true })) {
+          const full = path.join(d, e.name);
+          if (e.isDirectory()) walk(full);
+          else {
+            try {
+              dirBytes += fs.statSync(full).size;
+            } catch (err) {
+              /* ignore */
+            }
+          }
+        }
+      };
+      walk(unpackedDir);
+    } catch (e) {
+      /* ignore */
+    }
+    bytes += dirBytes;
+    if (!dryRun) {
+      try {
+        fs.rmSync(unpackedDir, { recursive: true, force: true });
+      } catch (e) {
+        console.error('  删除失败 win-unpacked/：' + String((e && e.message) || e));
+      }
+    }
+    console.log('  - win-unpacked/（打包中间产物）  ' + (dirBytes / 1024 / 1024).toFixed(1) + ' MB');
+  }
+
   console.log('');
   console.log((dryRun ? '将释放 ' : '已释放 ') + (bytes / 1024 / 1024).toFixed(1) + ' MB');
   return 0;
