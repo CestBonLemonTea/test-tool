@@ -686,13 +686,24 @@ body {
   min-width: 0;
 }
 
-/* 折叠档：整条 36px，工具区隐藏，标题回小一号 */
+/*
+ * 折叠档：整条 36px，工具区隐藏。
+ *
+ * 字号**不再单独缩小**（v0.89.2）：原先折叠后标题回落到 --fs-md(15px)，而右侧的
+ * 「N 条」和描述还是 --fs-sm(12.5px)，两个字号挤在一行几乎一样大，
+ * 看起来像是「标题没生效」。现在折叠态保留标题原字号，把计数和描述一起收掉 ——
+ * 只剩一行标题，本来也是折叠想要的效果。
+ */
 .pg--folded .pg-head {
   flex-basis: var(--pg-strip-h-folded);
 }
 
-.pg--folded .pg-title {
-  font-size: var(--fs-md);
+.pg--folded .pg-desc {
+  display: none;
+}
+
+.pg--folded .pg-count {
+  display: none;
 }
 
 .pg--folded .pg-bar {
@@ -6299,9 +6310,47 @@ body {
   min-width: 320px;
   display: flex;
   flex-direction: column;
-  border-left: 1px solid var(--line);
+  /*
+   * 和左边列表用同一套卡片语言（v0.89.2）。
+   *
+   * 以前这里是「贴边 + 一条 border-left + 直角」：全屏时因为左右都很宽看不出来，
+   * 小屏分栏时左边是圆角卡片、右边是一块直边板子，两块材料不一样，看着割裂。
+   * 现在右栏补上圆角 + 整圈淡边，并用 align-self: stretch 跟左边等高
+   * （外层 .collection-body 是 align-items: flex-start，不拉伸的话右栏只有内容那么高，
+   *  上边对齐、下边悬空，看着还是两张不一样的卡）。
+   * 间距交给外层的 gap，这里**不再加 margin**，否则就是双倍留白。
+   */
+  align-self: stretch;
+  border: 1px solid var(--line-card);
+  border-radius: var(--radius-card);
   background: var(--panel);
   overflow: hidden;
+}
+
+/* 详情内容切换时的过渡（v0.89.2）：换一条记录不该「啪」地闪一下换掉 */
+.collection-detail-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  animation: detail-in 0.18s ease both;
+}
+
+@keyframes detail-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .collection-detail-body {
+    animation: none;
+  }
 }
 
 /* 窄窗口下详情不能把列表挤没：让详情先收窄 */

@@ -313,6 +313,43 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check(`灰主题选中项文字压 soft 仍 ≥4.5（实际 ${fmt(textRatio)}）`, textRatio >= AA, gray && gray.soft);
 }
 
+/* ---------- 11.5 折叠态字号一致 / 分栏右栏也是卡片 / 详情切换有过渡（v0.89.2） ---------- */
+
+/*
+ * 这三条都是用户实拍发现的：
+ *   1. 折叠后标题缩到 15px，而「N 条」和描述还是 12.5px，两个字号挤一行像「标题没生效」；
+ *   2. 小屏分栏时左边是圆角卡片、右边是直边板子，两块材料不一样 → 割裂；
+ *   3. 换一条记录时详情「啪」地整块换掉，没有过渡。
+ */
+{
+  const folded = ruleBody('.pg--folded .pg-title') || '';
+  check('折叠态不再单独缩小标题（否则和 12.5px 的计数撞在一起）', folded === '' || !/font-size/.test(folded), folded || '(无规则)');
+  const foldedDesc = ruleBody('.pg--folded .pg-desc') || '';
+  const foldedCount = ruleBody('.pg--folded .pg-count') || '';
+  check('折叠态把描述收掉', /display:\s*none/.test(foldedDesc), foldedDesc);
+  check('折叠态把「N 条」收掉', /display:\s*none/.test(foldedCount), foldedCount);
+
+  const detailCard = /\.collection-detail\s*\{[^}]*border-radius:\s*var\(--radius-card\)[^}]*\}/.test(cssCode);
+  check('分栏右栏是圆角卡片（和左边同一套材料）', detailCard, 'no radius on .collection-detail');
+  check(
+    '分栏右栏有整圈淡边（不再只有一条 border-left）',
+    /\.collection-detail\s*\{[^}]*border:\s*1px\s+solid\s+var\(--line-card\)/.test(cssCode) &&
+      !/\.collection-detail\s*\{[^}]*border-left:\s*1px/.test(cssCode),
+    'border-left came back'
+  );
+  check('分栏右栏和左列表等高（否则上齐下悬空，还是两张不一样的卡）', /\.collection-detail\s*\{[^}]*align-self:\s*stretch/.test(cssCode), 'no stretch');
+  check('分栏右栏不再自己加左边距（外层 .collection-body 已有 gap，加了就是双倍）', !/\.collection-detail\s*\{[^}]*margin-left/.test(cssCode), 'double gap');
+
+  const body = ruleBody('.collection-detail-body') || '';
+  check('详情容器挂了入场动画', /animation:\s*detail-in/.test(body), body);
+  check('有 detail-in 关键帧', /@keyframes\s+detail-in/.test(cssCode), 'no keyframes');
+  check('减少动态效果时取消动画', /prefers-reduced-motion[\s\S]{0,120}?\.collection-detail-body\s*\{[^}]*animation:\s*none/.test(cssCode), 'no reduced-motion');
+
+  const collectionSrc = read('src', 'components', 'CollectionPage.tsx');
+  check('详情按记录 id 作 key（换记录才重放动画）', /className="collection-detail-body"\s+key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no key');
+  check('空态也有 key（空 → 有记录时同样走动画）', /'empty'/.test(collectionSrc), 'no empty key');
+}
+
 /* PageShell：折叠状态只在组件内存里，不落库 */
 const shellSrc = read('src', 'components', 'shell', 'PageShell.tsx');
 check('PageShell 用 useState 存折叠（默认展开 = useState(false)）', /useState\(false\)/.test(shellSrc), 'not in component state');

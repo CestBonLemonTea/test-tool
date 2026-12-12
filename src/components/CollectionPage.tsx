@@ -2143,6 +2143,12 @@ export default function CollectionPage({
    */
   const detailPanel = split ? (
     <div className="collection-detail">
+      {/*
+        key 换掉就重挂载，CSS 那条 detail-in 动画才会重放（v0.89.2）。
+        不加 key 的话 React 复用同一棵子树，换记录时内容「啪」地换掉、没有任何过渡。
+        用 id 而不是索引：同一条记录重渲染不该重放动画。
+      */}
+      <div className="collection-detail-body" key={detail ? detail.id : 'empty'}>
       {detail ? (
         <RecordDetail
           {...detailProps}
@@ -2168,6 +2174,7 @@ export default function CollectionPage({
           <div className="muted">点一行只换右边内容，不用再点开抽屉</div>
         </div>
       )}
+      </div>
     </div>
   ) : null;
 
