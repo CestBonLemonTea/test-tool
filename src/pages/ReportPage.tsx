@@ -1074,7 +1074,22 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
           {view === 'clusters' ? (
             <div className="report-clusters">
               {!clusters.length ? (
+                <>{/* 好消息：报告没有失败，用绿框 */}
                 <Alert type="success" showIcon message="没有失败用例" />
+                {/*
+                 * v1.0.3：AI 那条**单独说**，不塞进绿框。
+                 *
+                 * 原来把「所以没有可加注脚的地方」写进 success Alert 的 description，
+                 * 语义混在同一个框里：绿框在报好消息，附言却在讲某个功能用不了。
+                 * 参照 AllureArchive 的做法（不能归档时单独 toast 说清原因，
+                 * 注释原话「只给一个灰按钮，用户会以为是软件坏了」）——
+                 * 不可用说明应当独立成句，用中性样式。
+                 */}
+                <div className="ai-cluster-no-note">
+                  <span className="ai-cluster-no-note-tag">AI 加注脚</span>
+                  没有失败聚类，所以这里没有「让模型加注脚」。跑出失败用例后重新导入报告即可。
+                </div>
+              </>
               ) : (
                 clusters.map((c, i) => (
                   <div className="cluster-card" key={i}>
@@ -1124,11 +1139,7 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
               */}
               {noteInputs.length ? (
                 <AiClusterNotesPanel clusters={noteInputs} reportName={shortDir(dir)} onNotes={setAiNotes} />
-              ) : (
-                <div className="ai-cluster-empty-hint">
-                  这份报告没有失败聚类，所以没有可加注脚的地方。拿到失败用例的报告后，这里会出现「让模型加注脚」。
-                </div>
-              )}
+              ) : null}
             </div>
           ) : null}
 

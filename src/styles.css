@@ -5877,16 +5877,36 @@ body {
 .pe-hint-key-ai     { color: var(--ai, #7c3aed); }
 
 
-/* v1.0.2：报告页「没有失败聚类」时的一句说明（原来这里什么都没有） */
-.ai-cluster-empty-hint {
-  padding: 10px 12px;
+
+
+
+/* v1.0.3：报告页「没有失败聚类 → AI 加注脚用不了」的中性说明
+ * 刻意不用 Alert 绿框：绿框在说「没有失败」这个好消息，
+ * 而这条是在讲「某个功能暂时用不了」，两件事不该共用一个框。
+ * 样式对齐 .ai-unavail（虚线 + 极浅底），一眼看出是「说明」而不是「警告」。
+ */
+.ai-cluster-no-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
   margin-top: 8px;
+  padding: 8px 10px;
   border-radius: var(--radius-sm, 6px);
   border: 1px dashed var(--border, #e3e6ef);
   background: var(--bg-soft, #f7f8fb);
-  color: var(--text-3, #9aa0ad);
+  color: var(--text-2, #6b7280);
   font-size: var(--fs-xs, 12px);
   line-height: 1.6;
+}
+.ai-cluster-no-note-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg, #fff);
+  border: 1px solid var(--border, #e3e6ef);
+  color: var(--text-2, #6b7280);
+  font-weight: 600;
+  white-space: nowrap;
 }
 
 /* ============================================================================
