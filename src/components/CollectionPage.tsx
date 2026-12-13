@@ -19,7 +19,6 @@ import {
   FileTextOutlined,
   SettingOutlined,
   CodeOutlined,
-  InboxOutlined,
   DownOutlined,
   UpOutlined
 } from '@ant-design/icons';
@@ -2300,6 +2299,21 @@ React.useEffect(() => {
     onLogRun: (rec: any) => onLogRun && onLogRun(rec),
     onOpenCase,
     onNavigate,
+    /**
+     * 报告摘要插槽：详情（窗口/抽屉）字段区后面内嵌「过几挂几 / 挂在哪」。
+     * 原来只在分栏右栏挂（inline 路径），现在详情进了窗口，就跟着 detailProps 一起走，
+     * 两条路径（split 的窗口、其它集合的抽屉）共用同一份插槽。
+     * compact 只在「窄栏」时传 —— 窗口是宽版，报告摘要按完整表渲染，不传 compact。
+     */
+    extraBody:
+      conf.reportSummary && detail ? (
+        <RunReportSummary
+          record={detail}
+          conf={conf}
+          onArchive={() => setReportOpen(true)}
+          onGoReport={onNavigate ? () => onNavigate({ type: 'tool', key: 'report' }) : undefined}
+        />
+      ) : null,
     extraActions:
       capabilitiesOf(conf).flowDetail && detail ? (
         <Space size={4} align="center">
@@ -2333,46 +2347,18 @@ React.useEffect(() => {
   };
 
   /**
-   * 分栏右侧：有选中就常驻详情，没选中给空态。
-   * 详情里再内嵌一块报告摘要（conf.reportSummary 决定要不要），
-   * 这样「这条执行过了几条、挂在哪」不用跳到报告分析页再找一遍目录。
+   * v1.1.0：详情从「右侧常驻侧栏」换成「居中窗口」。
+   *
+   * 原来 split 集合在右栏常驻一块 inline 详情（点一行只换右边内容），
+   * 340px 的窄栏装不下压测指标表、报告摘要这类宽内容，字段也只能一条条平铺。
+   * 现在详情走窗口模式（RecordDetail 的 window 壳，复用 RecordForm 的 Modal 语言），
+   * 右栏只剩筛选卡一张 —— 详情这个「查看动作」的承载从侧栏移到了窗口，
+   * 列表和筛选的既有行为一行不改。
    */
-  const detailPanel = split ? (
-    <div className="collection-detail">
-      {/*
-        key 换掉就重挂载，CSS 那条 detail-in 动画才会重放（v0.89.2）。
-        不加 key 的话 React 复用同一棵子树，换记录时内容「啪」地换掉、没有任何过渡。
-        用 id 而不是索引：同一条记录重渲染不该重放动画。
-      */}
-      <div className="collection-detail-body" key={detail ? detail.id : 'empty'}>
-      {detail ? (
-        <RecordDetail
-          {...detailProps}
-          inline
-          extraBody={
-            conf.reportSummary ? (
-              <RunReportSummary
-                record={detail}
-                conf={conf}
-                /* 这块只出现在分栏右栏（420px），压测表按窄栏收列；抽屉那条路不带 extraBody */
-                compact
-                // 「选择报告目录」就是页头那个导入压测报告的入口：全集合只有它会真的去选目录
-                onArchive={() => setReportOpen(true)}
-                onGoReport={onNavigate ? () => onNavigate({ type: 'tool', key: 'report' }) : undefined}
-              />
-            ) : null
-          }
-        />
-      ) : (
-        <div className="collection-detail-empty">
-          <InboxOutlined className="collection-detail-empty-icon" />
-          <div className="collection-detail-empty-title">左侧选一条记录</div>
-          <div className="muted">点一行只换右边内容，不用再点开抽屉</div>
-        </div>
-      )}
-      </div>
-    </div>
-  ) : null;
+  /**
+   * 分栏右侧：只剩筛选卡（详情已移到窗口，不再常驻这里）。
+   * 保留「筛选在右栏、通栏筛选条二选一」的布局开关，与详情形态解耦。
+   */
 
   /**
    * 筛选卡（v0.91.0，右栏下半）。
@@ -2479,7 +2465,6 @@ React.useEffect(() => {
    */
   const sideRail = split ? (
     <aside className="collection-rail">
-      {detailPanel}
       {collectionFilter}
     </aside>
   ) : null;
@@ -2628,17 +2613,15 @@ React.useEffect(() => {
           <span>上次同步 {lastSyncAt ? clockText(lastSyncAt) : '—'}</span>
           <span className="pg-status-spacer" />
           <span className="pg-status-keys">
-            {/* 分栏下 Esc 是「清空右栏」，不是「关抽屉」：文案跟着 split 走，别让快捷键说明骗人 */}
-            Ctrl+N 新增 · / 搜索 · {split ? 'Esc 清空右侧详情' : 'Esc 关闭详情'}
+            Ctrl+N 新增 · / 搜索 · Esc 关闭详情
           </span>
         </>
       }
     >
       {/*
-        两栏：左边表格，右边一列（详情在上、筛选在下）。
-        v0.91.0 之前这里是「左栅标签栏 + 表格 + 右栏详情」三栏，标签占掉 176px，
-        而它表达的能力（按标签筛）在右栏筛选卡里一模一样 —— 删掉左边那张卡，
-        把宽度还给表格。
+        两栏：左边表格，右边一列筛选卡（split 集合）。
+        v1.1.0 起详情从右栏移到居中窗口，右栏只剩筛选卡；
+        非 split 集合的筛选是表格上方一条通栏折叠条（见 filterBar）。
       */}
       <div className={'collection-body' + (split ? ' collection-body--split' : ' collection-body--rail')}>
         <div className="collection-main">
@@ -2852,17 +2835,17 @@ React.useEffect(() => {
             })}
           />
         </div>
-        {/* 右栏：详情在上、筛选在下（v0.91.0，原来是「左栅标签栏 + 右栏详情」） */}
+        {/* 右栏：只剩筛选卡（v1.1.0 起详情移到居中窗口，不再常驻这里） */}
         {sideRail}
       </div>
       </PageShell>
 
       {/*
-        非分栏集合的详情还是抽屉（老样子，一行没改行为）。
-        分栏集合的详情已经常驻在右侧，这里不能再挂一个 —— 两处盯着同一条记录，
-        会出现「右边点开了、左边抽屉又弹一次」的荒诞场景。
+        v1.1.0：所有集合的「点行查看详情」统一为**居中窗口**（window 模式），
+        抽屉（Drawer）外壳代码仍保留但不再触发。
+        两条路径都走同一个 RecordDetail，detailProps 里那份 extraBody（报告摘要）也跟着窗口走。
       */}
-      {split ? null : <RecordDetail {...detailProps} />}
+      <RecordDetail {...detailProps} window />
 
       <RecordForm
         // key 用「记录 id + 打开次数」：每次打开都强制重挂载，

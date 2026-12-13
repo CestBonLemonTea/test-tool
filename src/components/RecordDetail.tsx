@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { capabilitiesOf } from '../features/collections/capabilities';
-import { Drawer, Button, Tag, Space, Popconfirm, Select, Tooltip } from 'antd';
+import { Drawer, Modal, Button, Tag, Space, Popconfirm, Select, Tooltip } from 'antd';
 import {
   CopyOutlined,
   EditOutlined,
@@ -389,6 +389,16 @@ type Props = {
    */
   inline?: boolean;
   /**
+   * 窗口模式（v1.1.0）：把「查看列表详情」从侧边栏换成居中的窗口（Modal），
+   * 复用新建/编辑窗口（RecordForm 的 Modal）同一套外壳语言。
+   *
+   * 和 drawer / inline 三选一（优先级 window > inline > drawer），
+   * 内容仍是同一份字段渲染，只是外面那层壳、以及字段的**分区排版**不同。
+   * 为什么不是干脆删掉侧栏、让 split 集合也走抽屉：抽屉 560px 太窄，
+   * 压测指标表 / 报告摘要放不下；窗口可以到 lg/xl 宽，分区后信息层级更清楚。
+   */
+  window?: boolean;
+  /**
    * 插在字段区下面的自定义内容（分栏时「测试执行」用它塞报告摘要）。
    * 做成插槽而不是在详情里认 runs：详情组件不该知道哪个集合长什么样。
    */
@@ -407,6 +417,7 @@ export default function RecordDetail({
   onOpenCase,
   onNavigate,
   inline,
+  window: windowMode,
   extraBody
 }: Props) {
   const [showSecret, setShowSecret] = useState<Record<string, boolean>>({});
@@ -1237,6 +1248,113 @@ export default function RecordDetail({
   */
   const verdict = verdictOf(data);
 
+  /**
+   * 渲染一个字段的整行（左标签右值 / 元素表 / 指标表）。
+   *
+   * 从原来的 `.map` 回调里原样抽出来 —— 窗口模式要按**分区**重排字段，
+   * 抽屉 / 分栏模式要按原顺序平铺，两份都调这一个函数，不会出现「改了一处漏一处」。
+   * 特殊分支（断言建议挂 respExample 下面、上线结论 Tag 挂 conclusion 上面）也一起带上。
+   */
+  const renderFieldRow = (f: any): React.ReactNode => {
+    // 元素定位器自己撑满整行（3 列表格塞进 74px 标签右边会挤成一条），其余的照常左标签右值
+    const row =
+      f.type === 'elements' ? (
+        renderElements(f, data[f.key])
+      ) : (
+        <div className="field-row" key={f.key}>
+          <div className="field-label">{f.label}</div>
+          <div className="field-value">{renderValue(f)}</div>
+        </div>
+      );
+    /*
+      断言建议（阶段 3）挂在「响应示例」这一行**正下面**（v0.86.0）。
+      面板自己判「AI 配没配」（canCall 为假整块消失），这里不重复判一次。
+    */
+    if (f.key === 'respExample' && isApis) {
+      return (
+        <React.Fragment key={'assert-after-' + f.key}>
+          {row}
+          <AiAssertionPanel collection="apis" recordId={recordId} recordTitle={record.title} />
+        </React.Fragment>
+      );
+    }
+    /*
+      三态 Tag 挂在「结论」这一行**上面**：结论是散记，能不能发是硬判断，挨着读才顺。
+      verdict 为 null（未判定）时原样返回，不插空行。
+    */
+    if (f.key !== 'conclusion' || !verdict) return row;
+    return (
+      <React.Fragment key={'verdict-before-' + f.key}>
+        <div className="field-row" key="verdict">
+          <div className="field-label">上线结论</div>
+          <div className="field-value">
+            <Tag color={verdict.tone}>{verdict.label}</Tag>
+          </div>
+        </div>
+        {row}
+      </React.Fragment>
+    );
+  };
+
+  /**
+   * 详情里真正要显示的那批字段（三过滤：hideInDetail / onlyFor / hideEmpty）。
+   * 平铺模式和分区模式共用这一份过滤口径，避免两处各判一次。
+   */
+  const visibleDetailFields = useMemo(
+    () =>
+      conf.fields
+        .filter((f: any) => !f.hideInDetail)
+        .filter((f: any) => matchOnlyFor(f, data.kind))
+        .filter((f: any) => {
+          if (f.type === 'metrics') return true;
+          return !(f.hideEmpty && (data[f.key] === undefined || data[f.key] === null || data[f.key] === ''));
+        }),
+    [conf, data]
+  );
+
+  /**
+   * 窗口模式的分区定义。
+   *
+   * 优先读集合配置 `conf.detailSections`（形如 [{ title, keys }]）——
+   * 分区是「这个集合长什么样」的一部分，跟字段定义放一起最合适。
+   * 没配就用一个兜底：单分区、标题为空（退化成原来的平铺观感，只是带一层容器）。
+   *
+   * 没被任何分区点名、又确实要显示的字段，归进最后一个「其它」分区，保证不丢字段。
+   */
+  const detailSections = useMemo(() => {
+    const configured: { title: string; keys: string[] }[] = Array.isArray(conf.detailSections)
+      ? conf.detailSections
+      : [];
+    if (!configured.length) return [{ title: '', keys: visibleDetailFields.map((f: any) => f.key) }];
+
+    const assigned = new Set<string>();
+    const sections = configured.map((s: any) => {
+      const keys: string[] = Array.isArray(s.keys) ? s.keys.filter((k: any) => typeof k === 'string') : [];
+      keys.forEach((k) => assigned.add(k));
+      return { title: String(s.title || ''), keys };
+    });
+    // 兜底：还有没被分区的可见字段（未来集合加了字段、忘了写进分区）也照常显示
+    const rest = visibleDetailFields.map((f: any) => f.key).filter((k) => !assigned.has(k));
+    if (rest.length) sections.push({ title: '其它', keys: rest });
+    return sections.filter((s) => s.keys.length);
+  }, [conf, visibleDetailFields]);
+
+  /** 一个分区里的字段行（按该分区声明的 key 顺序，保留集合里原有的字段顺序） */
+  const renderSection = (section: { title: string; keys: string[] }) => {
+    const fieldByKey = new Map(visibleDetailFields.map((f: any) => [f.key, f] as [string, any]));
+    const rows = section.keys
+      .map((k) => fieldByKey.get(k))
+      .filter((f): f is any => !!f)
+      .map((f) => renderFieldRow(f));
+    if (!rows.length) return null;
+    return (
+      <section className="detail-section" key={section.title || '__default'}>
+        {section.title ? <div className="detail-section-title">{section.title}</div> : null}
+        {rows}
+      </section>
+    );
+  };
+
   /*
     头部标题：标题 + 徽标 + 标签，和右边那排动作挤在同一行里。
     之所以给标题 minWidth:0 + 省略号：动作多的时候（流程模板还带一句灰字说明），
@@ -1286,16 +1404,40 @@ export default function RecordDetail({
 
   /**
    * 外框：默认还是抽屉（其它集合的老样子，一行都没动）；
-   * inline = 分栏布局右侧的常驻面板。
+   * inline = 分栏布局右侧的常驻面板；window = 居中的窗口（Modal）。
    *
    * 订正（v0.80）：这里原来写着「Esc / 点空白那套行为自然不存在」，是错的 ——
    * 分栏下面板自己虽然不监听键盘，但页面级 keydown 仍然把 Esc 接走了，
    * 只是语义变成了「清空右栏」（不是关抽屉）。别的地方读这段注释时不要再以为
    * 分栏里按 Esc 没反应。
-   * 内容只写一份，两种壳共用 —— 否则分栏那份迟早跟抽屉那份漂移。
+   * 内容只写一份，三种壳共用 —— 否则窗口那份迟早跟抽屉/分栏那份漂移。
    */
   const shell = (children: React.ReactNode) =>
-    inline ? (
+    windowMode ? (
+      /*
+       * 窗口模式（v1.1.0）：复用 RecordForm 的 Modal 外壳语言（同款 title / 无 footer）。
+       * 关闭走 onClose 一样要收掉校验会话（bugB 的同一份 stopVerify）。
+       * 不用 footer：动作（编辑 / 删除 / 复制 / 打开）已经在头部和内容区排好了，
+       * 底部再放一排按钮等于「关闭」这一件事出现两处，反而让人不知道该点哪个。
+       */
+      <Modal
+        open={!!record}
+        onCancel={() => {
+          stopVerify();
+          onClose();
+        }}
+        footer={null}
+        width={840}
+        className="record-detail-modal"
+        title={headTitle}
+        destroyOnClose
+      >
+        <div className="record-detail-window">
+          <div className="record-detail-window-toolbar">{headExtra}</div>
+          <div className="record-detail-window-body">{children}</div>
+        </div>
+      </Modal>
+    ) : inline ? (
       <div className="detail-inline">
         <div className="detail-inline-head">
           {headTitle}
@@ -1386,73 +1528,34 @@ export default function RecordDetail({
         </Space.Compact>
       </div>
 
-      {conf.fields
-        .filter((f: any) => !f.hideInDetail)
-        .filter((f: any) => matchOnlyFor(f, data.kind))
-        .filter((f: any) => {
-          // 虚拟字段（metrics / vars 等）不存数据，不能按 data[f.key] 判空
-          if (f.type === 'metrics') return true;
-          return !(f.hideEmpty && (data[f.key] === undefined || data[f.key] === null || data[f.key] === ''));
-        })
-        .map((f: any) => {
-          // 元素定位器自己撑满整行（3 列表格塞进 74px 标签右边会挤成一条），其余的照常左标签右值
-          const row =
-            f.type === 'elements' ? (
-              renderElements(f, data[f.key])
-            ) : (
-              <div className="field-row" key={f.key}>
-                <div className="field-label">{f.label}</div>
-                <div className="field-value">{renderValue(f)}</div>
+      {windowMode ? (
+        /*
+          窗口模式：字段按分区重排，信息层级更清楚（基本信息 / 执行指标 / 结论…）。
+          分区定义见上面 detailSections；「更新于」单独收进一个元信息区，
+          不跟业务字段混在一起。
+        */
+        <>
+          {detailSections.map(renderSection)}
+          <div className="detail-section detail-section--meta">
+            <div className="field-row">
+              <div className="field-label">更新于</div>
+              <div className="field-value muted" style={{ fontSize: 12.5 }}>
+                {fmtTime(record.updated_at, true)}
               </div>
-            );
-          /*
-            断言建议（阶段 3）挂在「响应示例」这一行**正下面**（v0.86.0）。
-
-            为什么选这一处而不是页头右上角：这个按钮要用户看着响应体点 ——
-            他得先确认「这条响应里确实有我关心的字段」，再让模型提候选。
-            放到页头，等于让他先相信一份自己还没看过的东西。
-
-            为什么选 respExample 而不是 respSchema：响应示例才是「真实响应」，
-            Schema 只在没有示例时由主进程兜底（那时通道会自己用 schema 说明）。
-            这一行不吃 hideEmpty（collections 里没标），所以没有响应时它也在，
-            面板照常挂载 —— 「没有响应体」这件事正是它要说的（no-response）。
-
-            面板自己判「AI 配没配」（canCall 为假整块消失），这里不重复判一次；
-            它落在下面那个 ErrorBoundary 内，炸了也只是这一块降级，不影响字段区。
-          */
-          if (f.key === 'respExample' && isApis) {
-            return (
-              <React.Fragment key={'assert-after-' + f.key}>
-                {row}
-                <AiAssertionPanel collection="apis" recordId={recordId} recordTitle={record.title} />
-              </React.Fragment>
-            );
-          }
-          /*
-            三态 Tag 挂在「结论」这一行**上面**：结论是散记，能不能发是硬判断，
-            挨着读才顺。代价只是这一处多一个分支，字段区其它逻辑一行没动。
-            verdict 为 null（未判定）时原样返回，不插空行。
-          */
-          if (f.key !== 'conclusion' || !verdict) return row;
-          return (
-            <React.Fragment key={'verdict-before-' + f.key}>
-              <div className="field-row" key="verdict">
-                <div className="field-label">上线结论</div>
-                <div className="field-value">
-                  <Tag color={verdict.tone}>{verdict.label}</Tag>
-                </div>
-              </div>
-              {row}
-            </React.Fragment>
-          );
-        })}
-
-      <div className="field-row">
-        <div className="field-label">更新于</div>
-        <div className="field-value muted" style={{ fontSize: 12.5 }}>
-          {fmtTime(record.updated_at, true)}
-        </div>
-      </div>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
+          {visibleDetailFields.map((f: any) => renderFieldRow(f))}
+          <div className="field-row">
+            <div className="field-label">更新于</div>
+            <div className="field-value muted" style={{ fontSize: 12.5 }}>
+              {fmtTime(record.updated_at, true)}
+            </div>
+          </div>
+        </>
+      )}
 
       {/* 集合页自带的东西（测试执行 = 报告摘要）插在字段后面，字段区的通用逻辑不动 */}
       {extraBody || null}

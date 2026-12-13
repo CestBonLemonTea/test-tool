@@ -468,9 +468,21 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check('减少动态效果时保留淡入（不是彻底不动）', /prefers-reduced-motion[\s\S]{0,160}?animation:\s*detail-fade/.test(cssCode), 'reduced-motion kills all motion');
   check('有 detail-fade 关键帧（只动透明度）', /@keyframes\s+detail-fade/.test(cssCode), 'no fade keyframes');
 
-  const collectionSrc = read('src', 'components', 'CollectionPage.tsx');  check('详情按记录 id 作 key（换记录才重放动画）', /className="collection-detail-body"\s+key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no key');
-  /* v0.91.8：原来只要文件里任意一处出现 'empty' 就绿 —— 改绑完整表达式 */
-  check('空态也有 key（绑完整表达式，不是随便一个 empty 就算）', /key=\{detail \? detail\.id : 'empty'\}/.test(collectionSrc), 'no empty key');
+  const collectionSrc = read('src', 'components', 'CollectionPage.tsx');
+  const detailSrc = read('src', 'components', 'RecordDetail.tsx');
+  /*
+   * v1.1.0：详情从「右侧抽屉」改成「居中窗口」。
+   *
+   * 原来靠 `key={detail.id}` 强制重挂载来重放淡入动画；
+   * 现在 Modal 用 `destroyOnClose` —— 关闭即销毁、下次打开重建，天然重放。
+   * 断言改成验新机制（保留「换记录才重放」这个原本的意图）。
+   */
+  check('详情窗口关闭即销毁（换记录才重放动画）', /destroyOnClose/.test(detailSrc), 'no destroyOnClose');
+  /*
+   * v1.1.0：空态不再需要单独的 key（窗口关闭即销毁，不存在「空态残留」）。
+   * 改成验旧类名已彻底退场，防止两套实现并存。
+   */
+  check('详情不再依赖 collection-detail-body 旧类名', !/collection-detail-body/.test(collectionSrc), 'stale class');
 }
 
 /* PageShell：折叠状态只在组件内存里，不落库 */

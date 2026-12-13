@@ -274,6 +274,19 @@ const COLLECTIONS = [
      */
     layout: 'split',
     /**
+     * 详情窗口的分区（v1.1.0）：把「查看详情」从侧边栏换成居中窗口后，
+     * 字段不再一条条平铺，而是按语义归组、给标题，扫读更顺。
+     *
+     * 顺序即展示顺序；没被点名、又确实要显示的字段（未来加了字段忘了配）
+     * 会归进末尾的「其它」分区兜底，不丢字段。
+     * 「更新于」由 RecordDetail 单独收进元信息区，这里不用列。
+     */
+    detailSections: [
+      { title: '基本信息', keys: ['name', 'kind', 'result', 'ranAt', 'apiRef', 'env', 'scene', 'report'] },
+      { title: '执行指标', keys: ['perfMetrics'] },
+      { title: '结论', keys: ['reportDir', 'conditions', 'conclusion', 'sharePolicy'] }
+    ],
+    /**
      * 顶部聚合条：'runs' = 近 7 天次数 / 功能通过率 / 采样错误率 / 功能失败最多 /
      * 压测错误最多 / 最慢 P95。
      * 注意（v0.80 修）：功能（条用例）和压测（个采样）是两套量纲，分两组显示、绝不跨组相加

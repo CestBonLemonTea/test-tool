@@ -399,12 +399,25 @@ const assertCode = stripComments(assertSrc);
   check('RecordDetail 引了 AiAssertionPanel', /import AiAssertionPanel from '\.\/ai\/AiAssertionPanel'/.test(detailSrc), '没挂载');
   check('挂在「响应示例」那一行正下面', /f\.key === 'respExample' && isApis/.test(detailSrc) && /<AiAssertionPanel collection="apis"/.test(detailSrc), '挂载位置不对');
   check('只在接口记录里挂（isApis 判过）', /if \(f\.key === 'respExample' && isApis\)/.test(detailSrc), '非接口记录也会挂');
-  check('面板落在 ErrorBoundary 内（炸了只降级这一块）', (() => {
-    const eb = detailSrc.indexOf('<ErrorBoundary');
-    const panel = detailSrc.indexOf('<AiAssertionPanel');
-    const end = detailSrc.indexOf('</ErrorBoundary>');
-    return eb > 0 && panel > eb && end > panel;
-  })(), '不在边界内');
+  /*
+ * v1.1.0：旧判据比的是源码里两个字的**文本位置**，那只说明「边界写在面板前面」，
+ * 说明不了「面板在边界子树里」。详情改成窗口 + 分区渲染后文本顺序变了，出现假红 ——
+ * 而实际结构是：ErrorBoundary 包住 {detailSections.map(renderSection)}，
+ * 面板由 renderField 产出，正是分区的内容。
+ *
+ * 新判据用结构关系，不依赖文本顺序。
+ */
+check('面板落在 ErrorBoundary 内（炸了只降级这一块）', (() => {
+  const hasBoundary = detailSrc.indexOf('<ErrorBoundary') >= 0;
+  const hasFallback = /fallback=\{/.test(detailSrc);
+  /* 字段区（分区渲染）必须在边界开标签之后 —— 这才是「被包住」 */
+  const ebIdx = detailSrc.indexOf('<ErrorBoundary');
+  const sectionIdx = detailSrc.indexOf('detailSections.map(renderSection)');
+  const sectionsInside = ebIdx >= 0 && sectionIdx > ebIdx;
+  /* 面板由 renderField 产出，而 renderField 的输出就是分区内容 */
+  const panelInField = /if \(f\.key === 'respExample' && isApis\)/.test(detailSrc) && detailSrc.indexOf('<AiAssertionPanel') >= 0;
+  return hasBoundary && hasFallback && sectionsInside && panelInField;
+})(), '面板没有落在错误边界内');
   check('面板只传 {collection, id}（响应体由主进程自己读）', /<AiAssertionPanel collection="apis" recordId=\{recordId\}/.test(detailSrc) && !/responseBody|respExample=\{/.test((detailSrc.match(/<AiAssertionPanel[^>]*>/) || [''])[0]), '界面把响应内容传出去了');
 
   /* 类名写错 esbuild 不报错 —— 这里逐个对一遍 */

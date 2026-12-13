@@ -1472,6 +1472,95 @@ body {
   margin: var(--sp-1) 0 var(--sp-3);
 }
 
+/* ------------------------------------------------------------------ *
+ * 详情窗口模式（v1.1.0）：把「查看详情」从侧边栏换成居中窗口后，
+ * 内容按分区（基本信息 / 执行指标 / 结论…）重排，层级与留白更清楚。
+ * 壳是 antd Modal（复用 RecordForm 的同一套），这里只管窗口内部。
+ * ------------------------------------------------------------------ */
+
+/* 窗口本身：比抽屉宽，压测指标表 / 报告摘要这类宽内容放得下；头部动作收进一条工具条 */
+.record-detail-modal {
+  max-width: calc(100vw - 48px);
+}
+.record-detail-modal .ant-modal-header {
+  padding: var(--sp-4) var(--sp-4) var(--sp-3);
+}
+.record-detail-modal .ant-modal-body {
+  padding: 0 var(--sp-4) var(--sp-4);
+}
+
+.record-detail-window {
+  display: flex;
+  flex-direction: column;
+  max-height: min(76vh, 720px);
+}
+
+/* 窗口内的动作工具条（编辑 / 删除 / 复制 / 打开地址…）：从标题行挪到正文上方，一行放得下 */
+.record-detail-window-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: var(--sp-2) 0 var(--sp-3);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+/* 正文自己滚：窗口有 max-height，长详情（报告摘要 / 关联用例）不把窗口撑爆 */
+.record-detail-window-body {
+  overflow: auto;
+  padding-top: var(--sp-3);
+}
+
+/* 一个分区：带标题的字段组。标题区是「信息层级」的关键 —— 一眼知道这块讲什么 */
+.detail-section {
+  margin-bottom: var(--sp-4);
+}
+.detail-section:last-child {
+  margin-bottom: 0;
+}
+.detail-section-title {
+  margin: 0 0 var(--sp-2);
+  padding-left: 8px;
+  border-left: 3px solid var(--primary);
+  font-size: var(--fs-sm);
+  font-weight: 650;
+  line-height: 1.3;
+  color: var(--text);
+  letter-spacing: 0.2px;
+}
+
+/* 元信息区（更新于）：压淡、弱边框，和业务字段区分开，不抢正文的层级 */
+.detail-section--meta {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-2);
+  border-top: 1px solid var(--line-soft);
+}
+.detail-section--meta .field-row {
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+/* 窗口更宽，字段标签可以略宽一点，长标签（「上线条件 / 遗留问题」）不用折行 */
+.record-detail-window .field-label {
+  flex: 0 0 108px;
+}
+
+/*
+ * 窗口内的字段值不再 pre-wrap 撑开整行（长正文在窗口里换行更自然），
+ * 但保留 word-break 以免超长 token 溢出。这里不覆盖全局 .field-value，
+ * 只对窗口作用域内收紧。
+ */
+.record-detail-window .field-value {
+  white-space: normal;
+}
+
+/* 窄屏：窗口宽度收窄时，标签列退回 74px，别把内容挤没 */
+@media (max-width: 760px) {
+  .record-detail-window .field-label {
+    flex-basis: 74px;
+  }
+}
+
 /**
  * 记录详情自己的错误边界兜底容器。
  * 抽屉只有 560px，直接用 ErrorBoundary 的默认大卡片（min-height:100%）会把抽屉撑满，

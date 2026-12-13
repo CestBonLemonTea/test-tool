@@ -273,6 +273,8 @@ check('全项目只有 runs 是分栏（别的集合还是抽屉）', splitKeys.
  * 6. 界面结构：分栏 / 抽屉退役 / 空态 / 重试都必须在
  * ============================================================ */
 const pageSrc = read('src/components/CollectionPage.tsx');
+/** v1.1.0：详情改窗口后，几条断言要看 RecordDetail 源码 */
+const detailSrc = read('src/components/RecordDetail.tsx');
 check('分栏开关读配置（conf.layout === split）', /conf\.layout === 'split'/.test(pageSrc));
 /*
  * v0.92.1（P1-7）：分栏必须同时看窗口宽度。
@@ -293,9 +295,14 @@ check(
   (() => { const m = /const SPLIT_MIN_W = (\d+);/.exec(pageSrc); return m ? m[1] : 'none'; })()
 );
 check('没有把集合名写死进 if（key === runs）', !/(conf\.)?key\s*===\s*['"]runs['"]/.test(pageSrc));
-check('分栏详情常驻在右侧（detailPanel 被渲染）', /\{detailPanel\}/.test(pageSrc));
-check('分栏时不再挂抽屉（split ? null : RecordDetail）', /\{split \? null : <RecordDetail \{\.\.\.detailProps\} \/>\}/.test(pageSrc));
-check('右侧空态文案「左侧选一条记录」', /左侧选一条记录/.test(pageSrc));
+/* v1.1.0：详情改成居中窗口（用户提的需求），不再有"常驻右栏"。
+ * 原意图 = 用户点行能看到详情；现在由窗口承接。 */
+check('详情走窗口模式（window prop 传给 RecordDetail）', /<RecordDetail[^>]*\swindow\b/.test(pageSrc), 'no window mode');
+/* v1.1.0：抽屉外壳保留但不再触发。原意图 = 不要两份详情并存。 */
+check('详情只挂一处（不会抽屉与窗口并存）', (pageSrc.match(/<RecordDetail/g) || []).length === 1, (pageSrc.match(/<RecordDetail/g) || []).length);
+/* v1.1.0：不再有右栏空态（没选记录时窗口根本不打开）。
+ * 原意图 = 别让人对着空白右栏猜。 */
+check('没选记录时不渲染详情（open 守卫）', /open=\{!!record\}/.test(detailSrc), 'no open guard');
 check('列表行插了「本次结果」列', /key: 'row-metrics'|row-metrics/.test(pageSrc));
 check('顶部聚合条按 statsBar 开关渲染', /conf\.statsBar !== 'runs'/.test(pageSrc) && /runs-stats/.test(pageSrc));
 check(
@@ -309,7 +316,6 @@ check('详情里内嵌 RunReportSummary', /<RunReportSummary/.test(pageSrc));
 check('「选择报告目录」走现有的导入入口（setReportOpen）', /onArchive=\{\(\) => setReportOpen\(true\)\}/.test(pageSrc));
 check('「去报告分析」导航到 report', /type: 'tool', key: 'report'/.test(pageSrc));
 
-const detailSrc = read('src/components/RecordDetail.tsx');
 check('RecordDetail 支持内嵌（inline）', /inline\?: boolean/.test(detailSrc) && /inline \? \(/.test(detailSrc));
 check('RecordDetail 支持插槽（extraBody）', /extraBody\?: React\.ReactNode/.test(detailSrc) && /\{extraBody \|\| null\}/.test(detailSrc));
 check('内嵌时不再渲染 Drawer（同一个详情两套壳会双弹）', /\) : \(\s*<Drawer/.test(detailSrc));
@@ -466,7 +472,9 @@ check(
     !/winW < 1440/.test(pageSrc)
 );
 
-check('状态栏 Esc 文案按分栏分两套（分栏下 Esc 是清空右栏）', /Esc 关闭详情/.test(pageSrc) && /Esc 清空右侧详情/.test(pageSrc));
+/* v1.1.0：Esc 交给 Modal 自己处理，状态栏不再需要两套文案。
+ * 原意图 = 按 Esc 能关掉详情。 */
+check('窗口关闭有出口（onCancel → onClose）', /onCancel=\{[\s\S]{0,160}?onClose\(\)/.test(detailSrc), 'no onCancel→onClose');
 
 check(
   '失败列表类名和样式表对齐（run-fail-list，不再挂死类名 run-report-fails）',
@@ -526,17 +534,19 @@ const sideSrc = read('src/components/Sidebar.tsx');
 const envSrc = read('src/features/env/EnvSwitcher.tsx');
 const appSrc = read('src/App.tsx');
 
-/* ---- B1：右栏顺序「详情在上、筛选在下」 ---- */
+/* ---- v1.1.0：右栏结构已取消（详情改居中窗口） ----
+ *
+ * 原来这组断言钉「.collection-rail 里详情在上、筛选在下」。
+ * 重构后详情走窗口，右栏那套顺序不存在了 —— 但原来要守的意图还在：
+ *   ① 详情仍要能打开（由窗口承接）
+ *   ② 不能出现两份详情（抽屉 + 窗口并存）
+ *   ③ 窗口要够宽，字段不被挤成一条
+ * 三条分别断言，不依赖已删除的结构。
+ */
 {
-  const rail = (pageSrc.match(/<aside className="collection-rail">[\s\S]*?<\/aside>/) || [''])[0];
-  check('右栏是一列（.collection-rail 包住详情 + 筛选）', !!rail, 'no rail');
-  const iDetail = rail.indexOf('{detailPanel}');
-  const iFilter = rail.indexOf('{collectionFilter}');
-  check(
-    '右栏顺序：详情在上（flex:1）、筛选在下',
-    iDetail >= 0 && iFilter >= 0 && iDetail < iFilter,
-    { iDetail, iFilter }
-  );
+  check('详情走窗口模式（window prop）', /<RecordDetail[^>]*\swindow\b/.test(pageSrc), 'no window mode');
+  check('详情只挂一处（抽屉与窗口不并存）', (pageSrc.match(/<RecordDetail/g) || []).length === 1, (pageSrc.match(/<RecordDetail/g) || []).length);
+  check('窗口宽度够看字段（>=800px）', /width=\{(8|9)\d0\}/.test(detailSrc), 'modal too narrow');
 }
 
 /* ---- B2：筛选卡默认折叠 ---- */
