@@ -31,6 +31,41 @@ const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: con
 /* ============================================================
  * 0. 准备产物
  * ============================================================ */
+/**
+ * v0.98.0：产物是 ESM + 代码分割，体积必须量「入口 + 全部 chunk」。
+ *
+ * 只量 app.js 会让预算假性宽松（入口 424KB，实际首屏还要静态拉 1.4MB 的 chunk）。
+ *   total      —— 入口 + 所有 chunk（真实交付体积，预算判据）
+ *   firstPaint —— 入口 + 入口静态 import 的 chunk（首屏真要解析的）
+ *   lazy       —— 被动态 import 的 chunk（点开对应页面才加载）
+ */
+function collectJsBytes() {
+  const entry = path.join(ROOT, 'dist', 'app.js');
+  const out = { total: 0, firstPaint: 0, lazy: 0, chunks: 0, lazyFiles: [], firstPaintFiles: [] };
+  if (!fs.existsSync(entry)) return out;
+  out.total = fs.statSync(entry).size;
+  out.firstPaint = out.total;
+  const chunkDir = path.join(ROOT, 'dist', 'chunks');
+  if (!fs.existsSync(chunkDir)) return out;
+  const files = fs.readdirSync(chunkDir).filter((x) => x.endsWith('.js'));
+  out.chunks = files.length;
+  const entrySrc = fs.readFileSync(entry, 'utf8');
+  const dynamic = new Set([...entrySrc.matchAll(/import\("\.\/(chunks\/[^"]+)"\)/g)].map((m) => m[1]));
+  for (const name of files) {
+    const rel = 'chunks/' + name;
+    const size = fs.statSync(path.join(chunkDir, name)).size;
+    out.total += size;
+    if (dynamic.has(rel)) {
+      out.lazy += size;
+      out.lazyFiles.push({ name, size });
+    } else {
+      out.firstPaint += size;
+      out.firstPaintFiles.push({ name, size });
+    }
+  }
+  return out;
+}
+
 const appPath = path.join(ROOT, 'dist', 'app.js');
 const previewJsPath = path.join(ROOT, 'dist', 'preview', 'preview.js');
 const previewHtmlPath = path.join(ROOT, 'dist', 'preview', 'preview.html');
@@ -245,6 +280,10 @@ const MB = 1024 * 1024;
  *     外加 shared/verdict|sharePolicy|redact 三个新模块），不是哪个页面拖进了整块依赖，
  *     也不是有人把大字符串塞进 src/。一次性功能切片，按上面第二条抬。
  */
+/*
+ * v0.98.0：判据从「单个 app.js」改成「入口 + 全部 chunk 的总和」。
+ * 预算值不动（2.15MB）—— 拆包不改变交付体积，只改变首屏要解析多少。
+ */
 const APP_BUDGET_BYTES = Math.round(2.15 * MB);
 
 /**
@@ -254,7 +293,9 @@ const APP_BUDGET_BYTES = Math.round(2.15 * MB);
  */
 const withinBudget = (bytes, budget) => bytes <= budget;
 
-const appBytes = fs.statSync(appPath).size;
+/* v0.98.0：预算判据用「入口 + 全部 chunk」的总和 */
+const jsBytes = collectJsBytes();
+const appBytes = jsBytes.total;
 const appMb = appBytes / MB;
 const budgetMb = APP_BUDGET_BYTES / MB;
 const overPct = ((appBytes / APP_BUDGET_BYTES - 1) * 100).toFixed(1);
@@ -312,7 +353,13 @@ check(
  * 实测踩到过一次 4.40MB 的产物配着 1.84MB 的占比表，比不给数据更误导。
  */
 const metaBytes = metaKey ? meta.outputs[metaKey].bytes || 0 : 0;
-check('dist/meta.json 与 dist/app.js 是同一份构建（字节数一致）', metaBytes === appBytes, { metaBytes, appBytes });
+/*
+ * v0.98.0：拆包后 appBytes 是入口与 chunk 的总和，而 meta 里那条输出只是入口。
+ * 判据改成「meta 的入口字节数 = 磁盘上的入口字节数」——语义没变（仍是同一次构建），
+ * 只是把比较对象从总和改回入口。
+ */
+const entryBytes = fs.statSync(appPath).size;
+check('dist/meta.json 与 dist/app.js 是同一份构建（入口字节数一致）', metaBytes === entryBytes, { metaBytes, entryBytes });
 
 /** 超预算时按 metafile 打印体积前 count 大模块，直接把「凶手」摆到眼前 */
 function printTopModules(count) {
@@ -384,6 +431,19 @@ if (appBytes > APP_BUDGET_BYTES) printTopModules(10);
    * 双向验真实判据：预算本身算通过、多 1 字节算超。
    * 只验一个方向不够 —— 判据写成 `>=` 或 `<` 都能蒙对一半。
    */
+  /*
+   * v0.98.0：拆包之后必须能看出「首屏 / 懒加载」各占多少。
+   * 没有这几条，谁也说不清"这次拆包到底让首屏变小了没有"。
+   */
+  {
+    const js = collectJsBytes();
+    check('有代码分割（chunks/ 下至少 1 个文件）', js.chunks >= 1, js.chunks);
+    check('首屏体积 = 入口 + 静态 chunk（不是只算入口）', js.firstPaint > 0 && js.firstPaint <= js.total, JSON.stringify({ firstPaint: js.firstPaint, total: js.total }));
+    check('懒加载 chunk 确实存在（重页面拆出去了）', js.lazy > 0 && js.lazyFiles.length >= 3, JSON.stringify(js.lazyFiles.map((x) => x.name)));
+    check('懒加载体积占总量的 5%~60%', js.lazy / js.total >= 0.05 && js.lazy / js.total <= 0.6, ((js.lazy / js.total) * 100).toFixed(1) + '%');
+    check('首屏比总量小（拆包真的减轻了首屏）', js.firstPaint < js.total, JSON.stringify({ firstPaint: js.firstPaint, total: js.total }));
+  }
+
   check(
     '预算判定方向正确（咬住 withinBudget 本身，不是常量的影子）',
     withinBudget(APP_BUDGET_BYTES, APP_BUDGET_BYTES) === true &&

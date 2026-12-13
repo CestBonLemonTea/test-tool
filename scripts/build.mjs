@@ -47,7 +47,14 @@ const previewMode = process.argv.includes('--preview');
 const outdir = path.join(root, 'dist');
 const previewDir = path.join(outdir, 'preview');
 const entry = path.join(root, 'src', previewMode ? 'index.preview.tsx' : 'index.tsx');
-const outfile = previewMode ? path.join(previewDir, 'preview.js') : path.join(outdir, 'app.js');
+/*
+ * v0.98.0：改成 --outdir + --splitting 之后，esbuild 产的是「入口 + 若干 chunk」，
+ * 不再是单一文件。入口文件名固定（app.js / preview.js），chunk 落在 chunks/ 下。
+ * 这里仍保留 outfile 变量名（入口路径），下面统计体积时用它指代入口文件。
+ */
+const entryName = previewMode ? 'preview' : 'app';
+const buildDir = previewMode ? previewDir : outdir;
+const outfile = path.join(buildDir, entryName + '.js');
 const metaPath = path.join(outdir, 'meta.json');
 /** 压缩开关：正式包开，预览包关（理由见文件头） */
 const minify = !previewMode;
@@ -67,10 +74,13 @@ if (!existsSync(exe)) {
 const args = [
   entry,
   '--bundle',
-  `--outfile=${outfile}`,
+  `--outdir=${buildDir}`,
   '--platform=browser',
   '--target=chrome120',
-  '--format=iife',
+  '--format=esm',
+  '--splitting',
+  `--entry-names=${entryName}`,
+  '--chunk-names=chunks/[name]-[hash]',
   '--jsx=automatic',
   '--charset=utf8',
   '--loader:.ts=ts',
@@ -110,7 +120,13 @@ const brandPng = path.join(root, 'build', 'brand.png');
 if (previewMode) {
   // 预览页从正式 index.html 派生，只换脚本，保证骨架屏 / DOM 结构两边一致
   const html = readFileSync(htmlSrc, 'utf8');
-  const previewHtml = html.replace(/src="\.\/app\.js"/, 'src="./preview.js"');
+  /*
+   * v0.98.0：产物是 ESM 了，script 必须带 type="module"。
+   * 同时把 ./app.js 换成 ./preview.js —— 两个替换一起做，避免中间态。
+   */
+  const previewHtml = html
+    .replace(/<script src="\.\/app\.js"><\/script>/, '<script type="module" src="./preview.js"></script>')
+    .replace(/src="\.\/app\.js"/, 'src="./preview.js"');
   if (previewHtml === html) {
     console.error('[build] index.html 里没找到 src="./app.js"，预览页脚本没替换成功');
     process.exit(1);

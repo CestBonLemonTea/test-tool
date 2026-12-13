@@ -15,16 +15,16 @@ import JsonTool from './pages/JsonTool';
 import DataTool from './pages/DataTool';
 import Toolbox from './pages/Toolbox';
 import CodeRunnerPage from './pages/CodeRunnerPage';
-import CodegenPage from './pages/CodegenPage';
+
 import ReportPage from './pages/ReportPage';
 import ConfigPage from './pages/ConfigPage';
-import CodeScanPage from './pages/CodeScanPage';
-import ScriptGenPage from './pages/ScriptGenPage';
-import SettingsPage from './pages/SettingsPage';
+
+
+
 import { getTheme } from '../shared/themes';
 import { buildThemeConfig } from './theme';
 import CasePage from './pages/CasePage';
-import JmxPage from './pages/JmxPage';
+
 import KnowledgePage from './pages/KnowledgePage';
 import NotesPage from './pages/NotesPage';
 import TrashPage from './pages/TrashPage';
@@ -78,6 +78,22 @@ import { COLLECTIONS, TOOLS } from '../shared/collections';
  */
 /* Route / Focus 的唯一事实源在 ./route（页面也要 import，放在这里会循环依赖） */
 import type { Route, Focus } from './route';
+
+/*
+ * v0.98.0：5 个重页面改成按需加载（React.lazy + 动态 import）。
+ *
+ * 挑这几个的依据是构建产物的真实体积：JmxPage 45KB / SettingsPage 38 / ScriptGenPage 34 /
+ * CodegenPage 26 / CodeScanPage 24。它们都不是首屏落点，拆出去首屏少解析上百 KB。
+ *
+ * 为什么不拆 CollectionPage（38KB）：它是默认落点（资产组第一个），拆了只是多一次往返。
+ *
+ * 能这么做的前提是 v0.97.0 把页面从 file:// 换到了 app:// —— file:// 下 import() 会被 CORS 挡。
+ */
+const CodegenPage = React.lazy(() => import('./pages/CodegenPage'));
+const CodeScanPage = React.lazy(() => import('./pages/CodeScanPage'));
+const ScriptGenPage = React.lazy(() => import('./pages/ScriptGenPage'));
+const SettingsPage = React.lazy(() => import('./pages/SettingsPage'));
+const JmxPage = React.lazy(() => import('./pages/JmxPage'));
 export type { Route, Focus };
 
 /** 首页 = 侧栏第一个集合（不写死 'sites'：集合顺序是 COLLECTIONS 说了算） */
@@ -546,7 +562,24 @@ function AppBody({
    *   两条路都要动 CollectionPage / JmxPage 的加载逻辑（判断「这次是刷新还是首屏」），
    *   而这两份文件这一轮属于别人，所以只把现状和做法记在这里，不在这轮改。
    */
-  const renderPage = (): React.ReactNode => {
+  /**
+ * lazy 页面的加载占位。
+ *
+ * 故意做得极简：一个标题条 + 三行内容块，和真实页面骨架同色系。
+ * 不用 spinner、不用文案 —— 加载只要几十毫秒，动画反而制造"卡住了"的错觉。
+ */
+function PageSkeleton() {
+  return (
+    <div className="page-skeleton" aria-busy="true" aria-live="polite">
+      <div className="page-skeleton-bar" style={{ width: '38%' }} />
+      <div className="page-skeleton-bar" style={{ width: '82%' }} />
+      <div className="page-skeleton-bar" style={{ width: '74%' }} />
+      <div className="page-skeleton-bar" style={{ width: '60%' }} />
+    </div>
+  );
+}
+
+const renderPage = (): React.ReactNode => {
     switch (route.type) {
       case 'collection': {
         if (!conf) return <PageMissing what={'集合「' + route.key + '」'} onHome={goHome} />;
@@ -710,7 +743,17 @@ function AppBody({
           导航还能用。key 用 routeKey，切换路由时边界整体重建、兜底状态清空，
           用户切走再切回来自动恢复，不必重启。
         */}
-        <ErrorBoundary key={routeKey} scope={routeKey}>{renderPage()}</ErrorBoundary>
+        {/*
+       * v0.98.0：lazy 页面挂起时要有 fallback，否则整块内容消失。
+       * 用**骨架块**而不是 spinner：chunk 只有几十 KB，加载通常在 100ms 内，
+       * 转圈闪一下比静态块更烦人。
+       *
+       * 顺序很重要：Suspense 在 ErrorBoundary **里面** ——
+       * chunk 加载失败（404 / 网络）要能被错误边界接住并显示，而不是静默白屏。
+       */}
+      <ErrorBoundary key={routeKey} scope={routeKey}>
+        <React.Suspense fallback={<PageSkeleton />}>{renderPage()}</React.Suspense>
+      </ErrorBoundary>
       </main>
     </div>
   );

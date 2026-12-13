@@ -4425,3 +4425,23 @@
   font-weight: 600;
   color: var(--text-body);
 }
+/* ===== v0.98.0：lazy 页面加载占位（App.tsx 的 PageSkeleton） ===== */
+/*
+ * 只做静态骨架，不做动画：chunk 通常几十毫秒就到位，动画反而像「卡住了」。
+ * 颜色走令牌，暗色主题下自动跟着变。
+ */
+.page-skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 20px 4px;
+}
+.page-skeleton-bar {
+  height: 14px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-soft, #f3f4f9);
+}
+.page-skeleton-bar:first-child {
+  height: 22px;
+  background: var(--primary-soft, #eef0ff);
+}

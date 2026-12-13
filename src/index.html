@@ -97,6 +97,7 @@
       <div class="boot-tip">正在加载…</div>
     </div>
     <div id="root"></div>
-    <script src="./app.js"></script>
+    <!-- v0.98.0：产物是 ESM，必须 type="module"；拆包后的 chunk 由入口动态 import -->
+    <script type="module" src="./app.js"></script>
   </body>
 </html>
