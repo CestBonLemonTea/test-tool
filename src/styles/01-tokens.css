@@ -1,0 +1,366 @@
+/* ============================================================================
+ * 01-tokens.css  —— styles.css 的一个片段（不要单独引用，由 scripts/build-styles.cjs 拼接）
+ *
+ * 设计变量 + 基础重置（:root / 滚动条 / html,body）—— 其它片段都依赖这里的令牌
+ *
+ * 改样式改这里，然后跑 `npm run build:styles`（或 build:renderer，它会先拼）
+ * 生成 src/styles.css。自检会校验「聚合文件 = 片段按序拼接」，两边不一致直接红。
+ * ============================================================================ */
+
+/* ============================================================================
+ * styles.css 分区目录（按文件顺序编号，找样式先看这里）
+ *
+ *   01 设计变量与基础重置 ......... :root / 滚动条 / html,body
+ *   02 应用外壳 ................... .app / .sidebar / .nav / .main
+ *   03 列表页五区骨架（PageShell） . .pg / .pg-head / .pg-surface / .pg-body
+ *   04 集合页 ..................... .collection-* / 工具条 chip / 菜单说明
+ *   05 通用页面 ................... .page-head / .panel / .tool-card
+ *   06 详情抽屉与表单 ............. .field-row / .markdown-body / .account-*
+ *   07 工具页 ..................... 代码调试 / 代码生成 / 代码体检 / 报告
+ *   08 设置页 ..................... 目录层级 / 选项配置 / 外观
+ *   09 状态组件 ................... .state-* / .loading-*
+ *   10 antd 局部覆盖 .............. 只在 .panel / .pg-surface 内生效
+ *   11 代码块（CodeBlock） ........ .code-block-* / token 配色
+ *
+ * 约定：
+ *   - 颜色一律走 :root 变量，不在组件里写死十六进制；
+ *   - 字号/圆角/间距也只走 --fs-* / --radius-* / --sp-* 三套令牌；
+ *   - 布局类不写 !important，只有覆盖 antd 默认值时例外；
+ *   - 组件内不 import 独立 css：build.mjs 只 copy 本文件，
+ *     另出的 css 不会被 index.html 引用（等于样式静默丢失）。
+ *
+ * 维护提示：
+ *   - 新增页面样式先归到对应分区，别在文件末尾继续追加；
+ *   - 同一个类只定义一次，重复块直接合并（.account-cell 曾经有两份）；
+ *     也别在文件末尾再写「后置覆盖块」补丁（.page-head 曾经被补过一刀，
+ *     就是因为主规则没写对）；
+ *   - 只在列表页生效的 antd 覆盖必须带 .panel / .pg-surface 前缀；
+ *   - 对比度由 --text / --text-body / --muted / --text-3 四档保证，
+ *     不靠临时加深颜色（改动前后实测见 :root 里每一档后面标注的比值）；
+ *   - 状态组件（空 / 错误 / 骨架）只挂类，不再写内联布局。
+ * ========================================================================== */
+
+/* ================= 01 设计变量与基础重置 ================= */
+/**
+ * 令牌分区（要改颜色 / 字号 / 圆角 / 间距，只改这一段）
+ *
+ *   A 主题色  --primary*      运行时由 App.tsx 的 useSkin 注入，这里只是默认值
+ *   B 中性    --surface/--bg/--bg-subtle/--fill/--line*
+ *   C 文字    --text/--text-body/--muted/--text-3（四档，按重要性排）
+ *   D 语义    --danger-* / --success-* / --warning-* / --info / --code-*
+ *   E 字号    --fs-*          5 档文本 + 3 档图形
+ *   F 圆角    --radius-*      3 档 + 胶囊 + 卡片（--radius-card）
+ *   G 间距    --sp-*          4px 基数
+ *   H 尺寸    --sidebar-w / --pg-head-h / --pg-strip-h（PageShell 顶部条）
+ *
+ * 为什么灰只留四档：
+ *   改造前文件里有 8 种「深灰正文」（#333 / #2f3446 / #2b3143 / #2b3040 /
+ *   #3a4055 / #3c4256 / #3d4358 / #4a5165），一屏能同时出现三种，看着像三套
+ *   不同来源的界面拼在一起。现在按语义分两档：散文/标题用 --text，表格、列表、
+ *   控件里的文字用 --text-body（浅一档，白底 8.9:1），说明用 --muted，
+ *   计数/时间/占位用 --text-3。归并时每处色差都在一档以内（亮度差 < 8%），
+ *   所以不会有「换个色突然认不出来」的观感跳跃。
+ *
+ * 为什么字号是 11/12/13/15/18 而不是 11/12/14/16/20：
+ *   13px 是 body 基准、全站 100+ 处在用，把它抬到 14px 会重排每一张表格的行高
+ *   （.loading-row 的 38px 骨架就是按 13px 算的），风险远大于收益；真正的噪音是
+ *   12 与 12.5 并存、14/14.5/15/16 四档挤在一起。所以保留 13 作正文，
+ *   把 14~16 合成一档 15（小标题/抽屉标题/大数字），18~20 合成 18（页标题）。
+ */
+:root {
+  /* ---------- A 主题色（运行时注入；这里只是默认值） ---------- */
+  /*
+   * 天气特效的颜色（v0.88.0）。
+   *
+   * 雪是**浅蓝白**而不是纯白：纯白压在这个项目的浅底（--bg #f4f5fa）上几乎看不见。
+   * 两个变量是给「将来可能的深色主题」留的口子 —— 到时候只覆盖这两个值即可，
+   * WeatherLayer 一行都不用改（它读不到就用兜底常量）。
+   */
+  --wx-flake: rgba(214, 232, 250, 0.95);
+  --wx-flake-edge: rgba(122, 152, 192, 0.5);
+  /* 填充色（按钮底、色块），固定配白字 ≥4.5:1 */
+  --primary: #6c5ce7;
+  /* 浅底色（选中项背景、标签底） */
+  --primary-soft: #efecff;
+  /* 文字色（链接、选中的导航项、强调文字），压白底 6.66:1 */
+  --primary-text: #5443d6;
+  /**
+   * 主题色派生色：边框 / 光晕。
+   *
+   * 这两个不能写死紫色 —— 换主题后 --primary 变了，声明在这里的 color-mix
+   * 会在「使用处」按新的 --primary 现算，所以一条声明覆盖全部主题。
+   * （写 rgba(108,92,231,.22) 这种就永远紫，是本次修的 bug 之一）
+   */
+  --primary-line: color-mix(in srgb, var(--primary) 24%, #fff);
+  --primary-line-soft: color-mix(in srgb, var(--primary) 18%, #fff);
+  --primary-line-strong: color-mix(in srgb, var(--primary) 36%, #fff);
+  --primary-glow: color-mix(in srgb, var(--primary) 26%, transparent);
+
+  /**
+   * 兼容别名：为什么保留、不直接删
+   *
+   *   --text-1 / --text-2 在 11 处 tsx 内联样式里被引用（PageElementsEditor、
+   *   SniffPanel、SyncResultModal、CodegenPage、RecordDetail），但 :root 里
+   *   从来没有定义过 —— 这些 color 静默退化成 inherit，说明文字和正文一个色，
+   *   层级直接丢光。删掉旧名字只会让那 11 处继续坏下去，所以改成别名：
+   *   以后统一写 --text / --muted，旧名字仍然可用，且跟着新令牌一起变。
+   *
+   *   --primary-bg 同理：RecordDetail 里写的是 var(--primary-bg, #efedff)，
+   *   变量不存在 → 永远取紫色兜底，切蓝/绿/红主题时那两个语言钮不变色。
+   *   别名必须写成 var(--primary-soft)，因为 --primary-soft 是运行时注入的，
+   *   写成固定色值就又把主题锁死了。
+   */
+  --text-1: var(--text);
+  --text-2: var(--muted);
+  --primary-bg: var(--primary-soft);
+
+  /* ---------- B 中性（面 / 线） ---------- */
+  --surface: #ffffff;
+  /* 历史名字 --panel，等价于 --surface（98 处引用，保留别名不删） */
+  --panel: var(--surface);
+  --bg: #f4f5fa;
+  /* 状态栏 / 浅底块（PageShell Z5）、代码块底、输入区底 */
+  --bg-subtle: #f7f8fc;
+  /* hover 底 / chip 底 */
+  --fill: #f1f2f9;
+  --line: #e9ebf3;
+  --line-soft: #f0f2f8;
+  /* 表格行分隔（最浅的一档） */
+  --line-faint: #f4f5fa;
+  /* 滚动条滑块、强分隔、装饰性图形 */
+  --line-strong: #d7dbe8;
+  /**
+   * 卡片边线 + 投影（v0.89.0 观感复兴）。
+   *
+   * 边线为什么比 --line(#e9ebf3) 再淡一档：卡片有了投影之后，边线只负责「收口」，
+   * 不再是分隔线；继续用 --line 会和表格行线抢同一档灰度，整页看着糊。
+   *
+   * 投影色为什么写死 rgba(24,28,40)：阴影是**中性**的，不属于主题色。
+   * 跟着 --primary 走的话，红主题的卡片会泛粉、绿主题泛青，看着像脏了；
+   * 主题色只负责「选中的那一条」和顶部渐变，不碰阴影。
+   */
+  --line-card: #eceef6;
+  --shadow-card: 0 1px 3px rgba(24, 28, 40, 0.06);
+  --shadow-card-hover: 0 4px 14px rgba(24, 28, 40, 0.1);
+  /**
+   * 装饰性图形（空态大图标、状态点、状态栏里的分隔点）：
+   * 不承载语义，要求「看得见」而不是「读得清」。白底 2.58:1、--bg-subtle 上 2.38:1，
+   * 比改造前的 #c2c8db（1.57:1）明显可见，又不至于抢正文的注意力。
+   * 承载语义的入口图标（比如 .tag-caret 这种唯一展开开关）不许用这个色，
+   * 必须走 --muted 以上（见第 4 节那条注释）。
+   */
+  --graphic: #98a2b3;
+
+  /* ---------- C 文字（四档） ---------- */
+  --text: #1f2430;
+  /* 表格 / 列表 / 控件里的文字：白底 8.9:1 */
+  --text-body: #3c4256;
+  /* 次级文字（说明、辅助信息）：白底 6.11:1、--bg 上 5.61:1 */
+  --muted: #5a6275;
+  /**
+   * 第三级文字（时间、计数、状态栏、占位）：
+   * 白底 5.11:1、--bg(#f4f5fa) 4.70:1、--line-soft(#f0f2f8) 4.57:1。
+   * 上一版这一档只有 2.58:1，等于没打算让人看清。
+   */
+  --text-3: #666e80;
+  /* 深底 / 彩色底上的字 */
+  --text-invert: #ffffff;
+
+  /* ---------- D 语义 ---------- */
+  --danger: #b42318;
+  --danger-text: #7a2019;
+  --danger-soft: #fff1f0;
+  --danger-line: #f0c2bd;
+  --success: #2e9e5b;
+  --success-light: #4ec97a;
+  --success-soft: #e8f7ee;
+  --success-line: #c6ebd5;
+  /* 浅绿底上的绿字：--success 压 #e8f7ee 只有 3.08:1，小字号读不清 */
+  --success-text: #1f6b41;
+  /* 警告用一个深琥珀：#f5a623 配白字只有 1.9:1，小字号直接不可读 */
+  --warning: #a15c00;
+  --warning-soft: #fffbe6;
+  --warning-line: #ffe0a3;
+  /* 旧名字的别名：SettingsPage / CodegenPage 里引的是 --warn-bg / --warn-line，
+     而 :root 只定义了 --warning-*，于是同一个"警告底色"在不同页面落到不同的
+     fallback（一个 #fffbe6、一个 #ffe58f）。这里把旧名字接上，替掉那些 fallback，
+     免得以后调警告色要改三处。 */
+  --warn-bg: var(--warning-soft);
+  --warn-line: var(--warning-line);
+  --info: #0b5f8a;
+
+  /* 骨架条：白底 1.56:1 —— 原来 #f3f4f9 只有 1.10:1，等于没画 */
+  --skeleton: #c9cfdd;
+
+  /* 深色代码/日志面板一套（浅色主题里唯一的深底） */
+  --code-bg: #1e1f26;
+  --code-text: #d6d8e0;
+  --code-muted: #a9aebc;
+  --code-danger: #ff8a80;
+  /* 语法高亮：浅底深字，均压在 --panel 上验过 ≥4.5:1，别随手调浅 */
+  --code-string: #116329;
+  --code-comment: #6e7781;
+  --code-number: #0550ae;
+  --code-func: #8250df;
+  --code-tag: #0b5f8a;
+  --code-attr: #953800;
+  --code-punct: #57606a;
+
+  /* ---------- E 字号 ---------- */
+  /* 徽标 / 计数 / 标签 / 微标：原先 10 / 10.5 / 11 三种混用 */
+  --fs-xs: 11px;
+  /* 辅助 / 表头 / 说明：原先 12 与 12.5 并存，只差 0.5px 却让行高对不齐 */
+  --fs-sm: 12px;
+  /* 正文（= body 基准，没动：动它会重排每一张表） */
+  --fs-base: 13px;
+  /* 小标题 / 抽屉标题 / 大数字：原先 14 / 14.5 / 15 / 16 四档 */
+  --fs-md: 15px;
+  /* 页标题 / 首屏大数字：原先 18 / 19 / 20 */
+  --fs-lg: 18px;
+  /* 图形字号（图标字形，不是文本档位，单独命名以免混进字号表） */
+  --fs-icon-sm: 20px;
+  --fs-icon-md: 26px;
+  --fs-icon-lg: 34px;
+  /* 等宽字体栈：.code-block 那边一直引用 var(--font-mono) 但 :root 从来没定义，
+     等于一直吃 font-family 的第二参数（monospace）。这里补上正主，
+     顺带把 Windows 自带的中文等宽（更纱/黑体）排在系统 monospace 前面，
+     日志里的中文不再被 Consolas 拉成方块。 */
+  --font-mono: 'Cascadia Mono', Consolas, 'Microsoft YaHei Mono', 'Sarasa Mono SC', ui-monospace, monospace;
+
+  /* ---------- F 圆角 ---------- */
+  /* 容器：面板、卡片、弹窗 */
+  --radius-lg: 10px;
+  /* 控件：按钮、输入框、可点行 */
+  --radius-md: 8px;
+  /* 微标：tag、badge、进度条 */
+  --radius-sm: 4px;
+  /* 胶囊（计数徽标、chip）；圆形仍写 50% */
+  --radius-pill: 999px;
+  /**
+   * 卡片容器圆角（v0.89.0）：原型定的 12px，比 --radius-lg 再大一档。
+   * 单独命名而不是改 --radius-lg：后者还被弹窗、侧栏品牌块等 20+ 处引用，
+   * 动它等于全站换一遍圆角，不是这次要的「只改卡片观感」。
+   */
+  --radius-card: 12px;
+
+  /* ---------- G 间距（4px 基数） ---------- */
+  /* 约定：1~3px 是视觉微调、28px 以上是一次性布局宽度，都不进这套节奏 */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+
+  /* ---------- H 尺寸 ---------- */
+  --sidebar-w: 226px;
+  /* 页头高度基准：.page-head 用（PageShell 的渐变条另有 --pg-strip-h） */
+  --pg-head-h: 44px;
+  /**
+   * PageShell 顶部渐变条（v0.89.0 观感复兴）：展开 72px / 折叠 36px。
+   *
+   * 它取代原来「.pg-head 44px + .pg-bar 40px = 84px」两层结构，所以列表页正文
+   * 反而多出 12px 高度。折叠状态**只存 PageShell 组件内存**（默认展开），
+   * 不落设置库 —— v0.76.5 的教训是「记住了反而让人找不到设置」。
+   * 所以这里只有两档常量，没有任何持久化字段。
+   */
+  --pg-strip-h: 72px;
+  --pg-strip-h-folded: 36px;
+  /** 矮屏（@media max-height:800px）两套页头共用的压缩高度：56px = 标题 22 + 工具行 24 + 间距 */
+  --pg-strip-h-compact: 56px;
+  /**
+   * 一页除正文以外、由上到下占掉的固定高度合计（页头 + 标签栏 + 状态栏），
+   * 用于「右栏钉在视口里、正文自己滚」那类 calc()。
+   *
+   * 以前这个 207 是直接写在 calc() 里的魔数，改页头就得回来找它。
+   * 现在只有这一个定义点；页头/标签栏/状态栏任何一处改高度，改这里。
+   * 数值来源：1366×768 实测（44 + 48 + 32 + 各处内边距 83 = 207，其中 83 含
+   * 4px 页头下边距与 40px 工具条 + main 上下内边距 28 + 详情内部 11）。
+   * v0.89.0：PageShell 的「44px 页头 + 4px 间距 + 40px 工具条 = 88」换成
+   * 72px 顶部渐变条（工具条并进条内），净省 16px，所以 207 → 191。
+   * 折叠到 36px 时右栏会比可用高度再短 36px —— 宁可短一点（底部留白），
+   * 也不能算大了把常驻详情切出视口。
+   */
+  --pg-chrome-h: 191px;
+  /**
+   * 弹窗宽度 4 档。
+   *
+   * tsx 侧已经收口：20 处 antd `width={}` 改成 src/dialogWidth.ts 的 DIALOG_W
+   * （原 480/500/520/540/560/620/640/660/720/760/860 → 4 档），不再各写各的 px。
+   * 这里保留同名令牌，给后续需要弹窗宽度的 CSS 规则（例如小屏 max-width 兜底）用；
+   * **两边取值必须一致**，改档位要同时动 src/dialogWidth.ts。
+   * 不参与归并的两类：420 的 yes/no 小确认框，以及 Drawer（560/720/760/860/980，
+   * 宽度跟着内容列数走，理由见 src/dialogWidth.ts 文件头）。
+   */
+  --w-dialog-sm: 480px;
+  --w-dialog-md: 640px;
+  --w-dialog-lg: 720px;
+  --w-dialog-xl: 860px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root,
+/* AntD 的 <App> 会在根节点下包一层 .ant-app，不给高度的话 .app 的 100% 会退化成内容高度，
+   内容一长整页就滚不动（body 是 overflow:hidden） */
+.ant-app {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: 'Segoe UI', 'Microsoft YaHei', -apple-system, system-ui, sans-serif;
+  font-size: var(--fs-base);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-strong);
+  border-radius: var(--radius-pill);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--line-strong);
+  background-clip: content-box;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/**
+ * 全站焦点环（键盘可达性的地基）。
+ *
+ * 改造前全文件只有 1 条 :focus（.runner-editor），等于除输入框外没有任何焦点提示：
+ * 另一个子代理正在把 9 处可点击 div/span 换成 <button>，如果按钮没有可见焦点环，
+ * 那条改动对纯键盘用户仍然等于零 —— Tab 走一圈不知道光标在哪。
+ *
+ * 设计：2px 实线 + 2px 外扩。外扩是必要的，按钮常有 border/背景，
+ * 贴着边画环会被自己的边框吃掉一半。颜色用 --primary-text：比 --primary 深，
+ * 在白底和 --primary-soft 底上都 ≥6:1，换主题时跟着主题走。
+ */
+:focus-visible {
+  outline: 2px solid var(--primary-text);
+  outline-offset: 2px;
+  /* 圆角跟随元素自身，不额外指定，免得把胶囊按钮切方 */
+}
+
+/**
+ * 后面的鼠标点击不要抢焦点环：:focus-visible 已经处理了键盘/鼠标区分，
+ * 这里只兜底一类情况 —— Electron 里 <div tabindex> 被脚本 focus 时，
+ * 部分版本仍会按 :focus 渲染。用 :focus:not(:focus-visible) 明确关掉。
+ */
+:focus:not(:focus-visible) {
+  outline: none;
+}

@@ -257,6 +257,61 @@ function checkSettingsWiring() {
   }
 }
 
+/**
+ * 样式聚合文件与片段的一致性（P2 · styles.css 拆分，v0.92.2）。
+ *
+ * 拆分方案是「片段是源、src/styles.css 是生成物」（29 个套件都读聚合文件，
+ * 让它们改读片段没有收益只有改动面）。代价是多了一个能漂移的地方：
+ * 有人手改了聚合文件、或改了片段忘了重拼。这里把漂移变成红灯。
+ */
+function checkStylesAggregate() {
+  const buildStyles = require(path.join(ROOT, 'scripts', 'build-styles.cjs'));
+  const expected = buildStyles.compose();
+  if (!expected) {
+    add('error', '样式聚合', 'src/styles/', 0, '片段缺失，拼不出聚合文件（检查 src/styles/ 下的 5 个片段）');
+    return;
+  }
+  const actual = fs.readFileSync(buildStyles.OUT, 'utf8');
+  if (actual !== expected) {
+    add('error', '样式聚合', 'src/styles.css', 0, '聚合文件与片段拼接结果不一致（改了片段忘了 npm run build:styles？）', '跑 npm run build:styles 重拼');
+  }
+}
+
+/**
+ * 文档相对链接可达性（P2 · 文档拆分，v0.92.2）。
+ *
+ * 拆分把内容挪到了 docs/changelog.md 与 docs/pitfalls/README.md，
+ * 而 docs/ 之间互相引用很多（「见 §8」「见 §12」）。以后谁再挪文件，
+ * 链接就会指向不存在的路径 —— 接手的人点进去 404，比没文档更糟。
+ */
+function checkDocsLinks() {
+  const docsDir = path.join(ROOT, 'docs');
+  const mdFiles = [];
+  const collectMd = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) collectMd(p);
+      else if (e.name.endsWith(".md")) mdFiles.push(p);
+    }
+  };
+  collectMd(docsDir);
+  mdFiles.push(path.join(ROOT, 'README.md'));
+
+  let bad = 0;
+  for (const file of mdFiles) {
+    const text = fs.readFileSync(file, 'utf8');
+    const links = [...text.matchAll(/\]\((\.{1,2}\/[^)#\s]+)\)/g)].map((m) => m[1]);
+    for (const link of links) {
+      const target = path.resolve(path.dirname(file), link);
+      if (!fs.existsSync(target)) {
+        add('error', '文档链接', path.relative(ROOT, file), 0, '引用了不存在的文件：' + link);
+        bad += 1;
+      }
+    }
+  }
+  return bad;
+}
+
 function checkScriptSyntax() {
   const files = [];
   const scriptsDir = path.join(ROOT, 'scripts');
@@ -348,6 +403,8 @@ function main() {
   if (!skipTypes) checkTypes();
   if (!skipTypes) checkMainTypes();
   checkSettingsWiring();
+  checkStylesAggregate();
+  checkDocsLinks();
   findFrontendImports();
   const syn = checkScriptSyntax();
   checkHardcodedPaths();
@@ -359,7 +416,7 @@ function main() {
     console.log(JSON.stringify({ errors: errs, warnings: warns }, null, 2));
   } else {
     console.log('=== 提交前自检 ===');
-    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 6 类');
+    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 8 类');
     console.log('');
 
     if (!results.length) {

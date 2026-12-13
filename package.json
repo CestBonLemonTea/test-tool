@@ -1,15 +1,15 @@
 {
   "name": "test-tool",
   "productName": "测试工作台",
-  "version": "0.92.1",
+  "version": "0.92.2",
   "description": "本地测试工作台：密码库 / 测试账号 / SQL 片段 / 接口记录 / 测试笔记",
   "author": "",
   "license": "MIT",
   "private": true,
   "main": "electron/main.js",
   "scripts": {
-    "build:renderer": "node scripts/build.mjs",
-    "build:preview": "node scripts/build.mjs --preview",
+    "build:renderer": "node scripts/build-styles.cjs && node scripts/build.mjs",
+    "build:preview": "node scripts/build-styles.cjs && node scripts/build.mjs --preview",
     "start": "npm run build:renderer && electron .",
     "shot": "node scripts/shot.mjs",
     "test": "node scripts/run-unit.cjs",
@@ -27,7 +27,8 @@
     "check:hint": "node scripts/selfcheck.cjs --fix-hint",
     "check:selftest": "node scripts/test-selfcheck.cjs",
     "check:all": "node scripts/selfcheck.cjs && node scripts/test-selfcheck.cjs",
-    "audit:suites": "node scripts/audit-suites.cjs"
+    "audit:suites": "node scripts/audit-suites.cjs",
+    "build:styles": "node scripts/build-styles.cjs"
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.15",

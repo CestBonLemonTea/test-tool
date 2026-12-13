@@ -1,0 +1,940 @@
+/* ============================================================================
+ * 02-shell.css  —— styles.css 的一个片段（不要单独引用，由 scripts/build-styles.cjs 拼接）
+ *
+ * 应用外壳 + 列表页五区骨架（.app / .sidebar / .nav / .main / .pg-*）
+ *
+ * 改样式改这里，然后跑 `npm run build:styles`（或 build:renderer，它会先拼）
+ * 生成 src/styles.css。自检会校验「聚合文件 = 片段按序拼接」，两边不一致直接红。
+ * ============================================================================ */
+
+/* ================= 02 应用外壳 ================= */
+.app {
+  display: flex;
+  height: 100%;
+  overflow: hidden;
+}
+
+/**
+ * 背景天气特效（v0.79.0）。见 src/components/WeatherLayer.tsx。
+ *
+ * 三条都不能省：
+ *   position:fixed + inset:0 —— 跟着窗口走，不参与 .app 的 flex 布局
+ *     （写成 .app 的子元素又留在文档流里，会挤掉侧栏或撑出滚动条）
+ *   pointer-events:none —— 点哪都是点下面的界面，粒子不能吃鼠标事件
+ *   z-index:1 —— 压在白底面板之上才看得见，但要低于 antd 的弹窗/下拉（1000+）
+ */
+.weather-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  display: block;
+  pointer-events: none;
+}
+
+.sidebar {
+  width: var(--sidebar-w);
+  flex: 0 0 var(--sidebar-w);
+  background: var(--bg-subtle);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  padding: var(--sp-3) var(--sp-2) var(--sp-2);
+  user-select: none;
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: var(--sp-1) var(--sp-2) var(--sp-3);
+}
+
+/*
+ * 品牌图标尺寸跟着文字块走（v0.91.0 用户批注：图标要和三行文字等高）。
+ *
+ * 高度靠 align-self: stretch 等于文字块高度，宽度写死 56px ——
+ * 为什么不能只写 aspect-ratio: 1：图片有 128px 的固有宽度，flex 的 flex-basis:auto
+ * 会先拿固有宽度当年纪基准，实测撑成 128×128（我踩过，别再去掉这个 width）。
+ * 56 是「工作台 / 本地存储 / v…」三行在 --fs-md/--fs-xs 下的实测高度。
+ */
+.brand {
+  align-items: stretch;
+}
+
+.brand-mark {
+  width: 56px;
+  height: auto;
+  flex: 0 0 56px;
+  align-self: stretch;
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  /* 图片本身有底色，这里只兜底（加载失败时不会露出白块） */
+  background: var(--primary-soft);
+  box-shadow: 0 3px 8px var(--primary-glow);
+}
+
+.brand-mark-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.brand-text b {
+  display: block;
+  font-size: var(--fs-md);
+  letter-spacing: 0.2px;
+}
+
+.brand-text span {
+  display: block;
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  margin-top: 1px;
+}
+
+/**
+ * 品牌块第二行：版本号（v0.91.0）。
+ * 等宽 + 主色字：这一行是「你装的到底是哪个版本」的唯一出口，
+ * 报 bug 时用户会照抄它，所以别和第三行「本地存储」糊成一片灰。
+ */
+.brand-text .brand-ver {
+  font-family: 'JetBrains Mono', 'Cascadia Code', Consolas, 'Microsoft YaHei', monospace;
+  font-size: var(--fs-xs);
+  color: var(--primary-text);
+  letter-spacing: 0.3px;
+}
+
+/**
+ * 分组标签（分段控件，v0.91.0）。
+ *
+ * 取代原来 4 个竖排的 .nav-group-label：宽度四等分、贴着侧栏内边距，
+ * 选中项用 --primary-soft 软底 + 主色文字（和 .nav-item.active 同一套语言，
+ * 但**不用**左侧 3px 竖条 —— 竖条在这个高度上会变成一小截色块，反而脏）。
+ * 一行 4 个字最长，用 flex:1 + 居中，中文字号压到 --fs-sm 保证 4 个都放得下。
+ */
+.nav-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin: var(--sp-1) 0 0;
+  background: var(--line-soft);
+  border-radius: var(--radius-md);
+}
+
+.nav-tab {
+  flex: 1;
+  height: 26px;
+  border: 0;
+  border-radius: calc(var(--radius-md) - 2px);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.nav-tab:hover {
+  color: var(--text);
+}
+
+.nav-tab.active {
+  background: var(--surface);
+  color: var(--primary-text);
+  box-shadow: 0 1px 2px rgba(20, 24, 40, 0.08);
+}
+
+.nav-tab:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+
+.nav {
+  flex: 1;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.nav-group {
+  /* 分组标题没了，列表自己顶上：留 6px 让第一行别贴着分段控件 */
+  margin-top: 6px;
+}
+
+.nav-group-label {
+  /* 侧栏分组标题：11px + 淡灰是最容易糊的一处，字号提到 12px 并加粗 */
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-3);
+  padding: 0 var(--sp-2) var(--sp-1);
+  letter-spacing: 0.6px;
+}
+
+.nav-item {
+  /*
+   * position: relative 是给选中项的 3px 竖条（::before）当定位基准的。
+   * 竖条必须贴在**侧栏内边距之外**（left: -8px），也就是紧贴侧栏左边缘；
+   * 如果直接放进行内（left:0）就成了「缩进里的色块」，和选中底色糊在一起。
+   */
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  /* 32px（v0.89.0 观感复兴）：选中竖条按「行高 32 - 上下各 6」= 20px 画，
+     所有行统一 32px，切换选中项时列表不会跳 2px。 */
+  height: 32px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-md);
+  color: var(--text-body);
+  cursor: pointer;
+  font-size: var(--fs-base);
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+/* 未选中行补一层极淡 hover 底；.active 不参与，否则选中态会被 hover 冲淡 */
+.nav-item:not(.active):hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.nav-item.active {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+/**
+ * 选中项左边缘的 3px 主色竖条（v0.89.0）。
+ *
+ *   left: calc(-1 * var(--sp-2))  侧栏内边距是 var(--sp-2)=8px，负出去正好贴到
+ *                                侧栏左边缘（和品牌块、分组标题同一条竖线）
+ *   top/bottom: 6px               上下各内缩 6px，行高 32 时竖条实高 20px
+ *   border-radius: 0 3px 3px 0    只有朝内两角是圆的，贴壁那一侧保持直角
+ *
+ * 颜色用 --primary（不是 --primary-text）：竖条是色块不是文字，不参与对比度要求，
+ * 5 套主题下都会跟着换色。
+ */
+.nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: calc(-1 * var(--sp-2));
+  top: 6px;
+  bottom: 6px;
+  width: 3px;
+  background: var(--primary);
+  border-radius: 0 3px 3px 0;
+}
+
+.nav-item .nav-icon {
+  font-size: var(--fs-md);
+  opacity: 0.85;
+}
+
+.nav-item .nav-name {
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-count {
+  /* 计数徽标：12px 起步；底色从 #eef0f7 提亮到 --line-soft，
+     让 --text-3 压在上面仍有 4.57:1（#eef0f7 只有 4.49:1，差一点点） */
+  font-size: var(--fs-sm);
+  color: var(--text-3);
+  background: var(--line-soft);
+  border-radius: var(--radius-pill);
+  padding: 0 var(--sp-2);
+  min-width: 20px;
+  text-align: center;
+  line-height: 17px;
+}
+
+.nav-item.active .nav-count {
+  background: var(--surface);
+  color: var(--primary-text);
+}
+
+.sidebar-foot {
+  border-top: 1px solid var(--line-soft);
+  padding-top: var(--sp-2);
+  margin-top: var(--sp-2);
+  display: flex;
+  gap: 6px;
+}
+
+.foot-btn {
+  flex: 1;
+  height: 30px;
+  border-radius: var(--radius-md);
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.foot-btn:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+/* ================= 03 列表页五区骨架（PageShell） ================= */
+/**
+ * .main 改成 overflow:hidden —— 滚动权全部交给 .pg-body。
+ * 其他没有接 PageShell 的页面继续用 .main 自己滚（:not(.main--collection)），
+ * 这样改集合页不会把设置页 / 用例页的长内容裁掉。
+ *
+ * 内边距只留一套（16/20/12，4px 基数）：改造前两套（12/16/8 与 18/24/20），
+ * 切页时正文左边距差 6px、上边距差 6px，眼睛能看出整块内容在横跳。
+ * 上下留白故意不对称（上面多 4px）：标题贴着窗口顶看着挤。
+ */
+.main {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  padding: var(--sp-4) var(--sp-5) var(--sp-3);
+  /*
+   * v0.82.4：main 改成竖向 flex，页身子项按「剩余高度」分配。
+   *
+   * 病根：main 里除了页面本体，上面还坐着一个 .env-bar（当前环境条）。
+   * 页面本体统一写着 height:100%，而 100% 是相对 main 的**内容盒**算的 ——
+   * 它不知道环境条已经吃掉了 40px，于是页面底边永远比可视区低 40px，
+   * main 自己被撑出 40px 滚动。表现就是「底部那一行按钮被切掉一半」：
+   * 脚本生成的「生成预览」、代码生成的动作栏、列表页的分页器，全都躺在那 40px 里。
+   *
+   * 改成 flex 列之后：环境条 `flex: 0 0 auto` 按自身高度，页面本体 `flex: 1 1 0%`
+   * 拿剩下的确定高度，`height:100%` 那句在主轴尺寸上不再起作用（basis 说了算）。
+   * 一个改动覆盖全部 17 个页面，不用逐页改 height。
+   */
+  display: flex;
+  flex-direction: column;
+}
+
+.main > .env-bar {
+  flex: 0 0 auto;
+}
+
+/* 页面本体（.pg / .codegen-page / .scriptgen-page / 集合页…）：吃掉剩余高度，允许内部滚动。
+ * flex-basis 必须是 0：写 auto 就是「按内容高」，40px 的缺口立刻回来；
+ * min-height 必须是 0：内容高的页面（设置 / 工具箱）靠 .main 自己滚，不靠撑破容器。 */
+.main > div:not(.env-bar) {
+  flex: 1 1 0%;
+  min-height: 0;
+}
+
+.main:not(.main--collection) {
+  overflow-y: auto;
+}
+
+/**
+ * 五区骨架（v0.89.0 起页头改成一条 72px 渐变窄条，见下面 .pg-head）。
+ *
+ * Z1 .pg-head    72px 渐变窄条（内含标题行 + 36px 工具行），折叠 36px
+ * Z2 .pg-bar     36px 工具行，住在 .pg-head 里（不再是独立白底条）
+ * Z3 .pg-body    1fr，唯一滚动区
+ * Z4 .pg-dock    可选 40%，独立滚动
+ * Z5 .pg-status  26px 状态栏
+ *
+ * 关键点：每一层都写 min-height:0，否则 flex 子项的最小内容高度会把
+ * 容器撑破，滚动的就变成 .main 了（这正是改造前表头消失的原因）。
+ */
+.pg {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+}
+
+/**
+ * 页头：.page-head（其余 9 个自建页面）保持原来的 44px 骨架。
+ *
+ * 为什么只留 .page-head：v0.89.0 观感复兴把 PageShell 的 .pg-head 单独升级成
+ * 72px 渐变窄条（见下面那条），两套页头从此**不再共用**一组规则 —— 这里
+ * 保留的是「普通页面」的那一套，数值一个没动，切页时标题不会跳。
+ * .page-head 这个类名在 9 个 tsx 里还在用，所以不删。
+ */
+.page-head {
+  display: flex;
+  /*
+   * v0.91.1：普通页面（索引 / 自动化 / 辅助 三组共 15 个页）也补上同一条渐变窄条。
+   *
+   * 之前只有集合页（走 PageShell 的 .pg-head）有这条 72px 渐变带，其它页还是
+   * 44px 无底色的老页头 —— 用户从「网站管理」点到「测试用例」，顶部突然少一条带子，
+   * 观感上像换了个软件。现在两套页头共用同一组视觉数值：
+   *   高度 --pg-strip-h(72) / 同一个渐变 / 同一条下边线 / 同样 12px 横向内边距。
+   *
+   * 为什么还可以 align-items: center：老注释担心「描述折行会把标题往下推」，
+   * 现在整条是 72px 固定带，标题+描述作为一整块居中；描述真的折行时这一块仍居中，
+   * 标题的位移最多 8px，而不再像 44px 时代那样一折行就顶破页头。
+   */
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: var(--pg-strip-h);
+  padding: 0 var(--sp-3);
+  margin: 0 0 var(--sp-3);
+  background: linear-gradient(90deg, var(--primary-soft) 0%, transparent 62%);
+  border-bottom: 1px solid var(--primary-line-soft);
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+/**
+ * PageShell 顶部窄条（v0.89.0 观感复兴）。
+ *
+ * 结构变了：以前是「.pg-head 44px 无底色 + .pg-bar 40px 白底」上下两层共 84px，
+ * 现在合并成一条 72px 的渐变带（工具条并进条内第二行），列表页正文反而多 12px。
+ *
+ * 三条要点：
+ *   1. 它是 .pg-surface 的第一个子元素（不再是 .pg 的兄弟）—— 这样渐变色被
+ *      卡片自己的 overflow:hidden 裁进圆角里，不需要再给条单独画圆角。
+ *   2. 底色是 90° 渐变：从 --primary-soft 到透明（62% 处已经全透明）。
+ *      用主题色而不是写死紫：5 套主题（紫/蓝/绿/红/灰）跟着换。
+ *   3. 下边线用 --primary-line-soft（主色 18% + 白），比 --line 更有主题感，
+ *      又不会压过正文的分隔线。
+ *
+ * 标题 18px 走 --fs-lg（本来就是），折叠后回 --fs-md。
+ * 折叠状态只存 PageShell 的组件内存，不落设置库。
+ */
+.pg-head {
+  flex: 0 0 var(--pg-strip-h);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  background: linear-gradient(90deg, var(--primary-soft) 0%, transparent 62%);
+  border-bottom: 1px solid var(--primary-line-soft);
+}
+
+/*
+ * 页头右侧竖列（v0.91.3 用户批注：按钮要在整条页头里垂直居中）。
+ *
+ * 绝对定位到页头右边缘、上下撑满 → align-items: center 就是「整条 72px 的中线」，
+ * 而不是「标题那一行的中线」。右侧半条本来只放工具行的一部分，悬空区域足够。
+ *
+ * 下方 .pg-head-row 的 padding-right 由 :has() 给：
+ * 有动作按钮组留 230px（新增/更多/导出这一档最多就三颗 + 折叠钮），只有折叠钮留 44px。
+ * 不用固定值是因为没有按钮的页（比如设置页）不该平白少 230px 标题宽度。
+ */
+.pg-head-side {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  right: var(--sp-3);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  z-index: 2;
+}
+
+.pg-head-side .pg-actions {
+  margin-left: 0;
+}
+
+.pg-head:has(.pg-head-side) .pg-head-row {
+  padding-right: 44px;
+}
+
+.pg-head:has(.pg-head-side .pg-actions) .pg-head-row {
+  padding-right: 230px;
+}
+
+/* 条内第一行：标题（+ 计数 + 描述）→ 推到右边的是页头动作和折叠按钮 */
+.pg-head-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+/*
+ * 折叠档：整条 36px，工具区隐藏。
+ *
+ * 字号**不再单独缩小**（v0.89.2）：原先折叠后标题回落到 --fs-md(15px)，而右侧的
+ * 「N 条」和描述还是 --fs-sm(12.5px)，两个字号挤在一行几乎一样大，
+ * 看起来像是「标题没生效」。现在折叠态保留标题原字号，把计数和描述一起收掉 ——
+ * 只剩一行标题，本来也是折叠想要的效果。
+ */
+.pg--folded .pg-head {
+  flex-basis: var(--pg-strip-h-folded);
+}
+
+.pg--folded .pg-desc {
+  display: none;
+}
+
+.pg--folded .pg-count {
+  display: none;
+}
+
+.pg--folded .pg-bar {
+  display: none;
+}
+
+.pg-head-main {
+  display: flex;
+  /* 行内横排而不是「标题一行、描述一行」：72px 里只有一行文字的高度，
+     描述竖排会把它自己挤出条外。描述本来就自带省略号，横排更耐窄窗口。 */
+  flex-direction: row;
+  align-items: baseline;
+  justify-content: flex-start;
+  min-width: 0;
+  gap: 8px;
+}
+
+.pg-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: var(--fs-lg);
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  line-height: 22px;
+  /* 这一条是 <h1> 语义的代价：UA 给 h1 的 margin: .67em 0 会把 .pg-head
+     从 44px 撑到 51px、标题往下掉 15px（PageHeader 里是同一处坑，那边用行内
+     margin:0 兜的）。字号/行高/字重上面已经有了，别再加 font-size: inherit ——
+     那会把 --fs-lg 压回正文 13px。 */
+  margin: 0;
+}
+
+.pg-title-text {
+  /* flex 子项的自动最小尺寸默认等于内容宽，不归零就永远省略不了 ——
+     顶部条只有一行，长标题必须让位给右边的工具区 */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pg-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  color: var(--text-3);
+}
+
+.pg-desc {
+  /* 横排进顶部条后，描述必须能被压缩（min-width:0 是 ellipsis 在 flex 里的前提） */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 16px;
+}
+
+.pg-actions {
+  margin-left: auto;
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+/**
+ * 顶部条右端的折叠按钮（v0.89.0）。
+ * 24×24 图标钮：比 antd 默认 32px 按钮小一档，免得在 72px 条里显得笨重。
+ * 没有工具条（bar 未传）的页面不渲染它 —— 点了没反应比不显示更糟。
+ */
+.pg-fold {
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--text-3);
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background 0.12s ease, color 0.12s ease;
+}
+
+.pg-fold:hover {
+  background: var(--fill);
+  color: var(--text);
+}
+
+.pg-surface {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  /* 圆角/边线与 .panel / .tool-card 统一成一套卡片语言（v0.89.0），
+     但**不加投影**：它里面是带 sticky 表头的长表格，影子会跟着滚，晃眼。 */
+  border: 1px solid var(--line-card);
+  border-radius: var(--radius-card);
+  overflow: hidden;
+}
+
+.pg-bar {
+  /* 36px 是「28px 控件 + 上下各 4px」的实测高度；原来独立成条时是 40px，
+     并进 72px 顶部条后让出 4px，标题行才塞得下 antd 的 32px 按钮。 */
+  flex: 0 0 36px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  /* 横向内边距交给 .pg-head（12px），这里再加一层会跟标题错开 */
+  padding: 0;
+  border-bottom: 0;
+  background: transparent;
+}
+
+.pg-bar-spacer {
+  flex: 1 1 auto;
+  min-width: 8px;
+}
+
+.pg-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  overflow-anchor: auto;
+  scrollbar-gutter: stable;
+}
+
+.pg-dock {
+  flex: 0 0 40%;
+  min-height: 0;
+  overflow: auto;
+  border-top: 1px solid var(--line);
+}
+
+.pg-status {
+  flex: 0 0 26px;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+  padding: 0 var(--sp-3);
+  border-top: 1px solid var(--line-soft);
+  background: var(--bg-subtle);
+  font-size: var(--fs-sm);
+  line-height: 18px;
+  color: var(--text-3);
+}
+
+.pg-status-spacer {
+  flex: 1;
+}
+
+/* 状态栏里的分隔点：原来用 --line-strong 系（1.57:1）几乎看不见，
+   它虽然是装饰，但夹在两个数字之间，看不见就变成「两个数贴着」 */
+.pg-status-sep {
+  margin: 0 -8px;
+  color: var(--text-3);
+}
+
+.pg-status-keys {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 工具条控件：统一成 40px 内的紧凑尺寸 */
+.pg-bar .ant-segmented {
+  flex: 0 0 auto;
+}
+
+.pg-bar .ant-input-affix-wrapper {
+  height: 28px;
+}
+
+.pg-search {
+  flex: 0 1 260px;
+  width: 260px;
+  min-width: 140px;
+}
+
+.pg-sort {
+  width: 118px;
+  flex: 0 0 118px;
+}
+
+/* 「筛选中…」：useDeferredValue 让筛选慢一拍，这一拍要让用户看见（否则像卡住） */
+.pg-searching {
+  flex: 0 0 auto;
+  font-size: var(--fs-sm);
+  color: var(--primary-text);
+  opacity: 0.75;
+}
+
+/*
+ * v0.91.0：`.pg-chip`（工具条上那排 全部/收藏 胶囊）、`.pg-aside-toggle`（左栅折叠钮）、
+ * `.pg-tag-filter`（标签下拉）三条规则整组删掉 —— 它们对应的控件已经搬进右栏筛选卡，
+ * 留着规则就等于留着一套没人用的样式，下次改主题时还得逐个确认它有没有用。
+ * 筛选卡自己的样式在「集合页两栏骨架」那一段（.filter-*）。
+ */
+
+/* 页头「⋯」菜单：一条动作 + 一行灰字说明 */
+.pg-menu-item {
+  padding: 2px 0;
+  max-width: 330px;
+}
+
+.pg-menu-title {
+  font-size: var(--fs-base);
+  line-height: 20px;
+  color: var(--text);
+}
+
+.pg-menu-help,
+.pg-menu-desc {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text-3);
+  white-space: normal;
+}
+
+/* 集合页：左标签栏 + 表格，都在唯一滚动区 .pg-body 里 */
+/**
+ * 集合页两栏骨架（v0.91.0）。
+ *
+ * 改造前是「左栅标签栏 176px + 表格 + 右栏详情 420px」三栏。标签栏下线之后：
+ *   左 = 表格（.collection-main，拿回那 176px）
+ *   右 = 一列（.collection-rail）= 详情在上（flex:1）+ 筛选卡在下（默认折叠）
+ * 右栏只剩一列，所以宽度从 420 收到 340：320~360 之间正好，
+ * 再宽就是白白从表格身上割肉（≥1280 窗口要保证表格不砍列）。
+ *
+ * 非分栏集合（layout 不是 split）没有常驻详情，右栏就只有筛选卡 ——
+ * 所以这条栅栏对**所有**集合页生效（.collection-body--rail 只是标一下「这一页无详情」）。
+ */
+.collection-body {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  min-height: 100%;
+  padding: var(--sp-3);
+}
+
+/* 左栅下线后这条类名已经没有任何调用方（CollectionPage 不再拼 collection-body--folded），
+   规则一并删掉：留着一条「永远不生效」的规则，下一个人会以为折叠能力还在。 */
+
+.collection-main {
+  flex: 1;
+  min-width: 0;
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.collection-table {
+  flex: 1;
+  min-height: 0;
+  /* 窄窗口下别把「更新时间 / 操作列」压成竖排：给表格保底宽度，
+     横向滚动交给唯一的 .pg-body，不另造滚动容器。 */
+  min-width: 760px;
+}
+
+/**
+ * 表头固定：所有列表页共用一套。
+ *
+ * 改造前只有集合页（.pg-body）的表头是 sticky，另外 5 个列表页
+ * （用例 / 压测脚本 / 知识库 / 测试笔记 / 回收站）滚下去表头就没了，
+ * 同一类页面两种行为。现在 .panel 里的表格也钉住表头：
+ * 它们的滚动容器是 .ant-table-wrapper（见 .page-main > .panel 那几条），
+ * th 的 sticky 相对最近的可滚动祖先定位，正好粘在 wrapper 顶部。
+ *
+ * 三条缺一不可：position/top 负责定位、background 藏住下面的行、
+ * z-index 压过表体；::before 是 antd 的分隔竖线，不隐藏会在表头中间显形。
+ *
+ * ⚠ 实测坑：开了 antd 的 scroll={{ x }} 之后（只有用例页开），antd 会给
+ *   .ant-table-content 加 overflow: auto hidden —— 它在块轴上也成了滚动容器，
+ *   sticky 就贴着这个「自己不会滚动的盒子」定位，表头照样跟着走。
+ *   实测数据：注入 40 行后 wrapper.scrollTop=260，th 的 top 从 193 变成 -67。
+ *   修法是把横向滚动收回 wrapper、让 .ant-table-content 不再截胡：
+ *   改完同一个用例 th 的 top 仍是 193（与 wrapper 顶齐）。
+ *   这条 !important 是覆盖 antd 内联的 overflow，符合本文件「只在覆盖 antd 时例外」。
+ */
+.pg-body .ant-table-thead > tr > th,
+.panel .ant-table-thead > tr > th {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: var(--panel);
+}
+
+.pg-body .ant-table-thead > tr > th::before,
+.panel .ant-table-thead > tr > th::before {
+  display: none;
+}
+
+.panel .ant-table-wrapper {
+  overflow: auto;
+}
+
+.panel .ant-table-content {
+  overflow: visible !important;
+}
+
+.collection-table .ant-table-pagination.ant-pagination {
+  margin: var(--sp-3);
+}
+
+@media (max-height: 800px) {
+  /*
+   * 矮屏（1366×768 这种）：**两套页头压到同一个高度 56px**（v0.92.1）。
+   *
+   * 原来只压 .page-head 到 40px、.pg-head 保持 72px —— 从集合页切到设置页时
+   * 页头 72↔40 横跳，正是 v0.91.1 想消灭的「像换了个软件」。
+   *
+   * 为什么取 56 而不是 40：.pg-head 里住两行（标题 22px + 工具行 24px + 4px 间距），
+   * 压到 40 会把工具行挤没。56 刚好放得下两行，而且比 72 明显省地方。
+   */
+  .page-head {
+    min-height: var(--pg-strip-h-compact);
+  }
+  .pg-head {
+    flex-basis: var(--pg-strip-h-compact);
+  }
+  /* 工具行跟着瘦一档，否则 56px 里上下两行贴太死 */
+  .pg-bar {
+    min-height: 20px;
+  }
+  .pg-status {
+    flex-basis: 24px;
+  }
+}
+
+@media (max-width: 1180px) {
+  /**
+   * 侧栏在窄窗口让 26px 出来（v0.82.6）。
+   *
+   * 窗口最小宽是 1080（electron/main.js 的 minWidth），扣掉侧栏 226 和
+   * .main 左右内边距 40 之后，正文只剩 814 —— 列表页那张表的最小宽度是 760+
+   * 标签栏 176，本来就装不下。这里先让 26px 是最便宜的一步：
+   * 导航项最长的「网站管理」4 个字 + 图标 + 计数徽标实测占 114px，
+   * 200 - 两侧内边距 16 = 184，仍然有余量，不会把字挤成省略号。
+   *
+   * 只动这一档：1200 以上侧栏保持 226，窄窗口才收窄，宽窗口的视觉不变。
+   */
+  :root {
+    --sidebar-w: 200px;
+  }
+  .pg-search {
+    flex-basis: 190px;
+    width: 190px;
+  }
+}
+
+@media (max-width: 1020px) {
+  .pg-search {
+    flex-basis: 150px;
+    width: 150px;
+  }
+  .pg-sort {
+    width: 104px;
+    flex-basis: 104px;
+  }
+}
+
+/* 更窄时优先保住搜索和排序（筛选维度已经在右栏筛选卡里，不再和工具条抢宽度） */
+@media (max-width: 980px) {
+  /* 选择器带 .pg-bar 才压得住 antd 后注入的 .ant-select { display:flex } */
+  .pg-bar .ant-segmented-item-label {
+    padding: 0 var(--sp-2);
+  }
+}
+
+@media (max-width: 860px) {
+  .pg-search {
+    flex-basis: 120px;
+    width: 120px;
+    min-width: 110px;
+  }
+  .pg-sort {
+    width: 96px;
+    flex-basis: 96px;
+  }
+}
+
+/**
+ * 页面根容器撑满可视高度。
+ *
+ * 为什么：列表页数据少的时候（比如只有 2 行），
+ * 内容高度只有 400px 左右，下面 400+ px 会直接露出背景图，
+ * 视觉上像"页面没铺满"。撑满后由 .panel 兜底成白底。
+ *
+ * :has(.page-with-aside) 那条是给四个「左标签栏 + 表格」的列表页
+ * （用例 / 压测脚本 / 知识库 / 测试笔记）：它们内部本来就有
+ * .page-main > .panel > .ant-table-wrapper 这条滚动链，但根容器只有
+ * min-height:100%（下限，不是定高），内容一多就撑高，于是滚动的变成 .main，
+ * 表头跟着走。这里把根容器钉成 100%，滚动才真正落在 .ant-table-wrapper 里，
+ * 表头 sticky 才有地方可粘。
+ * 其他页面（设置 / 工具箱这种长内容）保持 min-height，行为不变。
+ */
+.main > div {
+  min-height: 100%;
+  display: flex;
+  flex-direction: column;
+}
+
+.main:not(.main--collection) > div:has(.page-with-aside) {
+  height: 100%;
+}
+
+.page-title {
+  font-size: var(--fs-lg);
+  /* 22px = .pg-title 的行高：两个页头的标题盒必须一样高，
+     y 起点才不会差出来（详见 .pg-head 那段注释） */
+  line-height: 22px;
+  font-weight: 650;
+  letter-spacing: -0.2px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  /* 9 个自建页的 .page-title 从 <div> 换成了 <h1>（读屏要能按标题跳转），
+     h1 自带 UA 的 .67em 上下边距会把页头撑高、标题下沉，所以在这里归零；
+     字号/行高/字重跟 .pg-title 同一套，视觉与改造前逐像素一致。 */
+  margin: 0;
+}
+
+.page-desc {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  /* 1px 行距 + 16px 行高 = .pg-head-main 的 gap:1px + .pg-desc 的 16px，
+     两套页头里「标题→描述」的垂直距离必须逐像素一致 */
+  line-height: 16px;
+  margin-top: 1px;
+}
+
+/*
+ * 页头右侧动作区（v0.91.2 扩容）。
+ *
+ * 以前这里只放三两个按钮；现在「代码目录 / 报告目录 / 运行环境」这类**入口行**
+ * 也搬进来了（用户批注：别在页头下面再压一整行）。所以加三条：
+ *   · flex-wrap: wrap     —— 窄窗口宁可折成两行，也不许把标题挤没
+ *   · justify-content: flex-end —— 折行后仍然靠右对齐
+ *   · max-width: 62%      —— 给标题留出至少三分之一，长标题还能显示
+ */
+.page-head-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  /* 62% 时「代码调试」那串运行环境 chips 会折成两行、页头被撑到 93px；
+     70% 能让它在 1264 窗口里一行放完，同时标题仍有 30% 可用 */
+  max-width: 70%;
+}

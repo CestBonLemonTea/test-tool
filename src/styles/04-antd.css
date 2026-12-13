@@ -1,0 +1,234 @@
+/* ============================================================================
+ * 04-antd.css  —— styles.css 的一个片段（不要单独引用，由 scripts/build-styles.cjs 拼接）
+ *
+ * antd 局部覆盖 —— **必须排在 03 之后**，否则组件默认样式会把覆盖压回去
+ *
+ * 改样式改这里，然后跑 `npm run build:styles`（或 build:renderer，它会先拼）
+ * 生成 src/styles.css。自检会校验「聚合文件 = 片段按序拼接」，两边不一致直接红。
+ * ============================================================================ */
+
+/* ================= 10 antd 局部覆盖（只作用于列表页面板） ================= */
+/**
+ * 原来的选择器是全局 `.ant-table-*`，弹窗 / 设置页里的表格也被压扁。
+ * 现在只命中 .panel（其他列表页）和 .pg-surface（PageShell），
+ * 弹窗里的表格保持 antd 默认行高。
+ *
+ * 行高收到 38px 左右：一屏能多看 3-4 行，长列表滚动更少。
+ */
+.panel .ant-table-tbody > tr > td,
+.pg-surface .ant-table-tbody > tr > td {
+  padding: 9px 14px !important;
+}
+
+.panel .ant-table-thead > tr > th,
+.pg-surface .ant-table-thead > tr > th {
+  padding: 9px 14px !important;
+  font-size: var(--fs-sm);
+}
+
+/* 面板头（筛选栏）也收紧一点 */
+.panel-head {
+  padding: var(--sp-2) var(--sp-3);
+}
+
+/**
+ * 加载蒙层（antd <Spin>）= 骨架之外的第二套加载语言，这里把它对齐到同一套色。
+ *
+ * 全站加载态原来有三套各写各的：4 个页面用骨架（.loading-rows）、3 个页面用
+ * <Spin> 蒙层、1 个弹窗用裸转圈。骨架那边是灰条，蒙层这边是 antd 默认的
+ * 「内容整体淡成 50% + 一个紫点」，两者放在相邻页面里像两个产品。
+ * 现在：蒙层底色用 --surface 半透明（和卡片同源）、转圈用 --primary（跟主题）、
+ * 文案用 --muted + --fs-sm（和 .state-empty-desc 同档）。
+ */
+.ant-spin-blur::after {
+  background: color-mix(in srgb, var(--surface) 62%, transparent);
+}
+
+.ant-spin .ant-spin-text,
+.ant-spin-container .ant-spin-text {
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.ant-spin-dot .ant-spin-dot-item {
+  background-color: var(--primary);
+}
+
+/**
+ * 弹窗宽度护栏。
+ *
+ * width={} 是内联 px（13 档），CSS 没法逐档收敛，但至少能保证
+ * 「窗口被拉小的时候弹窗不顶出屏幕」—— 原来 860px 宽的弹窗在 1024 宽的
+ * 小屏上会横着溢出去，底部的按钮点不到。
+ */
+.ant-modal {
+  max-width: calc(100vw - 2 * var(--sp-6));
+}
+
+/**
+ * 弹窗正文限高（v0.82.1）：让正文自己滚，footer 常驻在弹窗底部。
+ *
+ * 病根：全项目的「新增 / 编辑」都走 antd Modal 默认布局，正文没有高度上限 ——
+ * 字段一多弹窗就跟着长高，长到超过窗口后整页开始滚，footer 里的「取消 / 保存」
+ * 就被推到内容最下面，用户得先翻到底才点得到（站点编辑里变量表一多就能复现）。
+ *
+ * 为什么不逐个弹窗配 styles.body：全项目 20 多个弹窗都是同一套默认布局，
+ * 一条全局规则一次收敛；逐个配等于把「正文要限高」这条约定抄 20 份，
+ * 以后新加的弹窗漏抄一个，症状就回来一半。真有弹窗需要例外（见下），
+ * 在它自己那一处覆盖即可，别反过来把全局规则撤了。
+ *
+ * 220 这个数 = 表头（modal-header，含标题与右上角关闭按钮）+ 底部按钮区（modal-footer）
+ * + 弹窗上下边距（垂直居中留白 + 内部 padding），按本项目默认字号实测约占 200px 出头，
+ * 取 220 留一点余量。于是正文最多占满「100vh - 220px」，剩下的部分由 body 自己滚。
+ *
+ * overscroll-behavior: contain —— 正文滚到尽头时别把滚动传给页面：
+ * 否则弹窗里的长表单还在滚，背后的列表也跟着动，手感像是「弹窗在漂」。
+ *
+ * 边界（只限高，不改内部行为）：
+ *   · footer={null} 的弹窗：没有 footer 可保，限高只是让正文内滚，不影响其它；
+ *   · 自带内层滚动的弹窗（代码块、IoIntroModal 等）：它们的内层滚动容器
+ *     与外层是两套，这条只在外层兜底，不会把内层滚区压扁 —— 所以别去动它们的样式。
+ */
+.ant-modal-body {
+  max-height: calc(100vh - 220px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /*
+   * v0.82.4：上下各一道淡淡的渐隐阴影 —— 「下面还有内容，可以继续滚」的提示。
+   *
+   * 做法是纯 CSS 的滚动阴影：两层「与弹窗本色同色的渐变」（盖住即将滚出/已滚入的
+   * 内容边缘）+ 两层很淡的径向阴影，配 background-attachment: local/scroll。
+   * local 那两层的坐标系随内容滚，scroll 那两层固定在视口 —— 于是内容滚到顶时
+   * 顶部阴影自己消失、滚到底时底部阴影自己消失，不需要任何 JS 或滚动监听。
+   *
+   * 宽度只有 24px（阴影 8px），不占布局、不改内边距，也不挡点击。
+   * 颜色必须用弹窗自己的底色：写死 #fff 在自定义底色弹窗上会露出白边。
+   */
+  background:
+    linear-gradient(var(--ant-color-bg-elevated, #fff) 30%, rgba(255, 255, 255, 0)) center top,
+    linear-gradient(rgba(255, 255, 255, 0), var(--ant-color-bg-elevated, #fff) 70%) center bottom,
+    radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0)) center top,
+    radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0)) center bottom;
+  background-repeat: no-repeat;
+  background-size: 100% 24px, 100% 24px, 100% 8px, 100% 8px;
+  background-attachment: local, local, scroll, scroll;
+}
+
+/* 注：原来这里还有一段「页头压缩」的后置覆盖块
+ *   （.page-head { margin-bottom: 12px } + .page-title { font-size: 18px }），
+ *   它的存在本身就是两套页头没有合并的证据：主规则写 16px/19px，末尾再改一遍。
+ *   v0.89.0 之后 .page-head（普通页面，44px）与 .pg-head（PageShell，72px
+ *   渐变条）是两套各写各的规则 —— 不再是别名，但也不要再加「后置覆盖」：
+ *   改哪个页头就改它自己那条，别再在文件末尾补刀。 */
+
+
+/* ============================================================
+ * 设置页：目录配置行
+ *
+ * 6 个目录挤在一张卡里，每行「标签 + 输入框 + 选择按钮」，
+ * 下面跟一行灰色说明。比原来 4 张独立的卡紧凑很多。
+ * ============================================================ */
+.dir-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: var(--sp-2) 0;
+}
+
+.dir-row-label {
+  width: 108px;
+  flex: 0 0 108px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+
+.dir-row-hint {
+  font-size: var(--fs-sm);
+  padding-left: 120px;
+  margin-top: -2px;
+  padding-bottom: var(--sp-1);
+  line-height: 1.5;
+}
+
+
+/* ============================================================
+ * 设置页：目录层级（1 级工作区 → 2 级子目录）
+ *
+ * 为什么要有层级：
+ *   7 个目录平铺时用户不知道谁管谁，也不知道「配了工作区就不用配子目录」。
+ *   视觉上分出 1 级 / 2 级 + 缩进竖线，一眼看出归属关系。
+ * ============================================================ */
+.dir-level-1 {
+  position: relative;
+  padding: var(--sp-1) var(--sp-2) var(--sp-2);
+  border-radius: var(--radius-lg);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-soft);
+}
+
+.dir-level-badge {
+  display: inline-block;
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-md);
+  background: var(--primary);
+  color: var(--text-invert);
+  font-weight: 600;
+  letter-spacing: 0.3px;
+  margin-bottom: 2px;
+}
+
+/* 2 级：左边一条竖线，表示「挂在 1 级下面」 */
+.dir-level-2 {
+  position: relative;
+  margin-top: var(--sp-3);
+  padding-left: var(--sp-4);
+  border-left: 2px solid var(--line);
+  margin-left: var(--sp-2);
+}
+
+.dir-level-2 .dir-level-badge {
+  background: var(--line-soft);
+  color: var(--text-body);
+}
+
+.dir-level-title {
+  font-size: var(--fs-sm);
+  margin-bottom: var(--sp-1);
+}
+
+/* 2 级行再缩进一格，和竖线对齐 */
+.dir-sub-row .dir-row-label {
+  width: 100px;
+  flex: 0 0 100px;
+}
+
+.dir-sub-row .dir-row-hint {
+  padding-left: 112px;
+}
+
+/* 竖线末端收个圆角，看起来像树 */
+.dir-level-2::after {
+  content: '';
+  position: absolute;
+  left: -2px;
+  bottom: 0;
+  width: 2px;
+  height: 12px;
+  background: linear-gradient(180deg, var(--line), transparent);
+}
+
+
+/* 代码体检：覆盖矩阵的范围筛选行 */
+.cov-scope {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: var(--sp-2) var(--sp-3);
+  margin-bottom: var(--sp-2);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-soft);
+}
