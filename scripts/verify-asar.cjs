@@ -325,8 +325,40 @@ async function main() {
    * 顺手加一条压缩特征：压缩后平均行长会从几十字节涨到几千字节，
    * 用「字节/行 > 200」判断压缩真的生效（和 test-bundle 那条同一口径）。
    */
-  await check('dist/app.js 体积像样（> 1 MB，别是半截产物；v0.73 起压缩后约 1.85 MB）', () =>
-    appJs.length > 1024 * 1024 ? true : appJs.length + ' 字节，太小了'
+  /*
+   * v0.98.0：产物是 ESM + 代码分割，入口 app.js 只有 400 多 KB。
+   * 这条的本意是「抓打了个空壳」，所以判据改成量**入口 + 全部 chunk 的总和**，
+   * 而不是删掉它 —— 删了就等于放弃"包是不是完整"这条唯一的下限。
+   */
+  const packedChunks = (() => {
+    try {
+      const list = asar.listPackage(ASAR_PATH) || [];
+      return list
+        .map((p) => String(p).split(path.sep).join('/'))
+        .filter((p) => /^\/dist\/chunks\/.+\.js$/.test(p));
+    } catch (e) {
+      return [];
+    }
+  })();
+  const packedChunkBytes = packedChunks.reduce((sum, rel) => {
+    try {
+      return sum + asar.extractFile(ASAR_PATH, asarFileArg(rel.replace(/^\//, ''))).length;
+    } catch (e) {
+      return sum;
+    }
+  }, 0);
+  const packedJsTotal = appJs.length + packedChunkBytes;
+
+  await check('dist 的 js 总量像样（入口 + chunks > 1 MB，别是半截产物）', () =>
+    packedJsTotal > 1024 * 1024 ? true : packedJsTotal + ' 字节，太小了'
+  );
+
+  /*
+   * 拆包最致命的失败是「chunk 没打进 asar」—— 表现为装完能开、一点某个页面就白屏。
+   * 这条必须单独断言，因为总量检查在"入口够大"时也可能通过。
+   */
+  await check('chunks 真的进包了（拆包后漏打 chunk = 点页面白屏）', () =>
+    packedChunks.length > 0 ? true : '包里没有 dist/chunks/*.js，拆包产物没打进去'
   );
   await check('dist/app.js 是压缩过的（字节/行 > 200，否则说明 --minify 没生效）', () => {
     const lines = appText.split('\n').length;
