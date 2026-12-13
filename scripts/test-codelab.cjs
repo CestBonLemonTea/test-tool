@@ -113,13 +113,27 @@ const javaPlan = codelab.buildRunPlan({
 });
 check('java 文件名跟着类名走', javaPlan.files[0].name === 'Hello.java', javaPlan.files[0].name);
 check('java 是两步（javac + java）', javaPlan.steps.length === 2, javaPlan.steps.length);
-check('java 第一步是 javac', javaPlan.steps[0].cmd === RT_OK.java.javac && javaPlan.steps[0].args[0] === 'Hello.java', javaPlan.steps[0]);
-check(
-  'java 第二步是 java -cp . Hello',
+/*
+ * v1.1.0：javac 必须带 `-encoding UTF-8`。
+ *
+ * 中文 Windows 上 javac 默认按平台编码（GBK）解码源文件，
+ * 而编辑器写出去的是 UTF-8 —— 任何中文字符串都报「编码GBK的不可映射字符」，编译必失败。
+ * 实测：`javac Main.java` 报错；`javac -encoding UTF-8 Main.java` 退出码 0。
+ */
+check('java 第一步是 javac', javaPlan.steps[0].cmd === RT_OK.java.javac, javaPlan.steps[0]);
+check('javac 带 -encoding UTF-8（中文 Windows 上不指定就按 GBK 解码，中文全报错）',
+  (() => { const a = javaPlan.steps[0].args; const i = a.indexOf('-encoding'); return i >= 0 && a[i + 1] === 'UTF-8'; })(),
+  javaPlan.steps[0].args);
+check('javac 的文件名仍在参数里（加 -encoding 没把文件挤掉）', javaPlan.steps[0].args.indexOf('Hello.java') >= 0, javaPlan.steps[0].args);
+check('java 第二步是 java -cp . Hello',
   javaPlan.steps[1].cmd === RT_OK.java.java &&
-    JSON.stringify(javaPlan.steps[1].args) === JSON.stringify(['-cp', '.', 'Hello']),
-  javaPlan.steps[1]
+    JSON.stringify(javaPlan.steps[1].args) === JSON.stringify(['-Dfile.encoding=UTF-8', '-cp', '.', 'Hello']),
+  javaPlan.steps[1].args
 );
+/* v1.1.0：-Dfile.encoding=UTF-8 让控制台打印中文不乱码（实测中文正常输出） */
+check('java 运行带 -Dfile.encoding=UTF-8（不然控制台中文乱码）',
+  javaPlan.steps[1].args.indexOf('-Dfile.encoding=UTF-8') >= 0,
+  javaPlan.steps[1].args);
 
 let javacErr = '';
 try {

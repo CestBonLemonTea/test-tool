@@ -282,9 +282,17 @@ function buildRunPlan(input) {
     className,
     files: [{ name: file, content: src }],
     steps: [
-      { cmd: javaRt.javac, args: [file], cwd },
+      /*
+ * v1.1.0：**必须显式指定 -encoding UTF-8**。
+ *
+ * 中文 Windows 上 javac 默认按平台编码（GBK）解码源文件，
+ * 而我们的模板和用户代码都是 UTF-8（编辑器写出去的就是 UTF-8），
+ * 于是任何中文字符串都报「编码GBK的不可映射字符」，编译直接失败。
+ * 同理 java 运行时也要 -Dfile.encoding=UTF-8，否则控制台打印中文会乱码。
+ */
+{ cmd: javaRt.javac, args: ['-encoding', 'UTF-8', file], cwd },
       // classpath 用当前目录：编译产物就在这里，不写 -cp . 有的环境找不到类
-      { cmd: javaRt.java, args: ['-cp', '.', className], cwd }
+      { cmd: javaRt.java, args: ['-Dfile.encoding=UTF-8', '-cp', '.', className], cwd }
     ]
   };
 }
