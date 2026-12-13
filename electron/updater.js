@@ -531,9 +531,13 @@ function probe(url) {
         } catch (e) {
           /* 已经结束 */
         }
+        /*
+         * v0.99.2：probe 只探文件大小、不下载字节，这里**没有 received 变量**。
+         * 原来从 downloadSegment 抄 idle 实现时把这个字段一起带过来了 ——
+         * 一旦超时触发就 ReferenceError（checkJs 抓到的）。
+         */
         done({
           ok: false,
-          received,
           code: 'SEGMENT_TIMEOUT',
           message: '分段下载超时（' + Math.round(SEGMENT_IDLE_TIMEOUT_MS / 1000) + ' 秒没有任何数据）'
         });
@@ -623,8 +627,41 @@ function downloadSegment(url, start, end, filePath, onBytes) {
     let received = 0;
     let settled = false;
     let ws = null;
+    /*
+     * v0.99.2：**这一段自己的 idle 计时器**。
+     *
+     * 原来这里直接调 resetIdle()，而 resetIdle 定义在 probe() 的作用域里 ——
+     * 跨函数引用，运行时 ReferenceError（checkJs 抓到的真 bug）。
+     * 每段下载有自己的 req / received，计时器本来也该是本段的。
+     */
+    let idleTimer = null;
+    const clearIdle = () => {
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
+    };
+    const resetIdle = () => {
+      clearIdle();
+      idleTimer = setTimeout(() => {
+        try {
+          req.abort();
+        } catch (e) {
+          /* 已经结束 */
+        }
+        done({
+          ok: false,
+          received,
+          code: 'SEGMENT_TIMEOUT',
+          message: '分段下载超时（' + Math.round(SEGMENT_IDLE_TIMEOUT_MS / 1000) + ' 秒没有任何数据）'
+        });
+      }, SEGMENT_IDLE_TIMEOUT_MS);
+      if (idleTimer && typeof idleTimer.unref === 'function') idleTimer.unref();
+    };
+
     const done = (v) => {
       if (settled) return;
+      clearIdle();
       settled = true;
       // 取消 / 出错时把写流收掉：不然文件句柄留到进程退出才释放
       if (ws && !(v && v.ok)) {

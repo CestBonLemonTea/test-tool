@@ -348,6 +348,40 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     !/\/\* spin \*\//.test(u) && /await new Promise\(\(r\) => setTimeout\(r, 40\)\)/.test(u), 'busy wait back');
 }
 
+/*
+ * v0.99.2：作用域断言（checkJs 抓出两个真 bug 之后补的）。
+ *
+ * 为什么原来的断言没抓住：它们是跨全文正则，只能证明「文件里有这两样」，
+ * 证明不了「调用点在定义点的作用域内」。这里按函数体切片再判。
+ */
+{
+  const updaterSrc = require('fs').readFileSync(require('path').join(__dirname, '..', 'electron', 'updater.js'), 'utf8');
+  const sliceFn = (name, nextNames) => {
+    const i = updaterSrc.indexOf('function ' + name);
+    if (i < 0) return '';
+    let end = updaterSrc.length;
+    for (const n of nextNames) {
+      const j = updaterSrc.indexOf('function ' + n, i + 10);
+      if (j > 0 && j < end) end = j;
+    }
+    return updaterSrc.slice(i, end);
+  };
+  const probeBody = sliceFn('probe', ['downloadSegment', 'download']);
+  const segBody = sliceFn('downloadSegment', ['download']);
+
+  check('每个函数自己的作用域：downloadSegment 自己定义 resetIdle（不是跨函数借用）',
+    segBody.indexOf('resetIdle()') >= 0 && /const resetIdle\s*=/.test(segBody),
+    'resetIdle 定义不在 downloadSegment 内 —— 运行时 ReferenceError');
+
+  check('每个函数自己的作用域：probe 的 idle 回调不引用不存在的 received',
+    !/done\(\{[\s\S]{0,150}?received,/.test(probeBody) || /let received|const received/.test(probeBody),
+    'probe 里用了 received 却没定义 —— 超时触发时 ReferenceError');
+
+  check('probe 与 downloadSegment 各有一份 idle 计时器（互不借用）',
+    /const resetIdle\s*=/.test(probeBody) && /const resetIdle\s*=/.test(segBody),
+    (probeBody.match(/const resetIdle/g) || []).length + ' / ' + (segBody.match(/const resetIdle/g) || []).length);
+}
+
 const failed = results.filter((r) => !r.ok);
   console.log('===== 更新模块测试 =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
