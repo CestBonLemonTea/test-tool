@@ -593,6 +593,43 @@ function mountDetail(record) {
 /** 虚拟节点是组件（antd 假组件）时取它的名字 */
 const compName = (n) => (n && typeof n.type === 'function' && n.type.__name) || '';
 
+/*
+ * v1.1.1：**hooks 数量必须与渲染分支无关**。
+ *
+ * React #310 的定义就是两次渲染之间 hooks 数量变了，典型成因是某个 hook
+ * 写在提前 return 之后。v1.1.0 的窗口重构就踩了这个：
+ * `visibleDetailFields` / `detailSections` 两个 useMemo 放在 `if (!record) return null;` 之后，
+ * record 为空时少执行 2 个 → 所有资产的详情全炸（用户报的就是这个）。
+ *
+ * 用现成的迷你运行时分别按两种 record 走一遍，比较 hookIndex 终值。
+ */
+{
+  const countHooks = (record) => {
+    hookSlots.length = 0;
+    hookIndex = 0;
+    pendingEffects = [];
+    dirty = false;
+    componentFn = detail.default;
+    const props = { record, conf: CONF, linkMap: {}, onClose: () => {}, onEdit: () => {}, onDeleted: () => {} };
+    try {
+      runRenderLoop(props);
+    } catch (e) {
+      /* 渲染可能因为假组件缺能力而抛，没关系 —— hook 计数在抛之前已经积累 */
+    }
+    return hookIndex;
+  };
+
+  const withRecord = countHooks(makeRecord(ELEMENTS_JSON));
+  const withoutRecord = countHooks(null);
+
+  check('hooks 数量与渲染分支无关（record 为空/有值执行同样多的 hook —— React #310 的根因）',
+    withRecord === withoutRecord,
+    { withRecord, withoutRecord });
+  check('至少执行了 10 个 hook（防止上面那条因为两个都是 0 而假绿）',
+    withRecord >= 10,
+    withRecord);
+}
+
 const mounted = mountDetail(makeRecord(ELEMENTS_JSON));
 const allNodes = mounted.nodes;
 const table = allNodes.find((n) => n.type === 'table');

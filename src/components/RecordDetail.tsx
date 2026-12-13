@@ -664,9 +664,63 @@ export default function RecordDetail({
     }
   };
 
-  if (!record) return null;
-  const data = record.data || {};
+    /*
+   * v1.1.1：挪到提前 return 之前。
+   *
+   * 原来这两个 useMemo 在 `if (!record) return null;` 之后，导致：
+   *   record 为空 → 27 个 hook；record 有值 → 29 个 hook。
+   * React 检测到 hooks 数量变化，直接抛 #310（所有资产的详情全炸）。
+   *
+   * 规则：**所有 hook 必须在任何提前 return 之前**。
+   * 它们依赖的 data 也跟着上移 —— 空记录时 data = {}，过滤出来是空数组，安全。
+   */
+  const data = (record && record.data) || {};
 
+/**
+   * 详情里真正要显示的那批字段（三过滤：hideInDetail / onlyFor / hideEmpty）。
+   * 平铺模式和分区模式共用这一份过滤口径，避免两处各判一次。
+   */
+  const visibleDetailFields = useMemo(
+    () =>
+      conf.fields
+        .filter((f: any) => !f.hideInDetail)
+        .filter((f: any) => matchOnlyFor(f, data.kind))
+        .filter((f: any) => {
+          if (f.type === 'metrics') return true;
+          return !(f.hideEmpty && (data[f.key] === undefined || data[f.key] === null || data[f.key] === ''));
+        }),
+    [conf, data]
+  );
+
+  /**
+   * 窗口模式的分区定义。
+   *
+   * 优先读集合配置 `conf.detailSections`（形如 [{ title, keys }]）——
+   * 分区是「这个集合长什么样」的一部分，跟字段定义放一起最合适。
+   * 没配就用一个兜底：单分区、标题为空（退化成原来的平铺观感，只是带一层容器）。
+   *
+   * 没被任何分区点名、又确实要显示的字段，归进最后一个「其它」分区，保证不丢字段。
+   */
+  const detailSections = useMemo(() => {
+    const configured: { title: string; keys: string[] }[] = Array.isArray(conf.detailSections)
+      ? conf.detailSections
+      : [];
+    if (!configured.length) return [{ title: '', keys: visibleDetailFields.map((f: any) => f.key) }];
+
+    const assigned = new Set<string>();
+    const sections = configured.map((s: any) => {
+      const keys: string[] = Array.isArray(s.keys) ? s.keys.filter((k: any) => typeof k === 'string') : [];
+      keys.forEach((k) => assigned.add(k));
+      return { title: String(s.title || ''), keys };
+    });
+    // 兜底：还有没被分区的可见字段（未来集合加了字段、忘了写进分区）也照常显示
+    const rest = visibleDetailFields.map((f: any) => f.key).filter((k) => !assigned.has(k));
+    if (rest.length) sections.push({ title: '其它', keys: rest });
+    return sections.filter((s) => s.keys.length);
+  }, [conf, visibleDetailFields]);
+
+  if (!record) return null;
+  
   // 关联字段：把 id 换成「名称 · 环境」；目标记录被删了就给个明确提示，别露 id
   const links: Record<string, string> = { ...linkMap };
   for (const f of conf.fields) {
@@ -1296,49 +1350,7 @@ export default function RecordDetail({
     );
   };
 
-  /**
-   * 详情里真正要显示的那批字段（三过滤：hideInDetail / onlyFor / hideEmpty）。
-   * 平铺模式和分区模式共用这一份过滤口径，避免两处各判一次。
-   */
-  const visibleDetailFields = useMemo(
-    () =>
-      conf.fields
-        .filter((f: any) => !f.hideInDetail)
-        .filter((f: any) => matchOnlyFor(f, data.kind))
-        .filter((f: any) => {
-          if (f.type === 'metrics') return true;
-          return !(f.hideEmpty && (data[f.key] === undefined || data[f.key] === null || data[f.key] === ''));
-        }),
-    [conf, data]
-  );
-
-  /**
-   * 窗口模式的分区定义。
-   *
-   * 优先读集合配置 `conf.detailSections`（形如 [{ title, keys }]）——
-   * 分区是「这个集合长什么样」的一部分，跟字段定义放一起最合适。
-   * 没配就用一个兜底：单分区、标题为空（退化成原来的平铺观感，只是带一层容器）。
-   *
-   * 没被任何分区点名、又确实要显示的字段，归进最后一个「其它」分区，保证不丢字段。
-   */
-  const detailSections = useMemo(() => {
-    const configured: { title: string; keys: string[] }[] = Array.isArray(conf.detailSections)
-      ? conf.detailSections
-      : [];
-    if (!configured.length) return [{ title: '', keys: visibleDetailFields.map((f: any) => f.key) }];
-
-    const assigned = new Set<string>();
-    const sections = configured.map((s: any) => {
-      const keys: string[] = Array.isArray(s.keys) ? s.keys.filter((k: any) => typeof k === 'string') : [];
-      keys.forEach((k) => assigned.add(k));
-      return { title: String(s.title || ''), keys };
-    });
-    // 兜底：还有没被分区的可见字段（未来集合加了字段、忘了写进分区）也照常显示
-    const rest = visibleDetailFields.map((f: any) => f.key).filter((k) => !assigned.has(k));
-    if (rest.length) sections.push({ title: '其它', keys: rest });
-    return sections.filter((s) => s.keys.length);
-  }, [conf, visibleDetailFields]);
-
+  
   /** 一个分区里的字段行（按该分区声明的 key 顺序，保留集合里原有的字段顺序） */
   const renderSection = (section: { title: string; keys: string[] }) => {
     const fieldByKey = new Map(visibleDetailFields.map((f: any) => [f.key, f] as [string, any]));

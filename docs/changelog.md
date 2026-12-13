@@ -4,6 +4,60 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.1.1 的行为变化（修复 v1.1.0 引入的重伤：所有资产「查看详情」全炸 · React #310）**：
+
+**一、症状**
+
+用户报：「所有资产的查看详情有问题」，报错 `Minified React error #310`，
+出错区域覆盖 `collection:sites` / `collection:sqls` 等**全部集合**。
+
+**二、根因：hooks 写在了提前 return 之后**
+
+```js
+if (!record) return null;                        // 提前 return（第 667 行）
+…
+const visibleDetailFields = useMemo(…);          // hook 在它后面（第 1303 行）
+const detailSections = useMemo(…);               // 第 1324 行
+```
+
+`record` 为空时只执行 **27 个 hook**，有值时执行 **29 个** ——
+React 检测到两次渲染的 hooks 数量不一致，直接抛 #310。
+
+这两个 `useMemo` 是 v1.1.0「详情改居中窗口」时新加的，位置放在了提前 return 之后。
+**React 的硬规则：任何 hook 都不能出现在条件分支或提前 return 之后。**
+
+**三、修法**
+
+把两个 `useMemo` 连同它们依赖的 `data` 一起挪到 `if (!record) return null;` **之前**：
+
+```js
+const data = (record && record.data) || {};   // 空记录用 {}，安全
+const visibleDetailFields = useMemo(…);       // 过滤结果为空数组，不影响渲染
+const detailSections = useMemo(…);
+if (!record) return null;
+```
+
+**四、真机验证（不是看代码推断）**
+
+用真 React + 真浏览器渲染，四种情况全过、零错误：
+
+| 场景 | 结果 |
+|---|---|
+| `record = null`（走提前 return 分支） | ✅ |
+| `record` 有值（完整渲染） | ✅ |
+| 再切回 `null` | ✅ |
+| **同一实例内 null → 有值 → null**（#310 最典型触发场景） | ✅ |
+
+**五、新增断言防回潮**
+
+`test-detail-placeholder` 复用现成的迷你 hooks 运行时，分别按 null / 有值走一遍，
+断言 `hookIndex` 终值相等；再加一条「至少 10 个 hook」防止两边都是 0 时假绿。
+
+反证过：把两个 useMemo 挪回提前 return 之后 → 套件立刻变红（退出码 1）；还原 → 131/131 通过。
+
+**六、测试**：unit **115 套件 / 10,472 项**；`check` 10 类 0 错 0 警。
+
+
 **v1.1.0 的行为变化（资产详情改居中窗口 + 修 Java 单文件编译必失败）**：
 
 **一、资产详情：侧边栏 → 居中窗口**
