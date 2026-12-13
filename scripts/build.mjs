@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 const root = path.resolve(import.meta.dirname, '..');
@@ -103,6 +103,28 @@ if (!previewMode) {
 }
 if (minify) {
   args.push('--minify');
+}
+
+/*
+ * v1.0.0：**构建前清空 chunks/**。
+ *
+ * chunk 文件名带内容 hash（`chunks/[name]-[hash]`），而 esbuild 只写新文件、不删旧文件 ——
+ * 每改一次代码就多留一份永远加载不到的旧 chunk。后果有两个：
+ *   ① 体积统计虚高（实测虚报了 108KB，把预算顶红了）；
+ *   ② 安装包里塞着历史版本的代码片段。
+ *
+ * 只清 chunks/ 这一层：dist 根下的 app.js / styles.css / brand.png / meta.json 是固定名，
+ * 会被下一次写入覆盖；先删掉反而留出一个"文件不存在"的窗口。
+ */
+const chunkDir = path.join(buildDir, 'chunks');
+if (existsSync(chunkDir)) {
+  for (const name of readdirSync(chunkDir)) {
+    try {
+      rmSync(path.join(chunkDir, name), { recursive: true, force: true });
+    } catch (e) {
+      /* 单个删不掉不影响构建，esbuild 会覆盖同名文件 */
+    }
+  }
 }
 
 const result = spawnSync(exe, args, { cwd: root, stdio: 'inherit' });

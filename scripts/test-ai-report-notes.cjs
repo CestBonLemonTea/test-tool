@@ -744,7 +744,10 @@ function section11() {
   check('注脚渲染在聚类卡内、样本行下面', page.indexOf('noteByKey[c.key]') > page.indexOf('cluster-sample'), 'note placement');
 
   const panel = read('src/components/ai/AiClusterNotesPanel.tsx');
-  check('面板在没配时返回 null（不是灰按钮）', /if \(avail !== 'yes'\) return null;/.test(panel), 'no null guard');
+  /* v1.0.0：改成「没配要说清原因」，与另外三个 AI 面板同一契约 */
+check('面板在没配时渲染原因提示（不是静默消失、也不是灰按钮）',
+  /AiUnavailableHint/.test(panel) && !/if \(avail !== 'yes'\) return null;/.test(panel),
+  'no hint guard');
   check('面板复用 AiSourceMark（统一来源标记）', /import AiSourceMark/.test(panel) && /<AiSourceMark/.test(panel), 'no source mark');
   check('注脚行带「大概率：」「先看：」两段', /大概率：/.test(panel) && /先看：/.test(panel), 'missing labels');
   check('面板按 code 分层给标题与「先干嘛」', /clusterNotesErrorText/.test(panel) && /'no-clusters':/.test(panel) && /'parse-failed':/.test(panel) && /hint:/.test(panel), 'error layering');

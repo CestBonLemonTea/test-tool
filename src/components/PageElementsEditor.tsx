@@ -1038,7 +1038,7 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
       {/* 顶部工具条：按顺序逐行高亮（进度只在内存里） */}
       <div className="pe-sniff-bar" style={SNIFF_BAR_STYLE}>
         {/* loading + disabled：点下去就锁住，连点不会再拉起第二个浏览器（bugD） */}
-        <Button size="small" onClick={startSequence} loading={sniff.busy} disabled={sniff.busy}>
+        <Button className="pe-tool-btn pe-tool-btn-verify" size="small" onClick={startSequence} loading={sniff.busy} disabled={sniff.busy}>
           ▶ 按顺序校验
         </Button>
         {/*
@@ -1047,17 +1047,24 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
           启动录制器反而是少数（很多人用 IDEA/PyCharm 插件或浏览器扩展录）。
           名字跟着主要用途走，否则用户会以为必须先点它拉起录制器才能用。
         */}
-        <Button size="small" onClick={openCodegen} disabled={sniff.busy}>
+        <Button className="pe-tool-btn pe-tool-btn-grab" size="small" onClick={openCodegen} disabled={sniff.busy}>
           ⚡ 快速识别
         </Button>
         {/* AI 定位建议：粘一段 HTML → 2~3 条候选 → 每条都跑实时校验（canCall 为假时整块不渲染） */}
         {aiLocatorReady ? (
-          <Button size="small" onClick={() => setAiLocatorOpen(true)}>
+          <Button className="pe-tool-btn pe-tool-btn-ai" size="small" onClick={() => setAiLocatorOpen(true)}>
             AI 定位建议
           </Button>
         ) : null}
         <span style={{ fontSize: 12, color: 'var(--text-3)' }}>
-          校验：从第一行开始逐行高亮；识别：粘一段定位器代码（或拉起录制器）自动入库；AI 定位建议：粘一段 HTML，候选逐个校验后才给采纳
+          {/*
+           * v0.100.3：关键词同色加粗（用户在截图里提的）。
+           * 原来一整行都是同一种灰，读完还不知道哪个词对应哪个按钮；
+           * 现在「校验」「识别」「AI 定位建议」各自跟按钮同色，扫一眼能对上。
+           */}
+          <span className="pe-hint-key pe-hint-key-verify">校验</span>：从第一行开始逐行高亮；
+          <span className="pe-hint-key pe-hint-key-grab">识别</span>：粘一段定位器代码（或拉起录制器）自动入库；
+          <span className="pe-hint-key pe-hint-key-ai">AI 定位建议</span>：粘一段 HTML，候选逐个校验后才给采纳
         </span>
         {String(pageUrl || '').trim() ? null : (
           <Tag color="orange" style={{ fontSize: 11 }}>

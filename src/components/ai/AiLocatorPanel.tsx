@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { Button, Input, Modal, Space, Tag, Tooltip } from 'antd';
 import api from '../../api';
 import AiSourceMark from './AiSourceMark';
+import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import { errorTextOf } from './explainText';
 
 /**

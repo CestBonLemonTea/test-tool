@@ -5787,6 +5787,77 @@ body {
   background: var(--primary-soft, #eef0ff);
 }
 
+/* ===== v0.100.3：AI 面板不可用时的提示条 ===== */
+/*
+ * 原来配置不全时面板整块消失，用户分不清「没配」和「没这功能」。
+ * 现在留一行：淡底色 + 小标签 + 一句说清缺什么，不抢主视觉。
+ */
+.ai-unavail {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 8px 0;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-soft, #f7f8fb);
+  border: 1px dashed var(--border, #e3e6ef);
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.6;
+  color: var(--text-2, #6b7280);
+}
+.ai-unavail-tag {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--bg, #fff);
+  border: 1px solid var(--border, #e3e6ef);
+  color: var(--text-2, #6b7280);
+  font-weight: 600;
+  white-space: nowrap;
+}
+.ai-unavail-tag-warn {
+  border-color: var(--warning, #faad14);
+  color: var(--warning, #ad6800);
+  background: var(--warning-soft, #fffbe6);
+}
+.ai-unavail-text {
+  min-width: 0;
+}
+
+/* ===== v0.100.3：页面元素工具条的三个按钮视觉区分 ===== */
+/*
+ * 用户反馈：三个按钮长一样，下面的说明文字也没重点，认不出来谁是谁。
+ * 做法：一支自己的颜色 + 说明文字里的关键词同色加粗（见 PageElementsEditor 的 JSX）。
+ * 颜色取自现有令牌，不引入新色值。
+ */
+.pe-tool-btn {
+  font-weight: 600;
+}
+/* 按顺序校验 —— 中性蓝灰，最常用所以最不抢眼 */
+.pe-tool-btn-verify {
+  color: var(--primary, #4f46e5);
+  border-color: var(--primary-soft, #c7d2fe);
+}
+/* 快速识别 —— 暖色，和"抓取"这个动作对应 */
+.pe-tool-btn-grab {
+  color: var(--warning, #d97706);
+  border-color: var(--warning, #fcd34d);
+}
+/* AI 定位建议 —— 紫色，和 AI 来源标记同色系，一眼看出是模型给的东西 */
+.pe-tool-btn-ai {
+  color: var(--ai, #7c3aed);
+  border-color: var(--ai-border, #ddd6fe);
+  background: var(--ai-soft, #f5f3ff);
+}
+
+/* 说明文字里的关键词：同色 + 加粗，扫一眼就知道哪句对应哪个按钮 */
+.pe-hint-key {
+  font-weight: 700;
+}
+.pe-hint-key-verify { color: var(--primary, #4f46e5); }
+.pe-hint-key-grab   { color: var(--warning, #d97706); }
+.pe-hint-key-ai     { color: var(--ai, #7c3aed); }
+
 /* ============================================================================
  * 04-antd.css  —— styles.css 的一个片段（不要单独引用，由 scripts/build-styles.cjs 拼接）
  *

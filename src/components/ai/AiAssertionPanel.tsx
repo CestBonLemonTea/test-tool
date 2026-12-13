@@ -6,6 +6,7 @@ import { toast } from '../../msg';
 import { canCall, describeState } from '../../../shared/aiConfig';
 import { fmtTime } from '../../utils';
 import AiSourceMark from './AiSourceMark';
+import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import { createSlot } from '../../features/handoff/createSlot';
 import type { ApiBricksStep } from '../api-bricks/apiBrickHelpers';
 import {
@@ -126,6 +127,8 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle }: 
    * 先画一个按钮再让它消失，会出现「点了没反应」那一下。
    */
   const [avail, setAvail] = useState<'unknown' | 'yes' | 'no'>('unknown');
+  /** v0.100.3：不可用时也要说清原因，别再静默消失 */
+  const [why, setWhy] = useState<AiUnavailableReason | null>(null);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<AssertionResult | null>(null);
   /** 勾中的候选下标；**默认空**（勾了才进积木，这是规划的原话） */
@@ -150,10 +153,23 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle }: 
       try {
         const cfg = await api.aiConfig();
         if (!alive) return;
-        setAvail(canCall(cfg) ? 'yes' : 'no');
+        if (canCall(cfg)) {
+          setAvail('yes');
+        } else {
+          setAvail('no');
+          /* describeState 已经能给出精确原因，这里别再扔掉了 */
+          const st = describeState(cfg);
+          setWhy(st.tone === 'off' ? { kind: 'off' } : { kind: 'missing', text: st.text });
+        }
       } catch (e) {
-        // 读不到配置按「没配」处理：不给一个点了就报错的按钮
-        if (alive) setAvail('no');
+        // 读不到配置：以前直接当「没配」静默消失，现在把故障说出来
+        if (alive) {
+          setAvail('no');
+          setWhy({
+            kind: 'error',
+            text: String((e && (e as any).message) || e || '读取配置失败'),
+          });
+        }
       }
     })();
     return () => {
@@ -204,7 +220,15 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle }: 
     });
   };
 
-  if (avail !== 'yes') return null;
+  /*
+   * v0.100.3：**不再静默消失**。
+   * 原来越是配置有问题，面板越是完全不可见 —— 用户分不清「没配」和「没这功能」。
+   * 现在留一行说明，配置齐全才是真按钮。
+   */
+  if (avail !== 'yes') {
+    if (avail === 'unknown') return null;
+    return <AiUnavailableHint reason={why || { kind: 'off' }} what={"生成断言建议"} />;
+  }
 
   const candidates: AssertionCandidate[] = result && result.ok ? result.candidates : [];
   const meta = (result && result.meta) || {};

@@ -353,7 +353,33 @@ const assertCode = stripComments(assertSrc);
     return /toast\(/.test(between) && !/api\./.test(between);
   })(), 'guard 分支里出现了接口调用');
 
-  check('配没配只认 canCall（没配整块不渲染，不是灰按钮）', /if \(avail !== 'yes'\) return null;/.test(panelSrc) && /canCall\(/.test(panelSrc), 'canCall 门缺失');
+  /*
+ * v1.0.0：语义升级 —— 从「没配就消失」改成「没配要说明原因」。
+ *
+ * 旧断言咬的是 `/if \(avail !== 'yes'\) return null;/` 这个字符串。
+ * 用户实际体验证明那个设计有问题：配了却看不到时，
+ * 「没配」和「没这功能」在界面上完全无法区分，只能反复找按钮。
+ *
+ * 新契约三条（比旧的更严）：
+ *   ① 仍然只认 canCall 判可用（不许绕过）；
+ *   ② 不可用时**不许**渲染可点按钮（保留"不给点了就报错的按钮"这个原意）；
+ *   ③ 不可用时**必须**渲染 AiUnavailableHint 说清缺什么。
+ */
+{
+  const noNullReturn = !/if \(avail !== 'yes'\) return null;/.test(panelSrc);
+  const usesCanCall = /canCall\(/.test(panelSrc);
+  const hasHint = /AiUnavailableHint/.test(panelSrc);
+  check('配没配只认 canCall（不绕过可用性判定）', usesCanCall, 'canCall 门缺失');
+  check('不可用时不返回 null，而是渲染原因提示（v1.0.0）', noNullReturn && hasHint, JSON.stringify({ noNullReturn, hasHint }));
+  check('不可用时的分支里没有可点按钮（不给点了就报错的按钮）',
+    (() => {
+      const i = panelSrc.indexOf("if (avail !== 'yes')");
+      if (i < 0) return false;
+      const seg = panelSrc.slice(i, panelSrc.indexOf('\n  }', i) + 4);
+      return !/<Button/.test(seg);
+    })(),
+    '不可用分支里出现了 Button');
+}
   check('切记录重判可用性（依赖里有 recordId，不做全局缓存）', /\[collection, recordId\]/.test(panelSrc), '依赖数组没带记录');
   check('整块顶部用 AiSourceMark 而不是自己写一行灰字', /<AiSourceMark/.test(panelSrc) && /from '\.\/AiSourceMark'/.test(panelSrc), '没有复用来源标记');
   check('每条候选行首都有固定的来源标位（「模型」）', /ai-assert-origin/.test(panelSrc) && /模型/.test(panelSrc), '候选行缺来源标位');
