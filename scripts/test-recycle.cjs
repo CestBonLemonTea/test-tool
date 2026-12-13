@@ -410,7 +410,18 @@ const store = require(path.join(proj, 'electron', 'store'));
   check('SQL 表单里有「转化为变量」按钮', /转化为变量/.test(readSrc('src/components/RecordForm.tsx')), 'no button');
   check(
     '只给 sqls 的 sql 字段显示按钮',
-    /conf\.key === 'sqls' && f\.key === 'sql'/.test(readSrc('src/components/RecordForm.tsx')),
+    /*
+   * v0.92.3：能力开关化 —— 现在验「配置声明 sqlEditorField = sql」+「表单读这个能力」，
+   * 光验其中一边都会放走真问题（配置漏了按钮消失；代码没读配置则能力形同虚设）。
+   */
+  (() => {
+    const formsrc = readSrc('src/components/RecordForm.tsx');
+    const { COLLECTIONS } = require(require('path').join(__dirname, '..', 'shared', 'collections.js'));
+    const sqls = COLLECTIONS.find((c) => c.key === 'sqls');
+    const confOk = !!(sqls && sqls.capabilities && sqls.capabilities.sqlEditorField === 'sql');
+    const codeOk = /capabilitiesOf\(conf\)\.sqlEditorField === f\.key/.test(formsrc);
+    return confOk && codeOk;
+  })(),
     'guard missing'
   );
   check('主进程装配层没被塞业务代码', !/trash|recycle|回收站/i.test(readSrc('electron/main.js')), 'main.js touched');

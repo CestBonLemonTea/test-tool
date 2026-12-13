@@ -1005,7 +1005,7 @@ export default function CollectionPage({
      * 要用就在列表里点一下『设为环境』」，老记录继续靠兼容口径算环境。
      * 只有 sites 需要；别的集合传 null，保持原行为。
      */
-    setFormPrefill(conf.key === 'sites' ? { asEnv: false } : null);
+    setFormPrefill(capabilitiesOf(conf).formPrefillAsEnv ? { asEnv: false } : null);
     setFormWarnings([]);
     setFormSeq((n) => n + 1);
     setFormOpen(true);
@@ -2301,7 +2301,7 @@ React.useEffect(() => {
     onOpenCase,
     onNavigate,
     extraActions:
-      conf.key === 'flows' && detail ? (
+      capabilitiesOf(conf).flowDetail && detail ? (
         <Space size={4} align="center">
           <Button
             size="small"
@@ -2869,7 +2869,7 @@ React.useEffect(() => {
           loadAll();
           onCounts();
           // 网站信息改了（根地址 / 环境标签）→ 页头的当前环境胶囊也要跟着变
-          if (conf.key === 'sites') refreshEnv();
+          if (capabilitiesOf(conf).envRefreshOnSave) refreshEnv();
           if (detail && saved && detail.id === saved.id) setDetail(saved);
         }}
       />

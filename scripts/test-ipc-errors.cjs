@@ -84,6 +84,29 @@ async function main() {
     check('LOCKED 原样抛出（不加前缀）', !!locked.error && locked.error.message === '已锁定' && locked.error.code === 'LOCKED', locked.error && locked.error.message);
   }
 
+  /* ---------- 3. dialog:pick 的共用实现（v0.92.3 通道收敛第一阶段） ---------- */
+  {
+    const { pickPaths, sanitizeFilters } = require(path.join(ROOT, 'electron', 'ipc', 'dialog-pick.js'));
+
+    const okDeps = { dialog: { showOpenDialog: async () => ({ canceled: false, filePaths: ['D:/a'] }) }, getWindow: () => null };
+    const cancelDeps = { dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) }, getWindow: () => null };
+
+    const picked = await pickPaths(okDeps, { kind: 'dir', title: '选择目录' });
+    check('选到路径 → ok:true 且带 paths', picked.ok === true && picked.paths[0] === 'D:/a', JSON.stringify(picked));
+
+    const canceled = await pickPaths(cancelDeps, {});
+    check('用户取消 → ok:false + canceled:true（不是错误）', canceled.ok === false && canceled.canceled === true, JSON.stringify(canceled));
+
+    const f1 = sanitizeFilters([{ name: '图片', extensions: ['PNG', '.jpg'] }]);
+    check('过滤器扩展名被规范化（小写、去点）', !!f1 && f1[0].extensions.join(',') === 'png,jpg', JSON.stringify(f1));
+
+    const f2 = sanitizeFilters([{ name: '全都要', extensions: ['*'] }, { name: 'x', extensions: [] }]);
+    check('通配/空过滤器被丢掉（不允许 *）', f2 === undefined, JSON.stringify(f2));
+
+    const f3 = sanitizeFilters('not-an-array');
+    check('脏输入不炸（返回 undefined）', f3 === undefined, JSON.stringify(f3));
+  }
+  
   const failed = results.filter((r) => !r.ok);
   console.log('===== IPC 错误整形（行为测试）=====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

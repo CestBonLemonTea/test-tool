@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { capabilitiesOf } from '../features/collections/capabilities';
 import { Drawer, Button, Tag, Space, Popconfirm, Select, Tooltip } from 'antd';
 import {
   CopyOutlined,
@@ -466,9 +467,10 @@ export default function RecordDetail({
     if (typeof fn === 'function') Promise.resolve(fn()).catch(() => {});
   };
 
-  const isApis = conf.key === 'apis';
+  const caps = capabilitiesOf(conf);
+  const isApis = caps.respExamplePreview;
   /** 站点详情：根地址有「自动派生」这层语义（见 renderValue 里的 baseUrl 分支） */
-  const isSite = conf.key === 'sites';
+  const isSite = caps.envUrlHint;
 
   /**
    * 当前环境（只给「绑定环境」留空时的那句提示用）。
@@ -1360,7 +1362,7 @@ export default function RecordDetail({
             用这条接口生成代码
           </Button>
         ) : null}
-        {conf.key === 'sqls' ? (
+        {caps.sqlEditorField ? (
           <Button size="small" icon={<CopyOutlined />} onClick={() => setVarOpen(true)}>
             填充变量并复制
           </Button>
@@ -1461,7 +1463,7 @@ export default function RecordDetail({
         接口记录在「最近执行」下面。用户是看着报错点它的，不能放到页头右上角去。
         没配 AI 时组件自己返回 null（整块消失，不是灰按钮），这里不重复判一次。
       */}
-      {conf.key === 'runs' ? (
+      {caps.runSummary ? (
         <AiExplainPanel collection="runs" recordId={recordId} recordTitle={record.title} kindLabel="执行记录" />
       ) : null}
 

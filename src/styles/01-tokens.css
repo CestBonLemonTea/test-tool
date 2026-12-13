@@ -296,6 +296,26 @@
   --w-dialog-md: 640px;
   --w-dialog-lg: 720px;
   --w-dialog-xl: 860px;
+
+  /* ===== v0.92.3：把重复出现却写死的色值收成令牌（值没变，只是有了名字） ===== */
+  /** antd 主色（覆盖 antd 组件时用，别在业务样式里直接用） */
+  --ant-primary: #1677ff;
+  /** antd 次要文字（二级灰） */
+  --ant-text-secondary: #595959;
+  /** antd 禁用/占位文字 */
+  --ant-text-disabled: #8c8c8c;
+  /** antd 分隔线/边框的浅灰 */
+  --ant-border: #e5e7eb;
+  /** 测试环境：标签底色（浅蓝） */
+  --env-test-bg: #e8f1fe;
+  /** 测试环境：标签文字（深蓝，与底色对比 ≥4.5） */
+  --env-test-fg: #1c5fb8;
+  /** 测试环境：卡片底色（比标签再浅一度） */
+  --env-test-card: #f4f8fe;
+  /** 生产环境：卡片底色（暖白，标签本身保持原色） */
+  --env-prod-card: #fffdf5;
+  /** 品牌紫（图标/强调） */
+  --brand-violet: #5a45d6;
 }
 
 * {

@@ -58,6 +58,21 @@ export interface CollectionCapabilities {
   headerActions: HeaderAction[];
   /** 名称列宽百分比（0~100），其余列按权重分剩下的宽度 */
   titleWidthPct: number;
+
+  /** 新建表单预填里带 { asEnv: false }（网站管理用） */
+  formPrefillAsEnv: boolean;
+  /** baseUrl 字段旁给「跟随当前环境」提示 */
+  envUrlHint: boolean;
+  /** 保存后刷新环境条（网站地址变更后侧栏要跟着变） */
+  envRefreshOnSave: boolean;
+  /** 详情里有"流程步骤"视图 */
+  flowDetail: boolean;
+  /** 响应示例按 JSON 预览 */
+  respExamplePreview: boolean;
+  /** 用 SQL 编辑器渲染的字段名（null = 没有） */
+  sqlEditorField: string | null;
+  /** 详情里有"执行摘要" */
+  runSummary: boolean;
   /**
    * 「关联报告」锚点；null = 这个集合没有关联报告。
    *

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { capabilitiesOf } from '../features/collections/capabilities';
 import { Modal, Input, Select, DatePicker, Switch, Tooltip, Button, AutoComplete } from 'antd';
 import { ImportOutlined } from '@ant-design/icons';
 import dayjs from 'dayjs';
@@ -249,7 +250,7 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
   );
 
   /** 只有 sqls 集合的 sql 字段算「SQL 正文」 */
-  const isSqlField = (f: any) => conf.key === 'sqls' && f.key === 'sql';
+  const isSqlField = (f: any) => capabilitiesOf(conf).sqlEditorField === f.key;
 
   /** 变量表（data.vars 是 JSON 字符串） */
   const varsRows = useMemo(() => parseVars(String(data.vars || '')), [data.vars]);
@@ -574,7 +575,7 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
      * 现在留空 = 自动用地址的域名，输入框只负责「手动覆盖」这一条路径。
      * 派生/必填/报警的判断都在 features/env/siteBaseUrl.ts，这里只负责挂上去。
      */
-    if (conf.key === 'sites' && f.key === 'baseUrl') {
+    if (capabilitiesOf(conf).envUrlHint && f.key === 'baseUrl') {
       return (
         <SiteBaseUrlField
           value={String(v === undefined || v === null ? '' : v)}

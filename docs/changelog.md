@@ -4,6 +4,70 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v0.92.3 的行为变化（P2 四条：色值收令牌、capabilities 化、IPC 对话框收敛第一阶段、sql.js 换型评估）**：
+
+**一、硬编码色值 → 令牌**
+
+- 第一轮只做**等价替换**：写死的 hex 与某个已定义令牌的值完全相同时才换成 `var(--token)`，输出颜色一个字节都没变；
+- 第二轮把「重复出现但还没有令牌」的色值补了 **9 个语义令牌**（`--ant-primary` / `--env-test-bg` / `--env-test-fg` / `--env-test-card` / `--env-prod-card` / `--brand-violet` 等），值原样不动；
+- 一共替换 **14 处**，非令牌文件里还剩 **14 处**一次性状态色，**故意保留写死**（给一次性颜色硬起名字反而更难读）。
+
+> 零行为变化是证出来的：把重拼版的 `var()` 全部展开成实际值后，与 git HEAD 原版比骨架 —— **107,731 字符完全一致**，规则块 1200/1200。
+
+顺带修了 4 条「从 CSS 里抠 hex 算对比度」的断言：它们现在会**解析令牌**（`resolveColorValue`），所以以后颜色再搬进令牌也不会假红。测试标签对比度实测 **5.46:1**（AA 要求 4.5）。
+
+**二、集合页 capabilities 化（去掉 9 处认集合 key）**
+
+`collections.js` 承诺「加第 6 个集合只改本文件」，但框架里还有 9 处 `conf.key === 'sites'` 这类分支。现在新增 7 个能力开关：
+
+| 能力 | 归属 | 取代的判定 |
+|---|---|---|
+| `formPrefillAsEnv: false` | sites | `conf.key === 'sites' ? { asEnv: false }` |
+| `envRefreshOnSave` | sites | 保存后 `if (conf.key === 'sites') refreshEnv()` |
+| `envUrlHint` | sites | 详情/表单里的 baseUrl 派生行 |
+| `flowDetail` | flows | `conf.key === 'flows' && detail` |
+| `respExamplePreview` | apis | `const isApis = conf.key === 'apis'` |
+| `sqlEditorField: 'sql'` | sqls | `conf.key === 'sqls' && f.key === 'sql'` |
+| `runSummary` | runs | `conf.key === 'runs' ?` |
+
+`RecordDetail` / `RecordForm` / `CollectionPage` 三个文件里已经**没有任何 `conf.key === 'xxx'` 判定**（只剩注释里说明约定）。
+
+> 有 5 条旧断言钉住了 `conf.key === 'sites'` 这种写法，改完自然失效。**不是删掉**，而是升级成「配置声明 + 代码读能力」两边都验：配置漏了 → 行为消失；代码没读配置 → 能力形同虚设。
+
+**三、IPC 收敛第一阶段：对话框**
+
+14 个 `*:pickDir / pickFile / pickImage` 通道各自抄了一遍 `showOpenDialog` 的 title/properties/filters。现在：
+
+- `electron/ipc/dialog-pick.js`：唯一的对话框入口，含 `sanitizeFilters`（扩展名小写化、去点、**拒绝 `*` 通配**、上限保护）；
+- 新通道 **`dialog:pick`**（`{ title, kind, filters }` → `{ ok, canceled, paths }`，**无副作用**，新功能走它）；
+- 老通道保留兼容，先迁 2 个示范（`cases:pickDir`、`jmx:pickJmeter`）—— 它们的副作用（存设置、记白名单）留在原通道里。
+
+通道总数 143 → **144**，`test-ipc-unique` 的基数同步更新，并给 `dialog:pick` 加了 5 条行为断言（选到 / 取消 / 过滤规范化 / 拒绝通配 / 脏输入不炸）。
+
+> 为什么不一次改 14 个：老通道的副作用各不相同，一次性改风险高收益低。先把最重复的「对话框配置」收掉，新代码只走新通道。
+
+**四、sql.js → better-sqlite3：评估做完，换型按 ADR 走（这次不实施）**
+
+评审把这条列为「长期演进」。这次先回答**能不能换**，结论跟原来的假设相反：
+
+| 检查 | 结果 |
+|---|---|
+| 本机 VS 工具链 | 没有 |
+| `npm install better-sqlite3` | **42 秒装完**（用预编译二进制） |
+| 纯 Node（ABI 137）开库读写 | ✓ |
+| **Electron 45（ABI 150）真开库** | ✓ **通过** |
+
+原因是 better-sqlite3 **v13 起改用 N-API**，ABI 跨 Node/Electron 稳定 —— 「要 node-gyp 重编译」这个前提不成立了。
+
+**但这次没换**，理由写在 `docs/decisions/ADR-001-sqljs-vs-better-sqlite3.md`：`store.js` 是 1500 行数据层，备份/恢复/11 个迁移/断电恢复全建立在「内存库 + 全量导出」模型上；换 API 要动打包（原生 `.node` 必须 `asarUnpack`，而 `npmRebuild` 现在是 false）；现有 233 项 data-safety 测试直接依赖 sql.js。**收益还没到（库远没到 50MB、列表慢的主因是缺索引且已修），成本马上到。**
+
+ADR 里给了 6 步迁移路径（先加 `db-driver.js` 薄抽象 → 第二实现 → 两驱动跑同一套测试 → 切默认 → 改打包 → 删依赖）和**触发条件**（单集合 >2 万条 / 首屏 >300ms / 库 >50MB / 用户反馈保存卡顿），并留下可复跑的 `scripts/probe-better-sqlite3.cjs`。
+
+**五、检查项与测试**：`check` 8 类 0 错 0 警；unit 110 套件 / **10316 项**（+5）。
+
+**v0.92.2 的行为变化（P2 两条零风险项：styles.css 拆成 5 个片段 + 文档拆出 changelog/pitfalls）**：
+
+
 **v0.92.2 的行为变化（P2 两条零风险项：styles.css 拆成 5 个片段 + 文档拆出 changelog/pitfalls）**：
 
 **一、`styles.css` 从 8252 行单文件拆成 5 个片段**

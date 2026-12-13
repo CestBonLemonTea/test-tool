@@ -232,6 +232,24 @@ const ruleBody = (sel) => {
   const m = new RegExp('(?:^|\\n)\\s*' + esc + '\\s*\\{([^}]*)\\}').exec(cssCode);
   return m ? m[1] : null;
 };
+/**
+ * 从一段声明里取色值，支持写死 hex 与 var(--token) 两种写法。
+ *
+ * 为什么需要：v0.92.3 起环境标签的配色搬进了令牌（--env-test-bg 等）。
+ * 断言只认 `#xxxxxx` 就会拿到空串、对比度算成 0 —— 那是假红，不是真问题。
+ * 这里把 var(--x) 解析成 :root 里的实际值，断言继续成立。
+ */
+const resolveColorValue = (decl, prop) => {
+  const m = new RegExp(prop + '\\s*:\\s*([^;}]+)').exec(decl || '');
+  if (!m) return "";
+  const raw = m[1].trim();
+  const hex = /^#[0-9a-fA-F]{3,8}$/.exec(raw);
+  if (hex) return hex[0];
+  const varName = /^var\(\s*--([a-z0-9-]+)\s*\)$/i.exec(raw);
+  if (!varName) return "";
+  const def = new RegExp('--' + varName[1] + '\\s*:\\s*(#[0-9a-fA-F]{3,8})').exec(cssCode);
+  return def ? def[1] : "";
+};
 const hasToken = (name, value) => new RegExp('--' + name + ':\\s*' + value + '\\s*;').test(cssCode);
 
 /* ---------- 11.1 令牌：原型数值只允许在这里出现一次 ---------- */
@@ -351,9 +369,9 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check('测试环境卡片也有（side-env.is-test）', !!boxTest, 'no is-test box rule');
 
   if (tagTest && boxTest) {
-    const tagBg = (/background:\s*(#[0-9a-fA-F]{6})/.exec(tagTest[1]) || [])[1] || '';
-    const tagFg = (/(?<![-\w])color:\s*(#[0-9a-fA-F]{6})/.exec(tagTest[1]) || [])[1] || '';
-    const boxBg = (/background:\s*(#[0-9a-fA-F]{6})/.exec(boxTest[1]) || [])[1] || '';
+    const tagBg = resolveColorValue(tagTest[1], 'background');
+    const tagFg = resolveColorValue(tagTest[1], '(?<![-\\w])color');
+    const boxBg = resolveColorValue(boxTest[1], 'background');
     const ratio = tagBg && tagFg ? contrast(tagFg, tagBg) : 0;
     check(`测试标签文字压自己的底 ≥4.5（实际 ${fmt(ratio)}）`, ratio >= AA, tagFg + ' / ' + tagBg);
     check('测试标签底是蓝的（B 通道最大）', /^#[0-9a-f]{2}/i.test(tagBg) && parseInt(tagBg.substr(5, 2), 16) > parseInt(tagBg.substr(1, 2), 16), tagBg);
@@ -361,7 +379,7 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   }
 
   const prodBox = /\.side-env\.env-bar--prod\s*\{([^}]*)\}/.exec(cssCode);
-  const prodBg = prodBox ? (/background:\s*(#[0-9a-fA-F]{6})/.exec(prodBox[1]) || [])[1] || '' : '';
+  const prodBg = prodBox ? resolveColorValue(prodBox[1], 'background') : '';
   const warningSoft = /--warning-soft:\s*(#[0-9a-fA-F]{6})/.exec(cssCode);
   const warn = warningSoft ? warningSoft[1] : '';
   check('生产卡片底比黄色胶囊更浅（标签保持原色）', !!prodBg && !!warn && lum(prodBg) > lum(warn), `${prodBg} vs ${warn}`);

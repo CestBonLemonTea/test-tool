@@ -7,6 +7,7 @@
  * （要写库走 apis:sync，见 ipc-misc.js）。
  */
 const caseIndex = require('../cases');
+const { pickPaths } = require('./dialog-pick');
 const openapifile = require('../openapifile');
 const { acceptScanRoot } = require('../shared-helpers');
 
@@ -46,12 +47,10 @@ function register(deps) {
   handle('cases:pickDir', async () => {
     assertUnlocked();
     const settings = getSettings();
-    const result = await dialog.showOpenDialog(getWindow(), {
-      title: '选择用例目录',
-      properties: ['openDirectory']
-    });
-    if (result.canceled || !result.filePaths.length) return { ok: false };
-    settings.casesDir = result.filePaths[0];
+    // v0.92.3：对话框调用收口到 dialog-pick（副作用仍在本通道）
+    const picked = await pickPaths(deps, { title: '选择用例目录', kind: 'dir' });
+    if (!picked.ok) return { ok: false };
+    settings.casesDir = picked.paths[0];
     saveSettings();
     rememberPicked(settings.casesDir);
     return { ok: true, dir: settings.casesDir };

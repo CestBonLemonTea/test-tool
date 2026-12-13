@@ -14,6 +14,7 @@
  * 只读源码 + 跑纯函数，不起 Electron、不碰数据库。
  */
 const fs = require('fs');
+const { COLLECTIONS } = require(require('path').join(__dirname, '..', 'shared', 'collections.js'));
 const path = require('path');
 const esbuild = require('esbuild');
 
@@ -305,7 +306,23 @@ check('详情：导入了 siteBaseUrlSourceOf', /siteBaseUrlSourceOf/.test(detai
 check('详情：导入了 siteBaseUrlOf 取派生地址', /siteBaseUrlOf/.test(detailSrc), 'no siteBaseUrlOf');
 check('详情：auto 时挂灰色小标「自动」', /自动\s*<\/Tag>/.test(detailSrc) && /source === 'auto'/.test(detailSrc), 'no 自动 tag');
 check('详情：none 时仍是破折号', /source === 'none'/.test(detailSrc) && /muted">—/.test(detailSrc), 'none branch missing');
-check('详情：只对站点集合生效（apis 不受影响）', /isSite/.test(detailSrc) && /conf\.key === 'sites'/.test(detailSrc), 'no isSite guard');
+/*
+ * v0.92.3：能力开关化后不再按集合 key 判定。现在验**两件事**：
+ *   ① 配置里 sites 声明了 envUrlHint、apis 没有（否则「只对站点生效」无从谈起）；
+ *   ② 详情组件读的是这个能力，而不是写死 conf.key。
+ */
+check(
+  '详情：只对站点集合生效（配置声明 + 代码读能力，两边都验）',
+  (() => {
+    const sites = COLLECTIONS.find((c) => c.key === 'sites');
+    const apis = COLLECTIONS.find((c) => c.key === 'apis');
+    const confOk = !!(sites && sites.capabilities && sites.capabilities.envUrlHint === true) &&
+      !(apis && apis.capabilities && apis.capabilities.envUrlHint);
+    const codeOk = /caps\.envUrlHint/.test(detailSrc) && !/conf\.key === 'sites'/.test(detailSrc);
+    return confOk && codeOk;
+  })(),
+  'capabilities.envUrlHint 未接通'
+);
 
 /* ---------- 汇总 ---------- */
 console.log('');

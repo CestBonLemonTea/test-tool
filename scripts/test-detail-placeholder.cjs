@@ -293,6 +293,34 @@ const envSiteFields = realModule(path.join(ROOT, 'src', 'features', 'env', 'site
  */
 REAL_MODULES[pathKey(path.join(ROOT, 'src', 'msg.ts'))] = () => ({ __esModule: true, toast: () => {} });
 
+/*
+ * v0.92.3：RecordDetail 现在通过 capabilitiesOf(conf) 读能力开关，
+ * 桩表要跟上（这里给一个"全默认"的实现：所有能力关，等价于老行为里的非 sites/apis/sqls/runs）。
+ */
+REAL_MODULES[pathKey(path.join(ROOT, 'src', 'features', 'collections', 'capabilities.ts'))] = () => ({
+  __esModule: true,
+  /* 忠实代理：配置声明什么就给什么（一律 false 会让 apis 的按钮凭空消失） */
+  capabilitiesOf: (conf) => ({
+    open: null,
+    copyKinds: [],
+    sync: null,
+    showRunLog: false,
+    favorite: false,
+    headerActions: [],
+    titleWidthPct: 50,
+    linkedReport: null,
+    formPrefillAsEnv: false,
+    envRefreshOnSave: false,
+    envUrlHint: false,
+    flowDetail: false,
+    respExamplePreview: false,
+    sqlEditorField: null,
+    runSummary: false,
+    ...((conf && conf.capabilities) || {})
+  }),
+  hasHeaderAction: () => false
+});
+
 /** PageElementsEditor：要它真的 parseElements / normalizeMode，不自己再写一份解析 */
 let editor;
 try {
@@ -1020,7 +1048,9 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
       fields: [
         { key: 'name', label: '接口名', type: 'text' },
         { key: 'url', label: '地址', type: 'text' }
-      ]
+      ],
+      /* v0.92.3：真实配置里 apis 声明了 respExamplePreview；假 conf 要一致 */
+      capabilities: { respExamplePreview: true, headerActions: [], copyKinds: [] }
     };
     const apiRecord = { id: 7, title: '创建订单', favorite: 0, tags: [], updated_at: 1700000000000, data: { name: '创建订单', url: 'http://x/order' } };
     const mountApis = (extra) => {

@@ -296,6 +296,26 @@
   --w-dialog-md: 640px;
   --w-dialog-lg: 720px;
   --w-dialog-xl: 860px;
+
+  /* ===== v0.92.3：把重复出现却写死的色值收成令牌（值没变，只是有了名字） ===== */
+  /** antd 主色（覆盖 antd 组件时用，别在业务样式里直接用） */
+  --ant-primary: #1677ff;
+  /** antd 次要文字（二级灰） */
+  --ant-text-secondary: #595959;
+  /** antd 禁用/占位文字 */
+  --ant-text-disabled: #8c8c8c;
+  /** antd 分隔线/边框的浅灰 */
+  --ant-border: #e5e7eb;
+  /** 测试环境：标签底色（浅蓝） */
+  --env-test-bg: #e8f1fe;
+  /** 测试环境：标签文字（深蓝，与底色对比 ≥4.5） */
+  --env-test-fg: #1c5fb8;
+  /** 测试环境：卡片底色（比标签再浅一度） */
+  --env-test-card: #f4f8fe;
+  /** 生产环境：卡片底色（暖白，标签本身保持原色） */
+  --env-prod-card: #fffdf5;
+  /** 品牌紫（图标/强调） */
+  --brand-violet: #5a45d6;
 }
 
 * {
@@ -2955,8 +2975,8 @@ body {
   gap: 6px;
   padding: 2px 10px;
   border-radius: 6px;
-  border: 1px solid color-mix(in srgb, var(--tone) 26%, #fff);
-  background: color-mix(in srgb, var(--tone) 7%, #fff);
+  border: 1px solid color-mix(in srgb, var(--tone) 26%, var(--surface));
+  background: color-mix(in srgb, var(--tone) 7%, var(--surface));
   color: var(--tone);
   white-space: nowrap;
   line-height: 20px;
@@ -4110,7 +4130,7 @@ body {
  * 提醒**只改颜色不加图标**——它是一条常驻说明，不是错误态。
  */
 .skin-hint.is-warn {
-  color: var(--danger-text, #b42318);
+  color: var(--danger-text, var(--danger));
   line-height: 1.7;
 }
 
@@ -4724,7 +4744,7 @@ body {
   height: 64px;
   border-radius: 18px;
   background: var(--primary);
-  color: #fff;
+  color: var(--surface);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -5197,7 +5217,7 @@ body {
   margin: 6px 10px;
   border-radius: var(--radius-sm);
   /* 不再写 fallback：--warn-bg / --warn-line 已在 :root 里接成 --warning-* 的别名，
-     原来那对 fallback（#fffbe6 / #ffe58f）跟 --warning-line 不是同一个黄，
+     原来那对 fallback（var(--warning-soft) / #ffe58f）跟 --warning-line 不是同一个黄，
      两个页面因此长得不一样 */
   background: var(--warn-bg);
   border: 1px solid var(--warn-line);
@@ -5838,11 +5858,11 @@ body {
    * 顶部阴影自己消失、滚到底时底部阴影自己消失，不需要任何 JS 或滚动监听。
    *
    * 宽度只有 24px（阴影 8px），不占布局、不改内边距，也不挡点击。
-   * 颜色必须用弹窗自己的底色：写死 #fff 在自定义底色弹窗上会露出白边。
+   * 颜色必须用弹窗自己的底色：写死 var(--surface) 在自定义底色弹窗上会露出白边。
    */
   background:
-    linear-gradient(var(--ant-color-bg-elevated, #fff) 30%, rgba(255, 255, 255, 0)) center top,
-    linear-gradient(rgba(255, 255, 255, 0), var(--ant-color-bg-elevated, #fff) 70%) center bottom,
+    linear-gradient(var(--ant-color-bg-elevated, var(--surface)) 30%, rgba(255, 255, 255, 0)) center top,
+    linear-gradient(rgba(255, 255, 255, 0), var(--ant-color-bg-elevated, var(--surface)) 70%) center bottom,
     radial-gradient(farthest-side at 50% 0, rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0)) center top,
     radial-gradient(farthest-side at 50% 100%, rgba(0, 0, 0, 0.07), rgba(0, 0, 0, 0)) center bottom;
   background-repeat: no-repeat;
@@ -6178,12 +6198,12 @@ body {
 .jmx-run-panel {
   margin: 0 0 14px;
   padding: 12px 14px;
-  border: 1px solid var(--border, #e5e7eb);
+  border: 1px solid var(--border, var(--ant-border));
   border-radius: 10px;
   background: var(--panel, #fafafa);
 }
 .jmx-run-panel.is-running {
-  border-color: var(--accent, #1677ff);
+  border-color: var(--accent, var(--ant-primary));
 }
 .jmx-run-head {
   display: flex;
@@ -6201,7 +6221,7 @@ body {
 .jmx-run-sub {
   font-weight: 400;
   font-size: 12px;
-  color: var(--muted, #8c8c8c);
+  color: var(--muted, var(--ant-text-disabled));
   margin-left: 4px;
 }
 .jmx-run-head-actions {
@@ -6221,13 +6241,13 @@ body {
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  color: var(--muted, #8c8c8c);
+  color: var(--muted, var(--ant-text-disabled));
 }
 .jmx-run-phase.is-done {
   color: var(--ok, #389e0d);
 }
 .jmx-run-phase.is-active {
-  color: var(--accent, #1677ff);
+  color: var(--accent, var(--ant-primary));
   font-weight: 600;
 }
 .jmx-run-dot {
@@ -6237,18 +6257,18 @@ body {
 .jmx-run-progress {
   height: 4px;
   border-radius: 2px;
-  background: var(--border, #e5e7eb);
+  background: var(--border, var(--ant-border));
   overflow: hidden;
 }
 .jmx-run-bar {
   height: 100%;
-  background: var(--accent, #1677ff);
+  background: var(--accent, var(--ant-primary));
   transition: width 0.4s ease;
 }
 .jmx-run-status {
   margin-top: 6px;
   font-size: 12px;
-  color: var(--text-2, #595959);
+  color: var(--text-2, var(--ant-text-secondary));
 }
 .jmx-run-alert {
   margin-top: 10px;
@@ -6266,7 +6286,7 @@ body {
   gap: 18px;
   margin-top: 10px;
   font-size: 12px;
-  color: var(--text-2, #595959);
+  color: var(--text-2, var(--ant-text-secondary));
   flex-wrap: wrap;
 }
 .jmx-run-log {
@@ -6282,7 +6302,7 @@ body {
   line-height: 1.6;
 }
 .jmx-run-log-empty {
-  color: #8c8c8c;
+  color: var(--ant-text-disabled);
 }
 .jmx-run-log-line {
   white-space: pre-wrap;
@@ -6343,7 +6363,7 @@ body {
   padding: 10px 10px 12px 12px;
   border-radius: 10px;
   border: 1px solid var(--line-soft);
-  background: var(--surface, #fff);
+  background: var(--surface, var(--surface));
   box-shadow: 0 6px 20px rgba(31, 36, 48, 0.14);
   overflow: hidden;
   /* 入栈动效：6px 的下落 + 淡入，够看出「新来了一条」，又不至于晃眼 */
@@ -6371,7 +6391,7 @@ body {
   height: 18px;
   border-radius: 50%;
   font-size: 11px;
-  color: var(--text-invert, #fff);
+  color: var(--text-invert, var(--surface));
   margin-top: 1px;
 }
 
@@ -6452,10 +6472,10 @@ body {
 .tip-card--info {
   background: var(--primary-soft, #f1eefe);
   border-color: var(--primary-soft, #e0d9fb);
-  color: var(--primary-text, #5a45d6);
+  color: var(--primary-text, var(--brand-violet));
 }
 .tip-card--info .tip-icon {
-  background: var(--primary-text, #5a45d6);
+  background: var(--primary-text, var(--brand-violet));
 }
 
 .tip-card--success {
@@ -7274,13 +7294,13 @@ body {
 
 /* 生产环境：整块变黄（样式语言和页头那一版一致，只是换了壳） */
 /*
- * 生产环境的卡片底：比黄色胶囊（--warning-soft #fffbe6）**更浅一度**（v0.91.2 用户批注）。
+ * 生产环境的卡片底：比黄色胶囊（--warning-soft var(--warning-soft)）**更浅一度**（v0.91.2 用户批注）。
  * 用户的原话是「卡片底色比标签胶囊更浅一点，生产标签保持原色」——
- * 所以胶囊继续用 --warning-soft，这里只把卡片底退到 #fffdf5，黄还在，但不再糊成一片。
+ * 所以胶囊继续用 --warning-soft，这里只把卡片底退到 var(--env-prod-card)，黄还在，但不再糊成一片。
  */
 .side-env.env-bar--prod {
   border-color: var(--warning-line);
-  background: #fffdf5;
+  background: var(--env-prod-card);
 }
 .side-env.env-bar--prod .side-env-title {
   color: var(--warning);
@@ -7403,21 +7423,21 @@ body {
  *
  * 生产保持原来的黄（警示色不动）；测试是日常最常用的那档，以前是中性灰，
  * 在一排灰字里几乎看不见，现在给一档浅蓝，一眼能认出「当前在测试环境」。
- * 文字 #1c5fb8 压 #e8f1fe ≈ 6.3:1，远高于 AA 的 4.5。
+ * 文字 var(--env-test-fg) 压 var(--env-test-bg) ≈ 6.3:1，远高于 AA 的 4.5。
  */
 .env-bar-tag.is-test {
   border-color: #cfe1fb;
-  background: #e8f1fe;
-  color: #1c5fb8;
+  background: var(--env-test-bg);
+  color: var(--env-test-fg);
 }
 
 /*
  * 测试环境的整块卡片底：比胶囊**更浅一度**的蓝（用户明确要求这个层级关系）。
- * 胶囊 #e8f1fe 认得出是个标签，卡片 #f4f8fe 只是一层底，不会抢标签的注意力。
+ * 胶囊 var(--env-test-bg) 认得出是个标签，卡片 var(--env-test-card) 只是一层底，不会抢标签的注意力。
  */
 .side-env.is-test {
   border-color: #dfeafb;
-  background: #f4f8fe;
+  background: var(--env-test-card);
 }
 /* 「读取失败」不能长得像一句普通提示：环境读不出来时下面的地址全是猜的 */
 .env-bar-error {

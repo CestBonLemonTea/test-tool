@@ -13,6 +13,7 @@
  * 纯 unit 档：只读仓库文件 + 内存运算，不碰磁盘、不碰 electron、不渲染 React。
  */
 const fs = require('fs');
+const { COLLECTIONS } = require(require('path').join(__dirname, '..', 'shared', 'collections.js'));
 const path = require('path');
 const esbuild = require('esbuild');
 
@@ -176,7 +177,17 @@ let pending = Promise.resolve();
     /* CollectionPage 的接线：handler 存在、只翻一位、改完刷新 */
     check('接线：列表页有 onToggleEnv 且交给 useEnvColumns', /onToggleEnv/.test(collSrc) && /useEnvColumns\(conf\.key, all, \{ onToggleEnv, busyEnvId \}\)/.test(collSrc), 'not wired');
     check('接线：切换后刷新列表 + 环境缓存', /applySiteEnvToggle\(site, next\)/.test(collSrc) && /refreshEnv\(\)/.test(collSrc), 'no refresh');
-    check('接线：新建站点显式写 asEnv:false（不污染下拉）', /setFormPrefill\(conf\.key === 'sites' \? \{ asEnv: false \} : null\)/.test(collSrc), 'no explicit default');
+    /* v0.92.3：改为读能力开关 —— 配置声明 sites.formPrefillAsEnv=false，列表页据此预填 */
+check(
+  '接线：新建站点显式写 asEnv:false（不污染下拉）',
+  (() => {
+    const sites = COLLECTIONS.find((c) => c.key === 'sites');
+    const confOk = !!(sites && sites.capabilities && sites.capabilities.formPrefillAsEnv === false);
+    const codeOk = /capabilitiesOf\(conf\)\.formPrefillAsEnv/.test(collSrc);
+    return confOk && codeOk;
+  })(),
+  'formPrefillAsEnv 未接通'
+);
     check('接线：prefill 里非字段键（asEnv）会被带进表单数据', /for \(const k of Object\.keys\(extra\)\) if \(!\(k in init\)\) init\[k\] = extra\[k\]/.test(formSrc), 'prefill dropped');
     check('列表：站点列有切换入口（未点亮 = 文字按钮「设为环境」）', /设为环境/.test(listColumnsSrc), 'no button');
     check('列表：已点亮显示绿色小标签「环境」，且不是 ⭐', /site-env-tag/.test(listColumnsSrc) && !/⭐/.test(code(listColumnsSrc)), 'bad marker');
@@ -226,7 +237,17 @@ function runRest() {
     siteFieldHint('sites', 'url'),
     siteFieldHint('sites', 'baseUrl')
   ]);
-  check('表单：根地址字段换成派生行组件（不再是普通输入框）', /conf\.key === 'sites' && f\.key === 'baseUrl'/.test(formSrc) && /SiteBaseUrlField/.test(formSrc), 'not replaced');
+  /* v0.92.3：根地址派生行改由 capabilities.envUrlHint 驱动 */
+check(
+  '表单：根地址字段换成派生行组件（不再是普通输入框）',
+  (() => {
+    const sites = COLLECTIONS.find((c) => c.key === 'sites');
+    const confOk = !!(sites && sites.capabilities && sites.capabilities.envUrlHint === true);
+    const codeOk = /envUrlHint && f\.key === 'baseUrl'/.test(formSrc) && /SiteBaseUrlField/.test(formSrc);
+    return confOk && codeOk;
+  })(),
+  'envUrlHint 未接通'
+);
   check('表单：地址字段那行灰字已挂上', /siteFieldHint\(conf\.key, f\.key\)/.test(formSrc), 'hint not wired');
   check('表单：保存前跑 siteFormBlockers（纯路径不写空根地址）', /siteFormBlockers\(conf\.key, data\)/.test(formSrc), 'no blocker');
 

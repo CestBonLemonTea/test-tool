@@ -6,6 +6,7 @@
  * JMeter 探测与启动逻辑在 shared-helpers.js（app / jtl 域也要用）。
  */
 const jmxIndex = require('../jmx');
+const { pickPaths } = require('./dialog-pick');
 const jmxgen = require('../../shared/jmxgen');
 // CSV 路径规划（纯字符串，和渲染进程共用同一份判断）
 const jmxCsv = require('../../shared/jmxCsv');
@@ -452,13 +453,14 @@ function register(deps) {
   handle('jmx:pickJmeter', async () => {
     assertUnlocked();
     const settings = getSettings();
-    const result = await dialog.showOpenDialog(getWindow(), {
+    // v0.92.3：对话框调用收口到 dialog-pick（副作用仍在本通道）
+    const picked = await pickPaths(deps, {
       title: '选择 jmeter.bat',
-      properties: ['openFile'],
+      kind: 'file',
       filters: [{ name: 'JMeter 启动脚本', extensions: ['bat', 'cmd', 'sh'] }]
     });
-    if (result.canceled || !result.filePaths.length) return { ok: false };
-    settings.jmeterPath = result.filePaths[0];
+    if (!picked.ok) return { ok: false };
+    settings.jmeterPath = picked.paths[0];
     saveSettings();
     // jmeter.bat 可能在任意安装目录（不在白名单里），记一下会话根备查
     rememberPicked(settings.jmeterPath);

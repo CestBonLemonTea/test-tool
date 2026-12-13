@@ -207,12 +207,12 @@
 .jmx-run-panel {
   margin: 0 0 14px;
   padding: 12px 14px;
-  border: 1px solid var(--border, #e5e7eb);
+  border: 1px solid var(--border, var(--ant-border));
   border-radius: 10px;
   background: var(--panel, #fafafa);
 }
 .jmx-run-panel.is-running {
-  border-color: var(--accent, #1677ff);
+  border-color: var(--accent, var(--ant-primary));
 }
 .jmx-run-head {
   display: flex;
@@ -230,7 +230,7 @@
 .jmx-run-sub {
   font-weight: 400;
   font-size: 12px;
-  color: var(--muted, #8c8c8c);
+  color: var(--muted, var(--ant-text-disabled));
   margin-left: 4px;
 }
 .jmx-run-head-actions {
@@ -250,13 +250,13 @@
   align-items: center;
   gap: 5px;
   font-size: 12px;
-  color: var(--muted, #8c8c8c);
+  color: var(--muted, var(--ant-text-disabled));
 }
 .jmx-run-phase.is-done {
   color: var(--ok, #389e0d);
 }
 .jmx-run-phase.is-active {
-  color: var(--accent, #1677ff);
+  color: var(--accent, var(--ant-primary));
   font-weight: 600;
 }
 .jmx-run-dot {
@@ -266,18 +266,18 @@
 .jmx-run-progress {
   height: 4px;
   border-radius: 2px;
-  background: var(--border, #e5e7eb);
+  background: var(--border, var(--ant-border));
   overflow: hidden;
 }
 .jmx-run-bar {
   height: 100%;
-  background: var(--accent, #1677ff);
+  background: var(--accent, var(--ant-primary));
   transition: width 0.4s ease;
 }
 .jmx-run-status {
   margin-top: 6px;
   font-size: 12px;
-  color: var(--text-2, #595959);
+  color: var(--text-2, var(--ant-text-secondary));
 }
 .jmx-run-alert {
   margin-top: 10px;
@@ -295,7 +295,7 @@
   gap: 18px;
   margin-top: 10px;
   font-size: 12px;
-  color: var(--text-2, #595959);
+  color: var(--text-2, var(--ant-text-secondary));
   flex-wrap: wrap;
 }
 .jmx-run-log {
@@ -311,7 +311,7 @@
   line-height: 1.6;
 }
 .jmx-run-log-empty {
-  color: #8c8c8c;
+  color: var(--ant-text-disabled);
 }
 .jmx-run-log-line {
   white-space: pre-wrap;
@@ -372,7 +372,7 @@
   padding: 10px 10px 12px 12px;
   border-radius: 10px;
   border: 1px solid var(--line-soft);
-  background: var(--surface, #fff);
+  background: var(--surface, var(--surface));
   box-shadow: 0 6px 20px rgba(31, 36, 48, 0.14);
   overflow: hidden;
   /* 入栈动效：6px 的下落 + 淡入，够看出「新来了一条」，又不至于晃眼 */
@@ -400,7 +400,7 @@
   height: 18px;
   border-radius: 50%;
   font-size: 11px;
-  color: var(--text-invert, #fff);
+  color: var(--text-invert, var(--surface));
   margin-top: 1px;
 }
 
@@ -481,10 +481,10 @@
 .tip-card--info {
   background: var(--primary-soft, #f1eefe);
   border-color: var(--primary-soft, #e0d9fb);
-  color: var(--primary-text, #5a45d6);
+  color: var(--primary-text, var(--brand-violet));
 }
 .tip-card--info .tip-icon {
-  background: var(--primary-text, #5a45d6);
+  background: var(--primary-text, var(--brand-violet));
 }
 
 .tip-card--success {
@@ -1303,13 +1303,13 @@
 
 /* 生产环境：整块变黄（样式语言和页头那一版一致，只是换了壳） */
 /*
- * 生产环境的卡片底：比黄色胶囊（--warning-soft #fffbe6）**更浅一度**（v0.91.2 用户批注）。
+ * 生产环境的卡片底：比黄色胶囊（--warning-soft var(--warning-soft)）**更浅一度**（v0.91.2 用户批注）。
  * 用户的原话是「卡片底色比标签胶囊更浅一点，生产标签保持原色」——
- * 所以胶囊继续用 --warning-soft，这里只把卡片底退到 #fffdf5，黄还在，但不再糊成一片。
+ * 所以胶囊继续用 --warning-soft，这里只把卡片底退到 var(--env-prod-card)，黄还在，但不再糊成一片。
  */
 .side-env.env-bar--prod {
   border-color: var(--warning-line);
-  background: #fffdf5;
+  background: var(--env-prod-card);
 }
 .side-env.env-bar--prod .side-env-title {
   color: var(--warning);
@@ -1432,21 +1432,21 @@
  *
  * 生产保持原来的黄（警示色不动）；测试是日常最常用的那档，以前是中性灰，
  * 在一排灰字里几乎看不见，现在给一档浅蓝，一眼能认出「当前在测试环境」。
- * 文字 #1c5fb8 压 #e8f1fe ≈ 6.3:1，远高于 AA 的 4.5。
+ * 文字 var(--env-test-fg) 压 var(--env-test-bg) ≈ 6.3:1，远高于 AA 的 4.5。
  */
 .env-bar-tag.is-test {
   border-color: #cfe1fb;
-  background: #e8f1fe;
-  color: #1c5fb8;
+  background: var(--env-test-bg);
+  color: var(--env-test-fg);
 }
 
 /*
  * 测试环境的整块卡片底：比胶囊**更浅一度**的蓝（用户明确要求这个层级关系）。
- * 胶囊 #e8f1fe 认得出是个标签，卡片 #f4f8fe 只是一层底，不会抢标签的注意力。
+ * 胶囊 var(--env-test-bg) 认得出是个标签，卡片 var(--env-test-card) 只是一层底，不会抢标签的注意力。
  */
 .side-env.is-test {
   border-color: #dfeafb;
-  background: #f4f8fe;
+  background: var(--env-test-card);
 }
 /* 「读取失败」不能长得像一句普通提示：环境读不出来时下面的地址全是猜的 */
 .env-bar-error {

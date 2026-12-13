@@ -129,6 +129,12 @@ const COLLECTIONS = [
      * 页面只读这里，不再按 key 写 if/else —— 加第 6 个集合时只改本文件。
      */
     capabilities: {
+    /** 保存后刷新环境条：地址改名/改 URL 后，侧栏环境卡要跟着变 */
+    envRefreshOnSave: true,
+    /** baseUrl 字段旁给『跟随当前环境』提示（详情 + 表单共用） */
+    envUrlHint: true,
+    /** 新建时预填 { asEnv: false }：网站默认不当环境入口（v0.92.3 从 conf.key 判定升格） */
+    formPrefillAsEnv: false,
       open: 'url',
       copyKinds: ['accounts'],
       sync: null,
@@ -198,6 +204,8 @@ const COLLECTIONS = [
     listFields: ['db'],
     actions: ['sql'],
     capabilities: {
+    /** 哪个字段用 SQL 编辑器渲染（null / 缺省 = 没有） */
+    sqlEditorField: 'sql',
       open: null,
       copyKinds: ['sql'],
       sync: null,
@@ -234,6 +242,8 @@ const COLLECTIONS = [
     filterField: 'kind',
     noFavorite: true,
     capabilities: {
+    /** 详情里显示"执行摘要"（结果 / 耗时 / 失败用例数） */
+    runSummary: true,
       open: null,
       copyKinds: ['text'],
       sync: null,
@@ -400,6 +410,8 @@ const COLLECTIONS = [
     actions: ['curl'],
     sync: 'openapi',
     capabilities: {
+    /** 详情里把响应示例按 JSON 预览（而不是原始文本） */
+    respExamplePreview: true,
       open: null,
       copyKinds: ['curl', 'text'],
       sync: 'openapi',
@@ -567,6 +579,8 @@ const COLLECTIONS = [
     listFields: ['pageName'],
     noFavorite: true,
     capabilities: {
+    /** 详情里显示"流程步骤"视图（把步骤数组画成有序列表） */
+    flowDetail: true,
       open: null,
       copyKinds: ['text'],
       sync: null,
