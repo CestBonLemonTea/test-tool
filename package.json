@@ -32,7 +32,6 @@
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.15",
-    "better-sqlite3": "^13.2.0",
     "ejs": "^3.1.10",
     "js-yaml": "^4.3.2",
     "sql.js": "^1.15.2"
@@ -51,7 +50,8 @@
     "playwright-core": "^1.64.1",
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "better-sqlite3": "^13.2.0"
   },
   "build": {
     "appId": "com.testtool.workbench",
@@ -103,9 +103,6 @@
       "artifactName": "test-tool-Setup-${version}-${arch}.${ext}",
       "warningsAsErrors": false
     },
-    "executableName": "test-tool",
-    "asarUnpack": [
-      "**/node_modules/better-sqlite3/**"
-    ]
+    "executableName": "test-tool"
   }
 }

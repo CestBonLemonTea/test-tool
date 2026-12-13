@@ -39,6 +39,16 @@ Error: EBUSY: resource busy or locked, rename '…\data.db' -> '…\data.db.prev
 
 在改造完成之前，`DSH_DB_DRIVER` 只用于实验，**默认永远是 sqljs**（`test-db-driver` 与 `test-data-safety` 各有断言钉住这一点）。
 
+**打包这一条也别忘了（v0.93.0 实测）**：
+
+现在 `better-sqlite3` 放在 **devDependencies**（默认驱动还是 sql.js，不让用户白背 26.5 MB）。
+切默认时要同时做三件事，否则「开发能跑、装完打不开」：
+
+1. 移进 `dependencies`；
+2. `build.asarUnpack` 加 `**/node_modules/better-sqlite3/**`（原生 .node 不能留在 asar 里）；
+3. 只留本平台预编译：`files` 里加 `!**/node_modules/better-sqlite3/prebuilds/!(win32-x64)*` ——
+   实测 8 个平台的 prebuilds 加起来 26.5 MB，只用 win32-x64 是 1.9 MB。
+
 ## 背景
 
 现状用 **sql.js**（SQLite 编成 WASM，跑在内存里）。代价是**每次保存都要 `db.export()` 导出整个库、再重写整个文件**：
