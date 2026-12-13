@@ -182,6 +182,8 @@ const unit = [
   'test-capabilities.cjs',
   // v0.87.0：阶段 5 压测报告解读（ai:clusterNotes 只发样本不发整份报告 / 不许合并类 / 样本截断 / 只读不写库 / 审计不落正文）
   'test-ai-report-notes.cjs',
+
+  'test-jmx-ai-notes.cjs',
   // v0.87.0：阶段 4 元素定位建议（ai:suggestLocators 片段走 forPaste / no-candidate 与 parse-failed 分开 / 候选清洗 / 只读 / 审计不落正文 / 界面「命中唯一一个才可采纳」）
   'test-ai-locator.cjs'
 ];

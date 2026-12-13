@@ -114,6 +114,37 @@ type FlakyItem = {
  * errorRate 是「这一类占全部失败用例的百分比」，失败总数为 0 时干脆不给
  * （写 0% 会被读成真实值）。
  */
+/**
+ * v1.0.4：把**压测报告的失败采样器**映射成 AI 通道能吃的 clusters 结构。
+ *
+ * 背景：报告页两种模式 —— allure（有失败聚类）和 jmeter（压测批跑，只有采样器统计表）。
+ * `clusterFailures` 只存在于 electron/allure.js，压测报告不产聚类，所以「让模型加注脚」
+ * 在压测模式下**从来没有入口**。用户 mock 了带失败的压测报告也找不到按钮。
+ *
+ * 这不是新开一个 AI 通道 —— `ai:clusterNotes` 的语义本来就是「给若干分组补解读」，
+ * 压测里「一个采样器」就是一个分组，错误率是它的关键指标。复用即可。
+ *
+ * 只挑 errRate > 0 的：全通过的采样器没什么可解读的，发过去只会让模型凑数。
+ */
+function jmxClusterInputs(labels: any[]): ClusterNoteInput[] {
+  if (!Array.isArray(labels) || !labels.length) return [];
+  return labels
+    .filter((r) => (Number(r && r.errRate) || 0) > 0)
+    .map((r) => {
+      const name = String((r && r.name) || (r && r.label) || '');
+      const rate = Number(r && r.errRate) || 0;
+      const fails = Number(r && r.fails) || 0;
+      const samples = Number(r && r.samples) || 0;
+      /* 采样器名 + 关键指标拼成一句，模型据此判断"这是哪类失败" */
+      const head =
+        '采样器 ' + name +
+        '：' + samples + ' 个样本，失败 ' + fails + ' 个，错误率 ' + rate.toFixed(2) + '%' +
+        (Number(r && r.p95) ? '，P95 ' + r.p95 + 'ms' : '');
+      return { key: name, count: fails || Math.round((samples * rate) / 100), samples: [head] };
+    })
+    .filter((c) => !!c.key);
+}
+
 function clusterNoteInputs(clusters: Cluster[], summary: any): ClusterNoteInput[] {
   if (!Array.isArray(clusters) || !clusters.length) return [];
   const failTotal =
@@ -336,6 +367,8 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
   const [jmxReports, setJmxReports] = useState<any[]>([]);
   /** 当前压测报告：dir + 解析结果 + 失败说明（失败不清屏，同 allure 那套） */
   const [jmx, setJmx] = useState<{ dir: string; data: any; error: string }>({ dir: '', data: null, error: '' });
+/** v1.0.4：压测报告的 AI 注脚（和 allure 的 aiNotes 分开存，互不串味） */
+const [jmxAiNotes, setJmxAiNotes] = useState<Record<string, any>>({});
 
   /**
    * 解析结果（三态 + 失败不清屏）：见文件上方 ParseSlot 的注释。
@@ -359,7 +392,26 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
    * （阶段 5 验收：「关掉开关后报告页与现在逐像素一致」）。
    */
   const [aiNotes, setAiNotes] = useState<ClusterNotesHandoff | null>(null);
-  /** 只挑 key / 命中数 / 几条样本 —— 整份报告不进这个结构（见 clusterNoteInputs 的注释） */
+  /**
+ * v1.0.4：压测模式下的「可解读分组」。
+ * 压测报告没有聚类，用「错误率 > 0 的采样器」代替 —— 语义上是同一件事：
+ * 「这里有一组失败，帮我看看为什么」。
+ */
+const jmxNoteInputs = useMemo(
+  () => (mode === 'jmeter' && jmx.data ? jmxClusterInputs(jmx.data.labels || []) : []),
+  [mode, jmx.data]
+);
+
+/** v1.0.4：压测注脚按采样器名索引（同一个 key 只认第一条，与 allure 那份同口径） */
+const jmxNoteByKey = useMemo(() => {
+  const map: Record<string, ClusterNotesHandoff['notes'][number]> = {};
+  ((jmxAiNotes as any) && (jmxAiNotes as any).notes ? (jmxAiNotes as any).notes : []).forEach((n: any) => {
+    if (n && n.key && !map[n.key]) map[n.key] = n;
+  });
+  return map;
+}, [jmxAiNotes]);
+
+/** 只挑 key / 命中数 / 几条样本 —— 整份报告不进这个结构（见 clusterNoteInputs 的注释） */
   const noteInputs = useMemo(() => clusterNoteInputs(clusters, summary), [clusters, summary]);
   /** key → 注脚（同一个 key 只认第一条：主进程那份清洗也是这个口径） */
   const noteByKey = useMemo(() => {
@@ -897,6 +949,52 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
                 </Space>
               </div>
               <JmxReportSummary report={jmx.data} />
+
+            {/*
+             * v1.0.4：压测报告的 AI 解读入口。
+             *
+             * 之前**只在 allure 模式**下才有「让模型加注脚」—— 压测报告（jmeter 模式）
+             * 走的是采样器统计表，从来没有 AI 入口。用户 mock 了带失败的压测报告也找不到。
+             *
+             * 现在把「错误率 > 0 的采样器」当作可解读分组，复用同一个面板与同一个通道。
+             * 放在统计表**下面**：先让人看清哪些接口在错，再问模型为什么。
+             */}
+            {jmxNoteInputs.length ? (
+              <AiClusterNotesPanel
+                clusters={jmxNoteInputs}
+                reportName={jmx.data.name || shortDir(jmx.dir)}
+                onNotes={setJmxAiNotes}
+              />
+            ) : jmx.data ? (
+              <div className="ai-cluster-no-note">
+                <span className="ai-cluster-no-note-tag">AI 解读</span>
+                这份压测报告没有失败的采样器（错误率全是 0），所以没有可解读的地方。
+                出现失败采样器后这里会给出「让模型加注脚」。
+              </div>
+            ) : null}
+
+            {/*
+             * v1.0.4：注脚按采样器名渲染在统计表下面。
+             * 不复用 allure「贴进聚类卡」的写法 —— 压测这边没有卡片，
+             * 而改 JmxReportSummary 会连带影响「导入压测报告」弹窗（它也用那个组件）。
+             */}
+            {Object.keys(jmxNoteByKey).length ? (
+              <div className="report-jmx-notes">
+                {Object.keys(jmxNoteByKey).map((k) => (
+                  <div className="report-jmx-note-item" key={k}>
+                    <div className="report-jmx-note-key mono">{k}</div>
+                    <ClusterNoteLine
+                      note={jmxNoteByKey[k]}
+                      model={(jmxAiNotes as any).model}
+                      at={(jmxAiNotes as any).at}
+                      ms={(jmxAiNotes as any).ms}
+                      refLabel="采样器"
+                      refId={k}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : null}
               <Alert
                 type="info"
                 showIcon

@@ -4580,3 +4580,25 @@
   font-weight: 600;
   white-space: nowrap;
 }
+
+
+/* v1.0.4：压测报告的 AI 注脚列表（挂在采样器统计表下面） */
+/* 不复用 allure 的「贴进聚类卡」写法 —— 压测这边没有卡片结构 */
+.report-jmx-notes {
+  margin-top: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.report-jmx-note-item {
+  border: 1px solid var(--border, #e3e6ef);
+  border-radius: var(--radius-sm, 6px);
+  padding: 10px 12px;
+  background: var(--bg, #fff);
+}
+.report-jmx-note-key {
+  font-size: var(--fs-xs, 12px);
+  color: var(--text-2, #6b7280);
+  margin-bottom: 6px;
+  word-break: break-all;
+}
