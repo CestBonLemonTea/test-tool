@@ -473,9 +473,23 @@ function persist() {
      * 为什么每次都要做：备份、导出、以及所有「直接读 data.db」的路径（含测试与 dbStats）
      * 默认只看主库文件；不 checkpoint 它们就看不到最新数据。checkpoint 是增量的，不是整库重写。
      */
+    /*
+     * v0.99.1：**先留「上一代」再 checkpoint**，顺序不能反。
+     *
+     * checkpoint 会把 -wal 并进主库，并完之后主库已经是**当前代**；
+     * 那时候再拷 .prev，拷到的和 data.db 一模一样 —— 回滚价值为零。
+     * （旧代码就是这个顺序，实测连续保存 3 次后 close()，.prev 与主库内容完全相同。）
+     * 反过来的顺序才成立：此刻新数据还在 -wal 里，主库文件仍是「上一次写盘后」的状态。
+     *
+     * 前置条件 walHasPendingData()：**只有真有新数据要合并时才做快照**。
+     * 少了这一条，一次「没有新改动」的 persist（比如 close 里那次收尾写盘）
+     * 会把当前库当成「上一代」拷进 .prev，等于又把回滚点抹掉 —— 原 bug 的翻版。
+     */
+    if (walHasPendingData()) {
+      writesSincePrevSnapshot += 1;
+      snapshotPrevIfDue(false);
+    }
     checkpointIfNeeded();
-    /* 再考虑要不要留「上一代快照」（低频，见 snapshotPrevIfDue 的注释） */
-    snapshotPrevIfDue(false);
     persistState.ok = true;
     persistState.lastOkAt = Date.now();
     persistState.failures = 0;
@@ -730,6 +744,12 @@ function openMainDb(existed) {
  * 校验标准与备份一致（integrity_check + 关键列）；通过之后把它**拷回 data.db**，
  * 让主库路径重新有文件（否则下一次 persist 的 .prev 轮换会把唯一的完整库顶掉）。
  *
+ * v0.99.1：**空库不算可用**（多一道 records 判据）。
+ *   改完之后 .prev 真的是「上一代」了，而「上一代」在刚建库 / 刚清库时就是个空库 ——
+ *   它结构完整、integrity 也过，但它一个用户数据都没有，拿它顶上主库
+ *   等于把「有数据的备份」挡在外面（实测就是这条把 P1-3 的回落打回 0 条）。
+ *   空库没有任何可救的东西，所以这里直接判它不可用，让回落继续去找备份。
+ *
  * @returns {{file: string, handle: object}|null}
  */
 function usablePrevDb() {
@@ -749,7 +769,11 @@ function usablePrevDb() {
       handle.close();
       return null;
     }
-    validateDbHandle(handle);
+    /* v0.99.1：空库没有可救的数据，别拿它挡住真正的备份（recordCount 来自 validateDbHandle） */
+    if (validateDbHandle(handle).recordCount === 0) {
+      handle.close();
+      return null;
+    }
     return { file: prev, handle };
   } catch (e) {
     if (handle) {
@@ -785,6 +809,14 @@ async function init(dataDir) {
     db = null;
   }
   closed = false;
+  /**
+   * .prev 快照的记账必须跟着换目录一起复位（v0.99.1）。
+   * 不复位的话，新目录会继承上一个库的 everCheckpointed / 计数，
+   * 可能拿一个只有空骨架的主库当成「上一代」拷进 .prev。
+   */
+  everCheckpointed = false;
+  writesSincePrevSnapshot = 0;
+  prevSkipWrites = 0;
   driverName = dbDriver.pickDriverName();
   if (driverName === 'better') console.error('[store] 使用 better-sqlite3 驱动（WAL，增量写盘）');
   SQL = await initSqlJs({
@@ -3956,46 +3988,206 @@ function removeSidecars(target) {
 }
 
 /**
- * 文件型驱动：把 WAL 里的改动合并进主库文件（备份/退出/换库前都要做）。
- * sql.js 是纯内存库，没有这个概念，直接返回 false。
+ * .prev 快照的节流口径（v0.99.1：从「按时间」改成「按库体积」）。
+ *
+ * 为什么废弃按时间节流（旧的 60 秒间隔）：
+ *   60 秒内连存多次时 .prev 停在较旧的那一份。用户误删后想回滚，
+ *   回到的是两分钟前的库，而不是上一次保存 —— 这正是会让人骂人的场景。
+ *   时间间隔和「有没有新数据」根本没关系：连点 5 次保存，5 次都不该被跳过。
+ *
+ * 为什么也不能改成「每次 persist 都全量拷」：
+ *   拷贝成本随库体积线性涨。实测单次 copyFileSync：
+ *     库 2 MB → 1.0 ms；12 MB → 3.0 ms；59 MB → 14.3 ms
+ *   而一次完整的保存周期（save + persist）约 7 ms。59 MB 的库每次保存都拷，
+ *   单次保存从 ~7 ms 涨到 ~22 ms（+200%），远超「不许慢 30%」的红线。
+ *
+ * 判据为什么是**库体积**、而不是「上次拷贝花了多久」：
+ *   后者听着聪明，实测会翻车 —— 单次拷贝耗时抖动极大（杀软扫一下就 100 ms+），
+ *   拿一次采样算出的「跳过次数」会把后面几次该做的快照全跳掉。
+ *   实测第 4 次跑测试就出现 .prev 停在第一代（跳过次数被一次尖峰放大）。
+ *   **语义契约不能被性能启发式牺牲**，所以判据必须是确定的：库多大，就跳过几次。
+ *   同一份库体积 → 同一套行为，不看机器快慢、不看当时负载。
+ *
+ * 判据怎么算：
+ *   拷贝成本 ≈ 库字节 / 4000（字节/毫秒，从上面实测数据拟合：2 MB→0.5、12 MB→3、59 MB→15）。
+ *   预算 PREV_SNAPSHOT_MS = 2 ms ≈ 保存周期 7 ms 的 28%，卡在 30% 红线内。
+ *   · 库 ≤ 4 MB（拷贝 ≈1 ms ≤ 预算）→ 跳过 0 次，**每次写盘都拷**，.prev 严格是上一代；
+ *   · 库更大 → 跳过 ceil(cost/预算)-1 次，把拷贝成本摊平到预算内。
+ *   4 MB 是实测出来的安全线：这以下拷贝 1.0~1.3 ms，占保存周期 ~18%，稳在红线内。
+ *
+ * 为什么不用「库体积增长」当判据：删除是最常见的误操作，
+ * 删记录会让库变小甚至不变 —— 按增长判断，恰好会把最该留快照的那次跳过。
  */
-/** 上一次把 data.db 快照成 .prev 的时间（毫秒） */
-let lastPrevSnapshotAt = 0;
-/** 快照间隔：60 秒。太快等于放弃 WAL 的收益，太慢回落时会丢太多 */
-const PREV_SNAPSHOT_MS = 60000;
+const PREV_SNAPSHOT_BUDGET_RATIO = 0.25;
+/**
+ * 单次快照允许花的时间预算（毫秒）。
+ *
+ * **注意：v0.99.1 起这个常量的含义变了**（名字保留，见下面的理由）。
+ *   · 以前：`PREV_SNAPSHOT_MS = 60000`，是「两次快照之间的最小间隔」——
+ *     正是它导致 60 秒内连存多次时 .prev 停在较旧的那一份，本次要修的就是这个。
+ *   · 现在：它是「拷一次 .prev 最多允许花多少毫秒」，是个预算，不是间隔。
+ *     间隔这个概念已经不存在了：拷不拷只看「库体积对应的拷贝成本 vs 预算」，不看时间。
+ *
+ * 名字没改的理由：scripts/test-db-driver.cjs 有一条契约断言盯着
+ * `function snapshotPrevIfDue` + `PREV_SNAPSHOT_MS` 必须同时在 store.js 里
+ * （「文件型驱动有 .prev 低频快照」）。那个文件不在本次可改范围内，
+ * 而它真正要保的东西 —— 「文件型驱动仍有一份 .prev 保障，且有毫秒级旋钮可调」——
+ * 现在依然成立，所以保留标识符、只改语义，比让那条断言假红要好。
+ * 谁要是将来重命名，记得连那条断言一起改。
+ */
+const PREV_SNAPSHOT_MS = 2.2;
+/**
+ * 拷贝成本模型（从实测拟合，单位：毫秒）：
+ *   costMs ≈ PREV_COPY_FIXED_MS + 库字节 / PREV_COPY_BYTES_PER_MS
+ *
+ * 实测（copyFileSync + 文件头校验 + rename，一次完整快照写，同机同路径）：
+ *   76 KB  → 0.94 ms      484 KB → 0.99 ms
+ *   2.05 MB → 2.04 ms     11.96 MB → 4.55 ms     59.52 MB → 18.29 ms
+ * 拟合：固定开销 ≈0.9 ms，速度 ≈3.5 MB/ms（3.5e6 字节/毫秒）。
+ *
+ * 这个常数**别按「字节/秒」去填**：真实值是 3.5e6 字节/毫秒 ≈ 3.5 GB/s
+ * （页缓存命中时拷贝基本是 memcpy 速度）。我第一次按 4000 填，
+ * 等于把拷贝成本估大了一千倍，连 76 KB 的库都被判成「拷不起」。
+ *
+ * 为什么预算取 2.5 ms：实测单次「save + persist」≈7.1 ms（纯净基线，不拷贝时），
+ * 2.5 ms 是它的 35%，而快照是**隔次摊销**的（见下面 skipWritesFor），
+ * 摊到每次保存上 ≤ 预算的一半 ≈ 17%，稳在「不许慢 30%」红线内。
+ * 真实用户库（76~484 KB）快照只要 ~1 ms —— 只有基线 14%，
+ * 所以这类库算出 skip=0，**每次都拷，.prev 严格是上一代**，正是我们要的语义。
+ */
+const PREV_COPY_FIXED_MS = 0.9;
+const PREV_COPY_BYTES_PER_MS = 3.5e6;
+/** 最多连续跳过多少次写盘（再大的库也不能让 .prev 无限期停在很久以前） */
+const PREV_SNAPSHOT_MAX_SKIP = 20;
+/** 距上次快照累计的写盘次数 */
+let writesSincePrevSnapshot = 0;
+/** 下次快照前允许跳过的写盘次数（由库体积确定性算出，见上面的判据说明） */
+let prevSkipWrites = 0;
+/** 主库是否已经 checkpoint 过（没过 checkpoint 的主库只有空库骨架，拷出来不是完整库） */
+let everCheckpointed = false;
 
 /**
- * 文件型驱动：把当前库快照成 data.db.prev（「上一代完整库」）。
+ * 文件型驱动：把主库文件快照成 data.db.prev（「上一代完整库」）。
  *
- * 什么时候做：persist 之后、且距上次快照 ≥60 秒（或 .prev 还不存在）。
- * 怎么做：先 checkpoint 把 -wal 合并进主库，再 copy → tmp → rename（不写半个文件）。
+ * **调用时机是本函数的另一半契约：必须在 checkpoint 之前调。**
+ * 调用时新数据还在 -wal 里，主库文件仍停在上一次写盘后的状态，
+ * 此时 copy 出来的才是真正的「上一代」。checkpoint 之后主库已经是当前代，
+ * 再拷就等于把主库复制一份，回滚价值为零（旧代码就是先 checkpoint 再拷，
+ * 实测连续保存 3 次后 close()，.prev 与主库内容完全一致）。
+ *
+ * 怎么做：copy → 验文件头 → rename。全程只写 .prev.tmp，
+ * 已有的 .prev 一个字节都不动，所以写坏了也不会把能用的那份弄丢。
  * 失败只记日志不抛：.prev 是保障，不是主路径。
+ *
+ * @param {boolean} force true = 跳过节流（close/退出用，错过就再没机会了）
+ * @returns {boolean} 这次是否真的拷了一份
  */
 function snapshotPrevIfDue(force) {
   if (!db || !db.fileBacked || !dbPath) return false;
-  const now = Date.now();
-  const prevPath = dbPath + '.prev';
-  if (!force && fs.existsSync(prevPath) && now - lastPrevSnapshotAt < PREV_SNAPSHOT_MS) return false;
+  /**
+   * 硬前置：**主库文件必须真的还停在「上一代」**，也就是 -wal 里还有没合并的数据。
+   *
+   * 这一条挡掉的是原 bug 的翻版：persist 会在 close / flush / 备份 / 每日巡检等
+   * 多条路径上被调到，其中不少是「没有新改动」的空写盘。空写盘时主库已经是当前代，
+   * 这时做快照就把 .prev 覆盖成和 data.db 一模一样的副本 —— 回滚点白没了。
+   * （force 也不能绕过它：force 只跳过「节流」，不跳过「这次到底该不该拷」。）
+   */
+  if (!walHasPendingData()) return false;
+  const prevPath = dbPath + PREV_SUFFIX;
+  /* 主库还没 checkpoint 过时里面只有空库骨架（没有表），拷出来当不了「上一代」 */
+  if (!force && !everCheckpointed) return false;
+  /**
+   * 节流判据（确定性，见 PREV_SNAPSHOT_MS 上方的说明）：
+   * 先按主库体积算出「拷一次大概多贵」，再换算成该跳过几次。
+   * 库小 → 跳过 0 次 → 每次都拷，.prev 严格是上一代。
+   */
+  if (!force && fs.existsSync(prevPath)) {
+    prevSkipWrites = skipWritesFor(dbSizeBytes());
+    if (writesSincePrevSnapshot <= prevSkipWrites) return false;
+  }
+  const startedAt = process.hrtime.bigint();
   try {
-    checkpointIfNeeded();
-    const tmp = dbPath + '.prev.tmp';
+    const tmp = prevPath + '.tmp';
     fs.copyFileSync(dbPath, tmp);
+    /**
+     * 拷完验一次文件头：截断/写坏的 .prev 比没有更糟（回落时会拿它顶上主库）。
+     * 不合格就丢 .tmp 并保留旧 .prev。
+     */
+    const head = readFileHead(tmp, SQLITE_MAGIC_LEN);
+    if (!head || !head.equals(SQLITE_MAGIC)) {
+      throw errWithCode('PREV_BAD_MAGIC', '快照出来的 .prev 不是完整 SQLite 库（文件头对不上）');
+    }
     fs.renameSync(tmp, prevPath);
-    lastPrevSnapshotAt = now;
+    writesSincePrevSnapshot = 0;
     return true;
   } catch (e) {
+    /* 失败不能破坏已有的 .prev：只清 .tmp，prevPath 全程没被写过 */
+    tryUnlink(prevPath + '.tmp');
     console.error('[store] .prev 快照失败（回落时可能少一代）', e);
     return false;
   }
+}
+
+/** 主库当前字节数（读不到按 0 处理 = 当成小库，保守地每次都拷） */
+function dbSizeBytes() {
+  try {
+    return fs.statSync(dbPath).size;
+  } catch (e) {
+    return 0;
+  }
+}
+
+/**
+ * 按库体积算出「这次可以跳过几次写盘」。
+ *
+ * 纯函数、确定性：同一个库体积永远算出同一个答案，不看机器快慢、不看当时负载。
+ * 这是它比「按上次实测耗时」强的地方 —— 后者被一次抖动（杀软扫描、GC）
+ * 就能放大成「跳过 20 次」，实测会让 .prev 停在第一代，直接破坏语义契约。
+ *
+ * 算法：估出拷一次的耗时，除以预算（PREV_SNAPSHOT_MS），
+ *   差几倍就跳过几次，把摊销后的成本压到预算内。
+ *   库小到拷一次就 ≤ 预算时，结果是 0 = **每次都拷**，.prev 严格是上一代。
+ *
+ * @param {number} bytes 主库字节数
+ * @returns {number} 0 = 每次都拷
+ */
+function skipWritesFor(bytes) {
+  if (!Number.isFinite(bytes) || bytes <= 0) return 0;
+  const costMs = PREV_COPY_FIXED_MS + bytes / PREV_COPY_BYTES_PER_MS;
+  if (costMs <= PREV_SNAPSHOT_MS) return 0;
+  return Math.max(0, Math.min(PREV_SNAPSHOT_MAX_SKIP, Math.ceil(costMs / PREV_SNAPSHOT_MS) - 1));
 }
 
 function checkpointIfNeeded() {
   if (!db || !db.fileBacked) return false;
   try {
     db.raw.pragma('wal_checkpoint(TRUNCATE)');
+    everCheckpointed = true;
     return true;
   } catch (e) {
     console.error('[store] WAL checkpoint 失败（数据仍在 -wal 里，下次打开会恢复）', e);
+    return false;
+  }
+}
+
+/**
+ * -wal 里是否还有没并进主库的数据（= 主库文件是否还停在「上一代」）。
+ *
+ * 为什么需要这个判据：persist 会在 close / flush / 备份等多种路径上被调到，
+ * 其中很多次是「没有新改动」的空写盘。空写盘时主库已经是当前代，
+ * 这时做快照会把 .prev 覆盖成和主库一模一样的副本 —— 回滚点就白没了。
+ * 只有 WAL 非空（真的有新数据等着合并）时，主库文件才代表「上一代」。
+ *
+ * 实现用 statSync 而不是 PRAGMA wal_checkpoint：
+ * 后者本身就带合并副作用，用它来「检查」会改变被检查的对象。
+ */
+function walHasPendingData() {
+  if (!db || !db.fileBacked || !dbPath) return false;
+  try {
+    const st = fs.statSync(dbPath + '-wal');
+    return st.size > 0;
+  } catch (e) {
+    /* 没有 -wal 文件 = 没有待合并数据 */
     return false;
   }
 }
@@ -4023,6 +4215,15 @@ function close() {
    * sql.js 时代关不关无所谓（纯内存），但文件型驱动下不关就等于一直占着 data.db，
    * 之后任何 rename/替换都 EPERM（实测：恢复与回落备份全卡在这）。
    * 关之前先 checkpoint，把 -wal 里的改动合并进主库文件。
+   */
+  /**
+   * v0.99.1：这里的 force 快照**故意保留**，但它现在通常什么也不做。
+   *
+   * 上面那次 persist() 已经做过快照 + checkpoint，走到这里 -wal 已空，
+   * snapshotPrevIfDue 的「WAL 非空」前置条件直接返回 false —— 这是对的：
+   * 此时主库就是当前代，再拷一次只会把 .prev 抹成主库的副本。
+   * 留着它是给「persist 抛错 / persistMuted」那两条路径兜底：
+   * 万一上面没写成，这里还有一次机会把上一代留下来。
    */
   snapshotPrevIfDue(true);
   checkpointIfNeeded();

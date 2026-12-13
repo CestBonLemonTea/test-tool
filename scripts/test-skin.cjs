@@ -505,7 +505,106 @@ check('③ 下发 tipDurationSeconds 夹 3~20 秒', settingsSchema.publicSetting
 check('③ 归一函数把脏值回落 5', settingsSchema.publicSettingsOf({ tipDurationSeconds: 'abc' }).tipDurationSeconds === 5, 'no fallback');
 check('③ 归一函数四舍五入成整数秒', settingsSchema.publicSettingsOf({ tipDurationSeconds: '7.6' }).tipDurationSeconds === 8, 'not rounded');
 check('③ 下发 tipShowBar（false 与 "false" 都算出关，与改造前逐字一致）', settingsSchema.publicSettingsOf({ tipShowBar: 'false' }).tipShowBar === false && settingsSchema.publicSettingsOf({ tipShowBar: 0 }).tipShowBar === true, 'not normalized');
-check('④ mockApi 默认值有这两个键（秒数也是 5）', /tipDurationSeconds:\s*5/.test(mockSrc) && /tipShowBar:\s*true/.test(mockSrc), 'mock defaults missing');
+/**
+ * ④ mockApi 的默认值必须**派生自 schema 的 DEFAULTS**（v0.99.0）。
+ *
+ * 原来这条是 grep `tipDurationSeconds: 5` / `tipShowBar: true` 两个字面量 ——
+ * 只证明「这两个键恰好写对了」，不证明它跟得上 schema：schema 加一个新键，
+ * mockApi 那份手抄的默认值不会自动更新，而表现只是「真机有、预览没有」。
+ *
+ * 现在改成**真跑一遍 mockApi**（esbuild 打一份、喂个假 window），断言：
+ *   ① 它吐出来的默认值 = schema 的 DEFAULTS（未覆盖的键逐字相等）；
+ *   ② 与 DEFAULTS 不同的键，必须逐个出现在 MOCK_PREVIEW_OVERRIDES 里（多一个少一个都红）；
+ *   ③ 两个提示键的值确实等于 DEFAULTS（原来那两条的语义，现在由 ①② 覆盖）。
+ *
+ * 为什么不继续用正则：mockApi 现在只有一张「预览覆盖表」是手写的，
+ * 拿正则去 grep 一张表证明不了「其余键都跟着 schema 走」——那正是要防的漂移。
+ */
+{
+  let mockDefaults = null;
+  let mockOverrides = null;
+  let mockLoadError = '';
+  try {
+    const esbuild = require('esbuild');
+    const out = esbuild.buildSync({
+      entryPoints: [path.join(root, 'src', 'mockApi.ts')],
+      bundle: true,
+      write: false,
+      platform: 'node',
+      format: 'cjs',
+      logLevel: 'silent'
+    });
+    const code = out.outputFiles[0].text;
+    const mod = { exports: {} };
+    const fakeWindow = {};
+    // 只喂 mockApi 顶层真正会碰的全局；document/navigator 留空，用不到就不会炸
+    // eslint-disable-next-line no-new-func
+    new Function('module', 'exports', 'require', 'window', code)(mod, mod.exports, require, fakeWindow);
+    mockDefaults = mod.exports.MOCK_SETTINGS_DEFAULTS;
+    mockOverrides = mod.exports.MOCK_PREVIEW_OVERRIDES;
+  } catch (e) {
+    mockLoadError = (e && e.message) || String(e);
+  }
+
+  check('④ mockApi 能被真实加载（esbuild 打包 + 假 window）', !!mockDefaults && !!mockOverrides, mockLoadError);
+
+  if (mockDefaults && mockOverrides) {
+    /*
+     * ① 未覆盖的键必须逐字等于 DEFAULTS。
+     * 覆盖键单独比（下面 ②），所以这里把它们从两边都剔掉再比。
+     */
+    const overrideKeys = Object.keys(mockOverrides);
+    const schemaKeys = Object.keys(settingsSchema.DEFAULTS).filter((k) => overrideKeys.indexOf(k) < 0);
+    const drifted = schemaKeys.filter((k) => JSON.stringify(mockDefaults[k]) !== JSON.stringify(settingsSchema.DEFAULTS[k]));
+    check(
+      '④ mockApi 默认值 = schema.DEFAULTS（未覆盖的键逐字相等）',
+      drifted.length === 0,
+      drifted.map((k) => k + ': mock=' + JSON.stringify(mockDefaults[k]) + ' schema=' + JSON.stringify(settingsSchema.DEFAULTS[k]))
+    );
+
+    /*
+     * ② 反向：与 DEFAULTS 真的不同的键，必须都在覆盖表里。
+     * 这条防的是「有人偷偷在 mock 里改了某个值，却没留一行说明」——
+     * 也防覆盖表本身过期（值改回 DEFAULTS 了但表里还留着）。
+     */
+    const diffKeys = Object.keys(mockDefaults).filter(
+      (k) => k !== 'hasPin' && JSON.stringify(mockDefaults[k]) !== JSON.stringify(settingsSchema.DEFAULTS[k])
+    );
+    const undeclared = diffKeys.filter((k) => overrideKeys.indexOf(k) < 0);
+    check(
+      '④ 与 DEFAULTS 不同的键都必须显式登记在 MOCK_PREVIEW_OVERRIDES 里',
+      undeclared.length === 0,
+      undeclared.map((k) => k + '=' + JSON.stringify(mockDefaults[k]))
+    );
+    const staleOverride = overrideKeys.filter(
+      (k) => JSON.stringify(mockOverrides[k]) === JSON.stringify(settingsSchema.DEFAULTS[k])
+    );
+    check(
+      '④ 覆盖表里没有「其实和默认值一样」的过期项',
+      staleOverride.length === 0,
+      staleOverride.map((k) => k + '=' + JSON.stringify(mockOverrides[k]))
+    );
+
+    /* ③ 两个提示键：值真的等于 DEFAULTS（原 ④ 的语义，现在由数据比对覆盖） */
+    check(
+      '④ mockApi 默认值有这两个键且等于 DEFAULTS（秒数 5 / 绿条开）',
+      mockDefaults.tipDurationSeconds === settingsSchema.DEFAULTS.tipDurationSeconds &&
+        mockDefaults.tipShowBar === settingsSchema.DEFAULTS.tipShowBar,
+      { tipDurationSeconds: mockDefaults.tipDurationSeconds, tipShowBar: mockDefaults.tipShowBar }
+    );
+    /* schema 新增键时，mock 里必须也有（不然预览读到的就是 undefined） */
+    const missingInMock = Object.keys(settingsSchema.DEFAULTS).filter(
+      (k) => !Object.prototype.hasOwnProperty.call(mockDefaults, k)
+    );
+    check('④ schema 里的每个键在 mock 默认值里都有', missingInMock.length === 0, missingInMock);
+  } else {
+    check('④ mockApi 默认值 = schema.DEFAULTS（未覆盖的键逐字相等）', false, 'mock 加载失败，无法比对');
+    check('④ 与 DEFAULTS 不同的键都必须显式登记在 MOCK_PREVIEW_OVERRIDES 里', false, 'mock 加载失败，无法比对');
+    check('④ 覆盖表里没有「其实和默认值一样」的过期项', false, 'mock 加载失败，无法比对');
+    check('④ mockApi 默认值有这两个键且等于 DEFAULTS（秒数 5 / 绿条开）', false, 'mock 加载失败，无法比对');
+    check('④ schema 里的每个键在 mock 默认值里都有', false, 'mock 加载失败，无法比对');
+  }
+}
 check(
   '④ mockApi init 回执带上这两个键（漏了就是「预览里改了没反应」）',
   /tipDurationSeconds:\s*settings\.tipDurationSeconds/.test(mockSrc) && /tipShowBar:\s*settings\.tipShowBar/.test(mockSrc),

@@ -1815,6 +1815,144 @@ function corruptDataRow(file, id, rawData) {
     }
   }
 
+  /* ============================================================
+   * .prev 语义（v0.99.1）
+   *
+   * 这一块守的是「用户误删数据后想用 .prev 回滚，回到的必须是上一次保存，
+   * 而不是两分钟前」这条契约。原来的实现有两个独立缺陷：
+   *   ① 按 60 秒时间节流 —— 60 秒内连存多次，.prev 停在较旧的那一份；
+   *   ② 先 checkpoint 再拷 —— checkpoint 已经把主库并成当前代，
+   *      拷出来的和 data.db 一模一样，回滚价值为零。
+   * 这里把两条都钉住，另外验「快照失败不能破坏已有的 .prev」。
+   * ============================================================ */
+  if (FILE_BACKED) {
+    const Database = require('better-sqlite3');
+    const prevDir = path.join(tmpRoot, 'prev-semantics');
+    fs.mkdirSync(prevDir, { recursive: true });
+    const prevDbPath = path.join(prevDir, 'data.db');
+    const prevFile = prevDbPath + '.prev';
+
+    /** 读一个库里的记录标题（升序）；打不开返回 null */
+    const titlesOf = (file) => {
+      if (!fs.existsSync(file)) return null;
+      let h = null;
+      try {
+        h = new Database(file, { readonly: true });
+        return h.prepare('SELECT title FROM records ORDER BY created_at, title').all().map((r) => r.title);
+      } catch (e) {
+        return null;
+      } finally {
+        if (h) {
+          try {
+            h.close();
+          } catch (e) {
+            /* ignore */
+          }
+        }
+      }
+    };
+
+    await store.init(prevDir);
+    store.save({ collection: 'sqls', data: { name: '第1次', sql: 'select 1' }, tags: [] });
+    store.persist();
+    store.save({ collection: 'sqls', data: { name: '第2次', sql: 'select 2' }, tags: [] });
+    store.persist();
+    store.save({ collection: 'sqls', data: { name: '第3次', sql: 'select 3' }, tags: [] });
+    store.persist();
+
+    /* ---- 核心契约：.prev 是「第 2 次之后」的状态 ---- */
+    const prevTitles = titlesOf(prevFile);
+    const mainTitles = titlesOf(prevDbPath);
+    check(
+      '.prev 语义：连续保存 3 次后，.prev 是第 2 次之后的状态（含第1、2次，不含第3次）',
+      Array.isArray(prevTitles) && prevTitles.indexOf('第1次') >= 0 && prevTitles.indexOf('第2次') >= 0 && prevTitles.indexOf('第3次') < 0,
+      prevTitles
+    );
+    check(
+      '.prev 语义：不是「第 1 次之前」的状态（旧实现 60 秒节流会停在这里）',
+      Array.isArray(prevTitles) && prevTitles.length >= 2,
+      prevTitles
+    );
+    check(
+      '.prev 语义：也不等于当前主库（先 checkpoint 再拷会拷成当前代，回滚价值为零）',
+      JSON.stringify(prevTitles) !== JSON.stringify(mainTitles) && mainTitles.indexOf('第3次') >= 0,
+      { prev: prevTitles, main: mainTitles }
+    );
+
+    /* ---- .prev 必须是完整可用的库：只读打开 + 结构完整 ---- */
+    let prevReadable = false;
+    let prevCount = -1;
+    let prevIntegrity = '';
+    {
+      let h = null;
+      try {
+        h = new Database(prevFile, { readonly: true });
+        prevCount = h.prepare('SELECT COUNT(*) AS n FROM records').get().n;
+        prevIntegrity = String(h.pragma('integrity_check', { simple: true }));
+        prevReadable = true;
+      } catch (e) {
+        prevReadable = false;
+      } finally {
+        if (h) {
+          try {
+            h.close();
+          } catch (e) {
+            /* ignore */
+          }
+        }
+      }
+    }
+    check('.prev 完整性：能被 better-sqlite3 只读打开且 SELECT COUNT(*) FROM records 跑通', prevReadable && prevCount >= 2, {
+      readable: prevReadable,
+      count: prevCount
+    });
+    check('.prev 完整性：integrity_check 是 ok（不是截断/写坏的库）', prevIntegrity.toLowerCase() === 'ok', prevIntegrity);
+
+    /* ---- 失败不破坏已有 .prev ---- */
+    const prevBefore = titlesOf(prevFile);
+    const prevSizeBefore = fs.statSync(prevFile).size;
+    const prevMtimeBefore = fs.statSync(prevFile).mtimeMs;
+    /** 打桩：让「拷成 .prev.tmp」这一步失败（磁盘满 / 权限 / 杀软占用的等价物） */
+    const origCopyFileSync = fs.copyFileSync;
+    let copyAttempts = 0;
+    fs.copyFileSync = function (src, dst) {
+      if (String(dst).indexOf('.prev') >= 0) {
+        copyAttempts++;
+        const e = new Error('ENOSPC: 模拟快照写不动了');
+        e.code = 'ENOSPC';
+        throw e;
+      }
+      return origCopyFileSync.apply(fs, arguments);
+    };
+    let persistErr = null;
+    try {
+      store.save({ collection: 'sqls', data: { name: '第4次', sql: 'select 4' }, tags: [] });
+      store.persist();
+    } catch (e) {
+      persistErr = e;
+    } finally {
+      fs.copyFileSync = origCopyFileSync;
+    }
+
+    const prevAfter = titlesOf(prevFile);
+    const prevSizeAfter = fs.existsSync(prevFile) ? fs.statSync(prevFile).size : -1;
+    const prevMtimeAfter = fs.existsSync(prevFile) ? fs.statSync(prevFile).mtimeMs : -1;
+    check('.prev 失败回退：快照真的被尝试过（不是没走到那条路）', copyAttempts >= 1, copyAttempts);
+    check(
+      '.prev 失败回退：快照失败不破坏旧 .prev（内容一个字节没变）',
+      JSON.stringify(prevBefore) === JSON.stringify(prevAfter) && prevSizeBefore === prevSizeAfter && prevMtimeBefore === prevMtimeAfter,
+      { before: prevBefore, after: prevAfter, sizeBefore: prevSizeBefore, sizeAfter: prevSizeAfter }
+    );
+    check('.prev 失败回退：快照失败不抛错、不拖累保存本身（.prev 是保障不是主路径）', persistErr === null, persistErr && String(persistErr.message || persistErr));
+    check(
+      '.prev 失败回退：不留半截 .prev.tmp（否则下次会撞上「文件已存在」）',
+      !fs.existsSync(prevFile + '.tmp')
+    );
+    check('.prev 失败回退：主库照常写入成功（保存没被快照失败连坐）', (titlesOf(prevDbPath) || []).indexOf('第4次') >= 0, titlesOf(prevDbPath));
+
+    store.close();
+  }
+
   /*
    * 旧写盘模型专属的断言：文件型驱动下这些路径不存在（没有整库导出/防抖窗口），
    * 标成显式 SKIP —— 让跑分器把它们算进「跳过」而不是「通过」，也不算失败。

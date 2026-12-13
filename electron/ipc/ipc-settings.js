@@ -72,8 +72,58 @@ function register(deps) {
       settings[key] = res.value;
     }
 
+    /**
+     * 其余白名单键：**写入前**过一遍 schema 的归一（v0.99.0）。
+     *
+     * 为什么改到这里（改造前是「写库存原值、读出来再归一」）：
+     *   读取侧归一只保证「界面看到的是干净的」，库里的脏值会一直躺着 ——
+     *   手改过 data.db、或导入别人的备份之后，脏值就是永久的，
+     *   而且排查时从库里看到的值和实际生效的值对不上（最费时间的那种不一致）。
+     *   现在落库的值本身就是规范值，「库里的」「生效的」「界面显示的」三份终于是一份。
+     *
+     * **为什么不绕过 exec 校验（顺序是安全性的一部分）**：
+     *   上面那 4 个「会被真的执行」的路径键（jmeterPath / pythonPath / mvnPath / javaHome）
+     *   已经在 checkExecSetting 里验过存在性 / 是不是文件 / 文件名对不对，这里**整键跳过**，
+     *   一个字节都不再碰。归一绝不能排在它前面 —— schema 对这四个键的归一就是 orStr('')，
+     *   传个非法路径进来会被洗成空串（=「不指定，走自动探测」），
+     *   等于把「你填的路径不对」悄悄变成「你没填」，校验形同虚设。
+     *   也绝不能排在它后面：校验通过的值已经被 trim 过，再归一没有收益，只有风险。
+     *
+     * **只归一白名单里的键**：normalizeAll 只认 SETTINGS 里登记过的键，而且这里的入参
+     *   只从 ALLOWED_KEYS 里挑，所以 patch 里塞 pin / trayHintShown 也进不来
+     *   （这两个键分别走 pin:set 通道和纯内部标记，见 schema 里的 writable:false）。
+     *
+     * **jmeterHideConsole 刻意不走通用归一**：通用归一 notFalse 会把字符串 'false' 判成「开」，
+     * 而这里要的是「明确的 false（含 'false'）才算关」（见下面的专门一段）。
+     * backupKeep 走通用归一没问题（schema 只补 undefined、不夹数），真正的 1..100 收口
+     * 仍然只在下一条的 store.setBackupKeep() 里 —— 收口点只有一处。
+     */
+    const plain = {};
     for (const key of allowed) {
-      if (patch && patch[key] !== undefined && execKeys.indexOf(key) < 0) settings[key] = patch[key];
+      if (execKeys.indexOf(key) >= 0) continue;
+      if (key === 'jmeterHideConsole') continue;
+      if (!patch || patch[key] === undefined) continue;
+      plain[key] = patch[key];
+    }
+    const normalized = settingsSchema.normalizeAll(plain);
+    for (const key of Object.keys(normalized)) {
+      const next = normalized[key];
+      /**
+       * 值真的被改了才记一行。
+       *
+       * 为什么留痕而不是静默：归一里有一类是「明显非法值 → 默认值」
+       * （closeAction: 'nonsense' → 'tray'、weatherFx: 'tornado' → 'none'）。
+       * 这些键都不参与执行、默认值也都落在安全侧，洗掉不会掩盖操作错误
+       * （界面上本来就是控件选出来的，非法值只可能来自被改过的库或坏备份）；
+       * 但事后要能回答「我库里明明写的是 X，怎么变成 Y 了」—— 就靠这一行。
+       */
+      if (next !== plain[key]) {
+        console.warn(
+          '[settings] ' + key + ' 的写入值 ' + JSON.stringify(String(plain[key]).slice(0, 80)) +
+            ' 不合规，已按 schema 归一为 ' + JSON.stringify(String(next).slice(0, 80))
+        );
+      }
+      settings[key] = next;
     }
 
     /**

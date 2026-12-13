@@ -259,7 +259,23 @@ check('落叶颜色是琥珀系、且掺了主题色（不写死一个橙）', /
   check('下发时用 resolveKind 收口（大写归一成小写、脏值变 none）',
     publicFx.weatherFx === 'snow' && settingsSchema.publicSettingsOf({ weatherFx: 'tornado' }).weatherFx === 'none',
     publicFx.weatherFx + ' / ' + settingsSchema.publicSettingsOf({ weatherFx: 'tornado' }).weatherFx);
-  check('mockApi 默认值有 weatherFx（预览里要能复现）', /weatherFx:\s*'none'/.test(MOCK), 'mock default missing');
+  /*
+   * v0.99.0：mockApi 的默认值现在从 schema 的 DEFAULTS 派生（只留一张预览覆盖表）。
+   * 所以不再 grep `weatherFx: 'none'` 这种字面量 —— 那是「源码里有没有这行文本」，
+   * 而且 schema 一改值，正则还在、值早就不一样了（假绿）。改成断言**真实派生值**。
+   */
+  const mockSettingsFx = require('./lib/mock-settings.cjs').loadMockSettings();
+  check('mockApi 能被真实加载（esbuild 打包 + 假 window）', mockSettingsFx.ok, mockSettingsFx.error);
+  check(
+    'mockApi 默认值有 weatherFx 且等于 schema.DEFAULTS（预览里要能复现）',
+    mockSettingsFx.ok && mockSettingsFx.defaults.weatherFx === settingsSchema.DEFAULTS.weatherFx,
+    mockSettingsFx.ok ? mockSettingsFx.defaults.weatherFx : mockSettingsFx.error
+  );
+  check(
+    'mockApi 默认值有 weatherFxDensity 且等于 DEFAULTS',
+    mockSettingsFx.ok && mockSettingsFx.defaults.weatherFxDensity === settingsSchema.DEFAULTS.weatherFxDensity,
+    mockSettingsFx.ok ? mockSettingsFx.defaults.weatherFxDensity : mockSettingsFx.error
+  );
   check('mockApi init 回执带 weatherFx（踩坑 #100：漏了就是"选了没反应"）', /weatherFx:\s*settings\.weatherFx/.test(MOCK), 'init reply missing key');
   /* 拆成多行 JSX 也不该判红：断言的是「挂了、且传了当前档位」，不是格式 */
   check('App.tsx 真的挂了 WeatherLayer 并传当前档位', /<WeatherLayer[\s\S]{0,240}?kind=\{/.test(APP) && /boot\.settings\.weatherFx/.test(APP), 'layer not mounted');

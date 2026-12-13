@@ -23,6 +23,14 @@ import { TARGET_META } from '../shared/codegenTargetMeta';
 import { checkSync } from '../shared/jmxPresets';
 import { generateJmx } from '../shared/jmxgen';
 import { PROVIDERS, normalizeConfig, describeState, canCall } from '../shared/aiConfig';
+/**
+ * v0.99.0：预览的默认设置从**唯一事实源**派生，不再手抄一份字面量。
+ *
+ * `settings-schema.js` 是零 node 内建的纯逻辑（只 require ./weatherFx，那个也是纯算术），
+ * 所以渲染层可以安全 import —— 踩坑 #121：带 require('fs') 的 shared 模块一被 src/ 引用，
+ * 浏览器打包就炸。这条边界由 scripts/selfcheck.cjs 的 checkSharedBoundary 兜着。
+ */
+import { DEFAULTS } from '../shared/settings-schema';
 import type { RendererApi, RunCase } from './platform/api';
 
 const now = () => Date.now();
@@ -650,6 +658,57 @@ function mockRunCases(run: any): RunCase[] {
   return list;
 }
 
+/**
+ * 预览里**故意**与真机默认值不同的那几个键。
+ *
+ * 为什么需要这一层：真机默认值全是空串（新装机器还没配任何目录），
+ * 而浏览器预览没有磁盘，空串会让「用例 / 压测 / 报告 / 知识库 / 笔记」几个页面
+ * 直接是空的 —— 预览就失去了「点开就能看界面」的意义。所以这里用 `D:\demo`、`C:/mock`
+ * 这套假路径把界面喂满。
+ *
+ * 白名单式写法（而不是再抄一份完整默认值）：**没在这里列出的键一律取 schema 的 DEFAULTS**。
+ * 这样 schema 加了新键，预览自动跟上；哪天有人把某个键改成手写值，也必须在下面留一行。
+ * `scripts/test-skin.cjs` 会把「实际差异集合」和这张表逐字比，多一个少一个都红。
+ */
+export const MOCK_PREVIEW_OVERRIDES: Record<string, any> = {
+  /** 预览默认指向 s1（资产管理系统-测试），切到 s4 能看到生产黄条 */
+  currentSiteId: 's1',
+  /** 工作区与 7 个子目录：假路径，让相关页面有内容可看 */
+  workspaceDir: 'D:\\demo',
+  casesDir: 'D:\\demo\\cases',
+  jmxDir: 'D:\\demo\\jmx',
+  reportDir: 'D:\\demo\\jmx\\report',
+  kbDir: 'D:\\demo\\kb',
+  notesDir: 'D:\\demo\\notes',
+  projectDir: 'D:\\demo\\Project',
+  /** 四个「会被真的执行」的路径：预览里不会真执行，给个像样的假值即可 */
+  jmeterPath: 'D:\\apache-jmeter-5.4.3\\bin\\jmeter.bat',
+  javaHome: 'C:/mock/jdk-17',
+  pythonPath: 'C:/mock/python.exe',
+  mvnPath: 'C:/mock/mvn.cmd',
+  /** PIN：schema 默认 null，mock 内部一直用空串表示「没设密码」（setPin/clearPin 都写空串） */
+  pin: ''
+};
+
+/**
+ * 预览用的设置默认值 = schema 的 DEFAULTS + 上面那层预览覆盖。
+ *
+ * v0.99.0：原来是这里手抄一份 30 个键的字面量。抄的时候恰好是对的，
+ * 但没有任何机制保证它跟得上 —— schema 加一个新键，预览就永远读不到它
+ * （表现是「真机有、预览没有」，而预览是评审和截图用的那一份）。
+ * 现在「哪些键存在」由 schema 说了算，只剩「哪些键要演示值」需要人工维护，
+ * 而那一份有测试盯着（见 test-skin.cjs 的 ④）。
+ *
+ * 依赖边界：settings-schema.js 是零 node 内建的纯 JS（只 require ./weatherFx），
+ * 所以渲染层可以直接 import —— 这里**不许**再引任何带 fs/path 的模块。
+ */
+export const MOCK_SETTINGS_DEFAULTS: Record<string, any> = {
+  ...(DEFAULTS as Record<string, any>),
+  ...MOCK_PREVIEW_OVERRIDES,
+  /** 真机的 hasPin 由 settings.pin 派生（在 shared-helpers.publicSettings 里），mock 直接存一份 */
+  hasPin: false
+};
+
 export function installMockIfNeeded() {
   // 已经有 window.api（真机的 preload、或预览里第二次调用）就别覆盖，原样交回去
   if ((window as any).api) return (window as any).api;
@@ -658,54 +717,7 @@ export function installMockIfNeeded() {
 
   const db = seedData();
   const options = seedOptions();
-  let settings = {
-    /**
-     * v0.81.0：全局「当前环境」= 网站管理里某条记录的 id。
-     * 接口只存路径，完整地址靠它拼；空串 = 未选环境。
-     * 预览默认指向 s1（资产管理系统-测试），切到 s4 能看到生产黄条。
-     */
-    currentSiteId: 's1',
-    autoLockMinutes: 10,
-    clipboardClearSeconds: 30,
-    openCopyPassword: true,
-    closeAction: 'tray',
-    // 备份保留份数：每日备份与 jmx 写回共用一个数（真机默认也是 10）
-    backupKeep: 10,
-    hasPin: false,
-    pin: '',
-    /**
-     * 工作区根目录（真机 main.js 的默认值是 ''，可在设置页改）。
-     * 这里以前漏了这个键，init() 却照读 settings.workspaceDir ——
-     * 预览里那个字段就是 undefined（真机是 ''），tsc 一直在报同一处。
-     */
-    workspaceDir: 'D:\\demo',
-    casesDir: 'D:\\demo\\cases',
-    allureDir: '',
-    jmxDir: 'D:\\demo\\jmx',
-    jmeterPath: 'D:\\apache-jmeter-5.4.3\\bin\\jmeter.bat',
-    // 启动 JMeter 界面时不弹控制台（真机默认也是开）
-    jmeterHideConsole: true,
-    reportDir: 'D:\\demo\\jmx\\report',
-    kbDir: 'D:\\demo\\kb',
-    notesDir: 'D:\\demo\\notes',
-    projectDir: 'D:\\demo\\Project',
-    javaHome: 'C:/mock/jdk-17',
-    pythonPath: 'C:/mock/python.exe',
-    mvnPath: 'C:/mock/mvn.cmd',
-    themeColor: 'purple',
-    // 背景天气特效（预览里默认关，和真机一致；按需改成 'snow'/'rain'/'sakura' 看效果）
-    weatherFx: 'none',
-    // 特效密度（v0.88.0）：100 = 老观感；预览里调到 200 能直接看到更密的雪
-    weatherFxDensity: 100,
-    // 提示条（v0.90.0）：停留时长按秒存，默认 8 秒；倒计时绿条默认开
-    tipDurationSeconds: 5,
-    tipShowBar: true,
-    bgImage: '',
-    bgOpacity: 85,
-    bgTextMode: 'auto',
-    bgOverlay: 35,
-    bgOverlayColor: 'dark'
-  };
+  let settings: Record<string, any> = { ...MOCK_SETTINGS_DEFAULTS };
   let locked = false;
 
   // 用例 ↔ 接口关联（预览模式的内存版，和真实 store 的软键一致）

@@ -184,7 +184,22 @@ async function main() {
   );
   check('设置页有开关（同 JMeter 那一行）', /jmeterHideConsole/.test(ENV_CARD) && /<Switch/.test(ENV_CARD), 'switch not rendered');
   check('开关有无障碍名（读屏读不到 Tooltip）', /aria-label="启动 JMeter 界面时隐藏控制台窗口"/.test(ENV_CARD), 'no aria-label');
-  check('预览 mock 里也有这个键（mock 与真机一致）', /jmeterHideConsole:\s*true/.test(MOCK_SRC), 'mock drifted');
+  /*
+   * v0.99.0：mockApi 的默认值从 schema 的 DEFAULTS 派生，源码里不再有
+   * `jmeterHideConsole: true` 这行字面量。改成断言**真实派生值**：
+   * 真跑一遍 mockApi，看它给预览用的默认值到底是不是「开」。
+   */
+  {
+    const mockSettingsJm = require('./lib/mock-settings.cjs').loadMockSettings();
+    const schemaJm = require('../shared/settings-schema.js');
+    check('mock 能被真实加载（esbuild 打包 + 假 window）', mockSettingsJm.ok, mockSettingsJm.error);
+    check(
+      '预览 mock 里也有这个键且默认开（= schema.DEFAULTS，mock 与真机一致）',
+      mockSettingsJm.ok && mockSettingsJm.defaults.jmeterHideConsole === true &&
+        mockSettingsJm.defaults.jmeterHideConsole === schemaJm.DEFAULTS.jmeterHideConsole,
+      mockSettingsJm.ok ? mockSettingsJm.defaults.jmeterHideConsole : mockSettingsJm.error
+    );
+  }
   /**
    * 踩坑 #100：mock 的 init 回执是一份**手抄的白名单**，加新键总会漏。
    * 漏了的表现是「开关点下去、后端存了、界面不动」—— 界面读的是 init 回执，

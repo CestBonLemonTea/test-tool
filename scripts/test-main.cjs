@@ -73,6 +73,17 @@ const fakeElectron = {
   },
   Menu: { setApplicationMenu() {}, buildFromTemplate() { return {}; } },
   globalShortcut: { register() {}, unregisterAll() {} },
+  /*
+   * v0.99.1：main.js 在模块加载时就会调 protocol.registerSchemesAsPrivileged
+   * （app:// 协议要求它在 app ready 之前注册）。桩里必须有这个方法，
+   * 否则加载 main.js 直接抛错、整套断言跑不到（会被判「零断言」）。
+   */
+  protocol: {
+    registerSchemesAsPrivileged() {},
+    handle() {},
+    unhandle() {},
+    isProtocolHandled: () => false
+  },
   dialog: {
     showErrorBox(title, msg) {
       console.error('DIALOG', title, msg);

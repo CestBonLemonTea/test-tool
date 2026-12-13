@@ -122,6 +122,17 @@ const fakeElectron = {
   },
   Menu: { setApplicationMenu() {}, buildFromTemplate() { return {}; } },
   globalShortcut: { register() {}, unregisterAll() {} },
+  /*
+   * v0.99.1：main.js 在模块加载时就会调 protocol.registerSchemesAsPrivileged
+   * （app:// 协议要求它在 app ready 之前注册）。桩里必须有这个方法，
+   * 否则加载 main.js 直接抛错、整套断言跑不到（会被判「零断言」）。
+   */
+  protocol: {
+    registerSchemesAsPrivileged() {},
+    handle() {},
+    unhandle() {},
+    isProtocolHandled: () => false
+  },
   dialog: {
     showErrorBox(title, msg) {
       console.error('DIALOG', title, msg);
@@ -884,6 +895,159 @@ check('结构：ipc-guard 是唯一注册入口（router 由它构造）',
     );
     await call('settings:set', { closeAction: 'tray' });
 
+  /* ============================================================
+   * 9. 写入路径归一（v0.99.0）
+   *
+   * 改造前：settings:set 把 patch **原样写库**，只在「读出来下发」时归一。
+   * 后果是库里可能永久躺着脏值（手改 data.db / 导入别人的备份），
+   * 而且排查时从库里看到的值和实际生效的值对不上。
+   *
+   * 这几条要同时钉住两件**互相拉扯**的事：
+   *   ① 普通键：脏值落库时就被归一（库里存的就是规范值）；
+   *   ② exec 键：非法路径仍然被**整键拒绝**，绝不能被归一洗成空串/默认值。
+   * ② 比 ① 重要得多 —— 归一如果排在校验前面，「你填的路径不对」会静默变成
+   * 「你没填」，exec 校验就整个废了。
+   * ============================================================ */
+  {
+    const schema = require(path.join(proj, 'shared', 'settings-schema.js'));
+    const storeMod2 = require(path.join(proj, 'electron', 'store.js'));
+    /** 直接从库里读原始 meta（不经 publicSettings 归一）—— 这才是「落库的值」 */
+    const rawSettings = () => storeMod2.getMeta('settings', {}) || {};
+
+    /*
+     * 这一段紧接着 8.2 的合法写入之后跑，此时**处于解锁态**（不涉及 pin 通道）。
+     * 位置有讲究：不能放到 8.3 恢复备份之后 —— 恢复会按库里的 pin 重新上锁，
+     * 而前面 M4 那组已经把 PIN 试错节流打到锁定窗口里了，再 unlock 会被 PIN_LOCKED 拒掉。
+     */
+    void 0;
+
+    /* 9.1 普通键：脏值落库即归一 */
+    const dirtyPatch = {
+      closeAction: 'nonsense',
+      weatherFx: 'tornado',
+      weatherFxDensity: 9999,
+      tipDurationSeconds: 'abc',
+      bgOverlayColor: 'chartreuse',
+      themeColor: '',
+      bgTextMode: 'zzz'
+    };
+    await call('settings:set', dirtyPatch);
+    const raw = rawSettings();
+    const want = schema.normalizeAll(dirtyPatch);
+    const wrong = Object.keys(want).filter((k) => JSON.stringify(raw[k]) !== JSON.stringify(want[k]));
+    check(
+      '写入归一：脏值落库时已归一（库里存的就是规范值）',
+      wrong.length === 0,
+      wrong.map((k) => k + ': 库里=' + JSON.stringify(raw[k]) + ' 应为=' + JSON.stringify(want[k]))
+    );
+    /* 反向自证：这条断言真的能抓出「原样写库」的老实现 */
+    check(
+      '写入归一：脏值确实被改过（不是 patch 恰好合法）',
+      Object.keys(want).some((k) => JSON.stringify(want[k]) !== JSON.stringify(dirtyPatch[k])),
+      { patch: dirtyPatch, normalized: want }
+    );
+
+    /* 9.2 关键：非法 exec 路径仍然被拒绝，没被归一洗成默认值 */
+    {
+      const evilExe2 = path.join(tmp, 'evil2.exe');
+      fs.writeFileSync(evilExe2, 'MZ', 'utf8');
+      const cases2 = [
+        ['jmeterPath', evilExe2, 'EXEC_BAD_NAME'],
+        ['pythonPath', 'C:\\Windows\\System32\\cmd.exe', 'EXEC_BAD_NAME'],
+        ['javaHome', evilExe2, 'EXEC_NOT_A_DIR'],
+        ['mvnPath', path.join(tmp, 'no-such-mvn.cmd'), 'EXEC_NOT_FOUND'],
+        /*
+         * 下面这两条是「归一排在 exec 校验前面」时**真的会被绕过**的形态。
+         *
+         * 为什么不是拿 'C:\Windows\System32\cmd.exe' 当探针：schema 对这四个键的归一
+         * 是 orStr('')，只在值 falsy 时才回落 —— 非法路径字符串本身是真值，洗不掉，
+         * 拿它测不出顺序问题（实测：错误顺序下那两条照样 PASS，属于假绿的断言）。
+         *
+         * 真正会被洗掉的是 falsy 输入：false / 0 → 空串。
+         * 而 checkExecSetting 把空串当成「不指定，走自动探测」，**明确放行** ——
+         * 于是「你填的东西不对」会被悄悄改写成「你没填」，校验整个失效。
+         * 这两条钉的就是这个：falsy 输入必须仍然按原错误码被拒。
+         */
+        ['jmeterPath', false, 'EXEC_NOT_FOUND'],
+        ['pythonPath', 0, 'EXEC_NOT_FOUND']
+      ];
+      const washed = [];
+      const notRejected = [];
+      for (const [key, value, wantCode] of cases2) {
+        const before = (await call('settings:get'))[key];
+        const res = await call('settings:set', { [key]: value });
+        const hit = ((res && res.rejected) || []).find((r) => r.key === key);
+        if (!hit || hit.code !== wantCode) notRejected.push({ key, value, got: hit, wantCode });
+        /* 「洗成默认值」的判据：库里/回执里变成了空串（= 自动探测）或别的合法值 */
+        const after = (await call('settings:get'))[key];
+        if (after !== before) washed.push({ key, value, before, after });
+      }
+      check(
+        '写入归一：非法 exec 路径仍然按原错误码拒绝（没被绕过）',
+        notRejected.length === 0,
+        notRejected
+      );
+      check(
+        '写入归一：被拒的 exec 路径没有被归一洗成默认值/空串',
+        washed.length === 0,
+        washed
+      );
+      /*
+       * 顺序的**直接**证据：schema 的归一确实会把 false 洗成空串（这是它该做的事），
+       * 所以一旦有人把归一挪到校验前面，上面两条就会从 EXEC_NOT_FOUND 变成「静默存空串」。
+       * 这条把「洗」这个前提也钉住，免得哪天 orStr 改了口径，上面的断言悄悄失去判别力。
+       */
+      check(
+        '写入归一：确认 falsy 值经 schema 归一会变空串（所以顺序不能反）',
+        schema.normalizeAll({ jmeterPath: false }).jmeterPath === '' &&
+          schema.normalizeAll({ pythonPath: 0 }).pythonPath === '',
+        { jmeterPath: schema.normalizeAll({ jmeterPath: false }).jmeterPath }
+      );
+    }
+
+    /* 9.3 归一不越界：pin / trayHintShown 不许被 settings:set 洗进来 */
+    {
+      const pinBefore = rawSettings().pin;
+      await call('settings:set', { pin: 'hacked', trayHintShown: true, closeAction: 'tray' });
+      const raw3 = rawSettings();
+      /*
+       * pin 在库里是 { salt, hash } 对象，getMeta 每次都重新 JSON.parse ——
+       * 所以必须深比较（JSON 序列化），不能用 === 比引用（那样永远不等，是假红）。
+       */
+      check(
+        '写入归一：patch 里的 pin / trayHintShown 不会被写进库',
+        JSON.stringify(raw3.pin) === JSON.stringify(pinBefore) && raw3.trayHintShown !== true,
+        { pin: raw3.pin, pinBefore, trayHintShown: raw3.trayHintShown }
+      );
+    }
+
+    /* 9.4 归一后「库里的值」= 「下发出去的值」（三份变一份） */
+    {
+      const out4 = await call('settings:set', { closeAction: 'nonsense', weatherFx: 'SNOW' });
+      const raw4 = rawSettings();
+      const got4 = await call('settings:get');
+      const mismatch = [];
+      for (const k of schema.PUBLIC_KEYS) {
+        if (JSON.stringify(raw4[k]) !== JSON.stringify(got4[k])) {
+          mismatch.push({ k, raw: raw4[k], got: got4[k] });
+        }
+      }
+      check(
+        '写入归一：库里存的值与下发给界面的值一致（不再两份真相）',
+        mismatch.length === 0,
+        mismatch.slice(0, 6)
+      );
+      /* 幂等：再写一次同一个脏值，结果不该继续变（归一不会越洗越偏） */
+      const out5 = await call('settings:set', { closeAction: 'nonsense', weatherFx: 'SNOW' });
+      check(
+        '写入归一：重复写入同一个脏值结果稳定（归一幂等）',
+        out4.closeAction === out5.closeAction && out4.weatherFx === out5.weatherFx,
+        { first: { closeAction: out4.closeAction, weatherFx: out4.weatherFx }, second: { closeAction: out5.closeAction, weatherFx: out5.weatherFx } }
+      );
+      await call('settings:set', { closeAction: 'tray' });
+    }
+  }
+
     /* 8.3 恢复侧：一份被改过的备份，恢复完必须把这四项复核一遍 */
     const tamperDir = path.join(tmp, 'tamper');
     fs.mkdirSync(tamperDir, { recursive: true });
@@ -921,6 +1085,7 @@ check('结构：ipc-guard 是唯一注册入口（router 由它构造）',
       { mvnPath: afterRestore.mvnPath, javaHome: afterRestore.javaHome }
     );
   }
+
 
   /* ---------------- 汇总 ---------------- */
   /* v0.95.0：先关库再删临时目录（文件型驱动不关句柄，Windows 会拒绝删除） */

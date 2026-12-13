@@ -45,8 +45,16 @@ const BUILD_INPUTS = ['src', 'shared'];
  *
  * 这份清单**自证**：checkStale() 会现场确认每个文件都没被 src/ 引用；
  * 哪天有人把它 import 进渲染层，这条会立刻报错（而不是悄悄漏检）。
+ *
+ * v0.99.0：`shared/settings-schema.js` 从这份清单里**删掉**了。
+ * 它本来是后端专用的（只有 ipc-settings / main / shared-helpers 三个主进程文件 require），
+ * 但预览链路（src/mockApi.ts）现在要从它的 DEFAULTS 派生默认值 —— 它本来就是零 node 内建的纯逻辑，
+ * 文件头也写着「将来渲染层想直接读默认值也不会炸」，正好用上。
+ * 留在清单里会让 checkBuildInputs 报「被 src/ 引用了但被列为后端专用」，
+ * 而且更实际的问题是：改了它必须重建 dist，留在这儿就会漏检（拿旧产物验新源码）。
+ * 现在清单是空的 —— 这是**真实状态**，不是被绕过：反向自证那条对空清单天然通过。
  */
-const BACKEND_ONLY_SHARED = ['shared/settings-schema.js'];
+const BACKEND_ONLY_SHARED = [];
 
 
 /** 遍历目录时跳过的子目录：依赖与静态资源不参与新旧判断 */

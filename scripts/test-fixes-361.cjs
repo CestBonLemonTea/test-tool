@@ -36,9 +36,22 @@ check('安装提示说清是正常行为', /这是正常行为，不是没关掉
 check('安装提示给出误报出口', /误报/.test(nsisSrc), 'no false-positive exit');
 check('设置页显示逻辑同步', /closeAction === 'quit' \? 'quit' : 'tray'/.test(settingsSrc), 'ui not synced');
 check('设置页说明提到后台进程', /会在后台留进程/.test(settingsSrc), 'no hint');
-check('mock 默认也是 tray', /closeAction: 'tray'/.test(
-  fs.readFileSync(path.join(__dirname, '..', 'src', 'mockApi.ts'), 'utf8')
-), 'mock not synced');
+/*
+ * v0.99.0：mockApi 的默认值从 schema 的 DEFAULTS 派生，源码里已经没有
+ * `closeAction: 'tray'` 这行字面量了。断言改成**真实派生值**（真跑一遍 mockApi），
+ * 比 grep 文本更硬：它验的是「预览里关窗口的行为」而不是「源码里有没有这串字符」。
+ */
+{
+  const mockSettings361 = require('./lib/mock-settings.cjs').loadMockSettings();
+  const schema361 = require('../shared/settings-schema.js');
+  check('mock 能被真实加载（esbuild 打包 + 假 window）', mockSettings361.ok, mockSettings361.error);
+  check(
+    'mock 默认也是 tray（= schema.DEFAULTS，预览与真机同口径）',
+    mockSettings361.ok && mockSettings361.defaults.closeAction === 'tray' &&
+      mockSettings361.defaults.closeAction === schema361.DEFAULTS.closeAction,
+    mockSettings361.ok ? mockSettings361.defaults.closeAction : mockSettings361.error
+  );
+}
 
 /* ============================================================
  * #2 透明度滑块：v0.43 皮肤收口时整块下线
