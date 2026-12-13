@@ -141,6 +141,18 @@ async function main() {
   b.close();
   fs.rmSync(tmp, { recursive: true, force: true });
 
+  /* ---------- 5b. 恢复路径改造的接线（v0.94.0） ---------- */
+  {
+    const storeSrc = fs.readFileSync(path.join(ROOT, 'electron', 'store.js'), 'utf8');
+    check('恢复：文件型驱动走候选临时文件（不在内存里造候选）', /restore-candidate/.test(storeSrc) && /openBetter\(candidatePath\)/.test(storeSrc), 'no candidate path');
+    check('恢复：换库前清 -wal/-shm（否则旧事务会重放到新库上）', /function removeSidecars/.test(storeSrc) && /removeSidecars\(dbPath\)/.test(storeSrc), 'no sidecar cleanup');
+    check('恢复：换库前先关旧句柄（不关就 EPERM/EBUSY）', /prevDb\.close\(\);/.test(storeSrc), 'prev handle not closed');
+    check('close() 真的关掉句柄并置空（否则文件一直被占）', /db\.close\(\);/.test(storeSrc) && /db = null;/.test(storeSrc), 'close does not release handle');
+    check('文件型驱动有 .prev 低频快照（保住上一代完整库）', /function snapshotPrevIfDue/.test(storeSrc) && /PREV_SNAPSHOT_MS/.test(storeSrc), 'no prev snapshot');
+    check('回落路径先拷到位再打开（顺序反了会去校验坏文件）',
+      /fs\.copyFileSync\(prev, dbPath \+ '\.tmp'\);[\s\S]{0,200}?fallbackHandle\(fs\.readFileSync\(prev\)\)/.test(storeSrc), 'fallback order wrong');
+  }
+
   /* ---------- 6. 默认驱动护栏（换默认要先把恢复路径改完） ---------- */
   {
     const storeSrc = fs.readFileSync(path.join(ROOT, 'electron', 'store.js'), 'utf8');

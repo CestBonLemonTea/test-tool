@@ -465,6 +465,11 @@ function persist() {
    * 这里直接返回状态：不写盘 = 不需要写盘，不是"写盘失败"。
    */
   if (db.fileBacked) {
+    /*
+     * 先快照出「上一代完整库」（低频，见 snapshotPrevIfDue 的注释）。
+     * 这一步放在返回之前：data-safety 的 D1 明确要求 persist 之后 .prev 存在。
+     */
+    snapshotPrevIfDue(false);
     persistState.ok = true;
     persistState.lastOkAt = Date.now();
     persistState.failures = 0;
@@ -623,6 +628,15 @@ function ensureTrashSchema() {
  *   · better：直接开文件（fileBacked=true，persist 会跳过整库写盘）
  * @param {Buffer|null} bytes 文件字节；null = 新库
  */
+/**
+ * 回落路径专用：文件已经拷到 dbPath 了，这里按驱动打开。
+ *   · sqljs：用字节造内存库
+ *   · better：直接开 dbPath（文件型）
+ */
+function fallbackHandle(bytes) {
+  return openMainHandle(bytes);
+}
+
 function openMainHandle(bytes) {
   if (driverName === 'better') return dbDriver.openBetter(dbPath);
   return new SQL.Database(bytes ? new Uint8Array(bytes) : undefined);
@@ -717,15 +731,19 @@ function usablePrevDb() {
   if (!fs.existsSync(prev)) return null;
   let handle = null;
   try {
-    handle = new SQL.Database(new Uint8Array(fs.readFileSync(prev)));
+    /*
+     * v0.94.0：**先拷到主库路径，再打开**。
+     * 文件型驱动打开的就是 dbPath，顺序反了会去校验那个坏文件。
+     */
+    fs.copyFileSync(prev, dbPath + '.tmp');
+    fs.renameSync(dbPath + '.tmp', dbPath);
+    removeSidecars(dbPath);
+    handle = fallbackHandle(fs.readFileSync(prev));
     if (!checkIntegrity(handle).ok) {
       handle.close();
       return null;
     }
     validateDbHandle(handle);
-    // 拷回主库路径（先写 .tmp 再 rename，别在半路留下半个文件）
-    fs.copyFileSync(prev, dbPath + '.tmp');
-    fs.renameSync(dbPath + '.tmp', dbPath);
     return { file: prev, handle };
   } catch (e) {
     if (handle) {
@@ -1111,6 +1129,8 @@ function stopBackupTimer() {
 }
 
 function backupWithName(prefix) {
+  /* 文件型驱动先 checkpoint：不然备份里缺最新的 WAL 内容 */
+  checkpointIfNeeded();
   try {
     if (!fs.existsSync(dbPath)) return '';
     const stamp = new Date().toISOString().replace(/[:T]/g, '-').replace(/\..+/, '');
@@ -1261,6 +1281,19 @@ function clearLocalData() {
   persistState.failures = 0;
   persistState.lastError = '';
   const removed = [];
+  /*
+   * v0.94.0：文件型驱动必须先关句柄再删文件 —— Windows 不允许删一个打开中的文件
+   * （实测 EBUSY，清了等于没清）。删完统一重建，下面那段会重新 openMainHandle。
+   */
+  const wasFileBacked = !!(db && db.fileBacked);
+  if (wasFileBacked) {
+    try {
+      db.close();
+    } catch (e) {
+      console.error('[store] 清库前关句柄失败', e);
+    }
+    db = null;
+  }
   // data.db.prev 也要删：它是旧数据的一份完整拷贝，留着等于「清库没清干净」
   for (const p of [dbPath, dbPath + '.tmp', dbPath + PREV_SUFFIX]) {
     try {
@@ -1272,7 +1305,8 @@ function clearLocalData() {
       console.error('[store] clear data failed', p, e);
     }
   }
-  db = new SQL.Database();
+  removeSidecars(dbPath);
+  db = openMainHandle(null);
   db.run(SCHEMA);
   db.run(migrations.LINK_DDL);
   // 清库后重建的空库同样要带 run_cases（否则归档会往一张不存在的表里写）
@@ -3262,7 +3296,11 @@ function usableBackup() {
   for (const item of backupFilesByMtime()) {
     let handle = null;
     try {
-      handle = new SQL.Database(new Uint8Array(fs.readFileSync(item.path)));
+      /* v0.94.0：同样「先拷到位再打开」（见 usablePrevDb 的注释） */
+      fs.copyFileSync(item.path, dbPath + '.tmp');
+      fs.renameSync(dbPath + '.tmp', dbPath);
+      removeSidecars(dbPath);
+      handle = fallbackHandle(fs.readFileSync(item.path));
       if (!checkIntegrity(handle).ok) {
         handle.close();
         continue;
@@ -3370,9 +3408,24 @@ function restoreFrom(filePath) {
   // 先做安全备份：恢复错了还能退回来
   const safety = backupWithName('data-before-restore');
 
+  /*
+   * v0.94.0：文件型驱动（better-sqlite3）不能在内存里造候选库 ——
+   * 它要落成文件才能校验/迁移。所以候选也做成文件（数据目录下的临时文件），
+   * 全部验完才换主库；失败就删临时文件，**主库连碰都没碰过**。
+   */
   let next = null;
+  let candidatePath = null;
+  const fileBacked = driverName === 'better';
   try {
-    next = new SQL.Database(new Uint8Array(info.bytes));
+    if (fileBacked) {
+      candidatePath = dbPath + '.restore-candidate';
+      tryUnlink(candidatePath);
+      removeSidecars(candidatePath);
+      fs.writeFileSync(candidatePath, Buffer.from(info.bytes));
+      next = dbDriver.openBetter(candidatePath);
+    } else {
+      next = new SQL.Database(new Uint8Array(info.bytes));
+    }
   } catch (e) {
     throw errWithCode('DB_UNREADABLE', '这个 .db 打不开（可能已损坏）：' + ((e && e.message) || e), e);
   }
@@ -3385,7 +3438,10 @@ function restoreFrom(filePath) {
       throw errWithCode('DB_CORRUPT', '备份文件没通过完整性检查：' + check.messages.join('; '));
     }
 
-    // 候选库阶段：db 临时指向 next（迁移脚本读写它），但写盘闸门关死
+    /*
+     * 候选库阶段：db 临时指向 next（迁移脚本读写它），但**整库写盘闸门关死** ——
+     * 文件型驱动下 persist() 本来就会跳过（db.fileBacked），sql.js 下靠 persistMuted 拦住。
+     */
     db = next;
     persistMuted = true;
     try {
@@ -3406,9 +3462,15 @@ function restoreFrom(filePath) {
     }
   } catch (e) {
     try {
-      next.close();
+      if (next) next.close();
     } catch (e2) {
       /* 关不掉也不影响「原库没动」这个结论 */
+    }
+    /* 候选临时文件必须删掉：留着会被下次恢复当成脏数据，也占空间 */
+    if (candidatePath) {
+      tryUnlink(candidatePath);
+      removeSidecars(candidatePath);
+      candidatePath = null;
     }
     db = prevDb;
     persistMuted = false;
@@ -3425,21 +3487,66 @@ function restoreFrom(filePath) {
    * 现在：写盘失败 → 磁盘和内存都还是旧库，抛 RESTORE_PERSIST_FAILED（带 code）。
    * 写盘本身走 writeDbAtomically（临时文件 + 尺寸 + 魔数校验），失败不会污染 data.db。
    */
+  /*
+   * v0.94.0：两条换库路径。
+   *
+   *   · sql.js（内存库）：照旧 writeDbAtomically 写字节，失败时内存库指针不动。
+   *   · better-sqlite3（文件库）：候选本身就是一个文件，所以是
+   *     「关旧句柄 → 把候选 rename 上来 → 删旧 -wal/-shm → 重开」。
+   *     顺序不能反：文件被打开着就不能 rename（Windows 报 EBUSY，这是 v0.93.0 的现场）。
+   *     任何一步失败都要把旧库重新打开，保证「失败=回到恢复前」。
+   */
   try {
-    writeDbAtomically(dbPath, Buffer.from(next.export()));
+    if (fileBacked) {
+      // 1) 候选先落盘（close 会做 WAL checkpoint，把 -wal 合并进候选文件）
+      try {
+        next.close();
+      } catch (e2) {
+        /* 已经关了 */
+      }
+      // 2) 关旧句柄：不关就 rename 不动（EBUSY）
+      try {
+        prevDb.close();
+      } catch (e2) {
+        /* 关不掉也继续：下面 rename 会立刻告诉我们行不行 */
+      }
+      // 3) 换文件（rotateAndRename 会把旧库留成 .prev，多一层保险）
+      rotateAndRename(candidatePath, dbPath);
+      candidatePath = null;
+      // 4) 旧库的 -wal/-shm 必须清掉，否则旧事务会被重放到新库上
+      removeSidecars(dbPath);
+      // 5) 重开
+      db = dbDriver.openBetter(dbPath);
+      const after = checkIntegrity(db);
+      if (!after.ok) {
+        throw errWithCode('RESTORE_INTEGRITY', '换库后完整性检查没过：' + after.messages.join('; '));
+      }
+    } else {
+      writeDbAtomically(dbPath, Buffer.from(next.export()));
+    }
   } catch (e) {
     try {
-      next.close();
+      if (next && !fileBacked) next.close();
     } catch (e2) {
       /* 关不掉不影响「原库没动」 */
     }
-    db = prevDb;
+    if (fileBacked) {
+      /* 换库中途失败：把旧库重新开起来，不能让 db 停在 null */
+      try {
+        removeSidecars(dbPath);
+        db = dbDriver.openBetter(dbPath);
+      } catch (e3) {
+        console.error('[store] 恢复失败后重新打开原库也失败了，需要从安全副本手动恢复：' + safety, e3);
+      }
+    } else {
+      db = prevDb;
+    }
     notePersistFailure(e);
     throw errWithCode(
       'RESTORE_PERSIST_FAILED',
-      '恢复失败：新库写盘没成功（' +
+      '恢复失败：新库落盘没成功（' +
         ((e && e.message) || e) +
-        '）。当前数据库和磁盘都还是恢复前的样子，恢复前的安全副本在 ' +
+        '）。恢复前的安全副本在 ' +
         safety,
       e
     );
@@ -3450,13 +3557,19 @@ function restoreFrom(filePath) {
   persistState.lastError = '';
   persistState.pending = false;
 
-  // 落盘成功后才切内存库（这一步只是指针替换，不会失败）
-  try {
-    prevDb.close();
-  } catch (e) {
-    /* 关旧库失败不影响新库接管 */
+  /*
+   * 落盘成功后切库：
+   *   · sql.js：关旧内存库、指针换到 next（不写盘了，上面刚写过）；
+   *   · better：上面已经重开过 db（新文件），这里只需要关掉旧句柄残余。
+   */
+  if (!fileBacked) {
+    try {
+      prevDb.close();
+    } catch (e) {
+      /* 关旧库失败不影响新库接管 */
+    }
+    db = next;
   }
-  db = next;
   lastMigration = migrated;
 
   return {
@@ -3799,6 +3912,73 @@ function findApiConflicts(collection, items) {
   return { conflicts };
 }
 
+/** WAL 模式下 data.db 旁边会多两个文件：-wal（新数据）与 -shm（共享内存索引） */
+function sidecarPaths(target) {
+  return [target + '-wal', target + '-shm'];
+}
+
+/**
+ * 删掉侧车文件。
+ *
+ * 为什么必须删：换库/恢复时把新库盖上去，如果旧的 -wal 还在，
+ * SQLite 下次打开会把**旧事务重放到新库上** —— 数据直接串味，这是最坏的一种。
+ */
+function removeSidecars(target) {
+  for (const p of sidecarPaths(target)) {
+    try {
+      if (fs.existsSync(p)) fs.unlinkSync(p);
+    } catch (e) {
+      /* 删不掉就留着：下一次 open 会自己做 recovery，但我们要让调用方知道没清干净 */
+      console.error('[store] 侧车文件删不掉：' + p, e);
+    }
+  }
+}
+
+/**
+ * 文件型驱动：把 WAL 里的改动合并进主库文件（备份/退出/换库前都要做）。
+ * sql.js 是纯内存库，没有这个概念，直接返回 false。
+ */
+/** 上一次把 data.db 快照成 .prev 的时间（毫秒） */
+let lastPrevSnapshotAt = 0;
+/** 快照间隔：60 秒。太快等于放弃 WAL 的收益，太慢回落时会丢太多 */
+const PREV_SNAPSHOT_MS = 60000;
+
+/**
+ * 文件型驱动：把当前库快照成 data.db.prev（「上一代完整库」）。
+ *
+ * 什么时候做：persist 之后、且距上次快照 ≥60 秒（或 .prev 还不存在）。
+ * 怎么做：先 checkpoint 把 -wal 合并进主库，再 copy → tmp → rename（不写半个文件）。
+ * 失败只记日志不抛：.prev 是保障，不是主路径。
+ */
+function snapshotPrevIfDue(force) {
+  if (!db || !db.fileBacked || !dbPath) return false;
+  const now = Date.now();
+  const prevPath = dbPath + '.prev';
+  if (!force && fs.existsSync(prevPath) && now - lastPrevSnapshotAt < PREV_SNAPSHOT_MS) return false;
+  try {
+    checkpointIfNeeded();
+    const tmp = dbPath + '.prev.tmp';
+    fs.copyFileSync(dbPath, tmp);
+    fs.renameSync(tmp, prevPath);
+    lastPrevSnapshotAt = now;
+    return true;
+  } catch (e) {
+    console.error('[store] .prev 快照失败（回落时可能少一代）', e);
+    return false;
+  }
+}
+
+function checkpointIfNeeded() {
+  if (!db || !db.fileBacked) return false;
+  try {
+    db.raw.pragma('wal_checkpoint(TRUNCATE)');
+    return true;
+  } catch (e) {
+    console.error('[store] WAL checkpoint 失败（数据仍在 -wal 里，下次打开会恢复）', e);
+    return false;
+  }
+}
+
 function close() {
   if (saveTimer) {
     clearTimeout(saveTimer);
@@ -3813,6 +3993,29 @@ function close() {
     persist();
   } catch (e) {
     console.error('[store] final persist failed', e);
+  }
+  /*
+   * v0.94.0：**真的把句柄关掉**。
+   * sql.js 时代关不关无所谓（纯内存），但文件型驱动下不关就等于一直占着 data.db，
+   * 之后任何 rename/替换都 EPERM（实测：恢复与回落备份全卡在这）。
+   * 关之前先 checkpoint，把 -wal 里的改动合并进主库文件。
+   */
+  snapshotPrevIfDue(true);
+  checkpointIfNeeded();
+  /*
+   * v0.94.0：只对**文件型**驱动真关句柄。
+   *
+   * sql.js 是内存库，关不关都不占用任何文件；而它的调用方（测试、IPC 收尾）
+   * 习惯在 close() 之后继续读库，真关掉会让它们撞 null。
+   * better 则必须关：不关就一直占着 data.db，之后 rename/unlink 全 EPERM/EBUSY。
+   */
+  if (db && db.fileBacked) {
+    try {
+      db.close();
+    } catch (e) {
+      console.error('[store] 关闭数据库句柄失败', e);
+    }
+    db = null;
   }
   // 进程退出前放锁：不放的话下次启动会看到一把 pid 已死的陈旧锁（虽然能接管，但会留日志噪音）
   releaseLock();

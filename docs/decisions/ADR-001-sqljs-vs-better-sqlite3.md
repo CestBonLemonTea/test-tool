@@ -37,6 +37,39 @@ Error: EBUSY: resource busy or locked, rename '…\data.db' -> '…\data.db.prev
 4. 重新 `openBetter()`；
 5. 失败回滚时，同样先 close 再换回备份。
 
+### v0.93.1：恢复路径已改造，但换默认仍被挡在「句柄生命周期」上
+
+这一轮按上面的顺序改完了恢复路径，并补了 close/checkpoint：
+
+| 改动 | 状态 |
+|---|---|
+| `restoreFrom` 文件型走「候选临时文件 → 验完 → rename」 | ✅ 不再 EBUSY |
+| 换库前 `prevDb.close()` + 删 `-wal`/`-shm`（不清会把旧事务重放到新库） | ✅ |
+| `close()` 对文件型驱动真关句柄（sql.js 保持不关，调用方习惯 close 后继续读） | ✅ |
+| 文件型驱动补 `.prev` 低频快照（60 秒一次，保住「上一代完整库」这条保障） | ✅ |
+| 回落路径「先拷到位再打开」（顺序反了会去校验坏文件） | ✅ |
+| `clearLocalData` 先关句柄再删文件 | ✅ |
+
+**但换默认还是被挡住的**，因为它不是"一个 补丁"，而是「把所有直接动库文件的地方改成会先关句柄」。
+实测一路踩到四个不同的错误，每修一个就露出下一个：
+
+| # | 现象 | 位置 | 说明 |
+|---|---|---|---|
+| 1 | `EBUSY: rename data.db → data.db.prev` | `rotateAndRename` | 恢复/写盘时文件被 better 占着 |
+| 2 | `EPERM: rename data.db.tmp → data.db` | `writeDbAtomically` | `close()` 当时根本没关句柄 |
+| 3 | `ENOENT: data.db.prev` | `test-data-safety` D1 | 文件型驱动没有「整库重写」→ 没有 `.prev` 代际（已补低频快照） |
+| 4 | `EBUSY: unlink data.db` / `EPERM: rm 数据目录` | `clearLocalData`、测试收尾 | 清库/删目录时句柄还开着 |
+
+**剩余工作（换默认之前必须逐项做完，每项都要在文件型驱动下跑一遍 data-safety）：**
+
+1. 句柄生命周期审计：`init`（含所有回落分支）、`clearLocalData`、`quarantineCorruptDb`、
+   `restoreFrom`（已做）、`backup` 轮换、`lock` 释放 —— 每一处都要「先关再动文件，动完重开」。
+2. 测试收尾：better 模式下必须确保 `store.close()` 真的把句柄关掉，否则临时目录删不掉（现象 4）。
+3. `.prev` 代际语义对齐：现在靠 60 秒快照近似，D1 的两条断言能过，但「.prev 一定是上一代」不再成立 ——
+   要么改断言口径（描述成「最近一次快照」），要么在关键状态变更时强制快照。
+4. 打包三件事（见上面「打包这一条也别忘了」）。
+5. 最后一步才是 `pickDriverName` 默认改 `better` + 观察一个版本。
+
 在改造完成之前，`DSH_DB_DRIVER` 只用于实验，**默认永远是 sqljs**（`test-db-driver` 与 `test-data-safety` 各有断言钉住这一点）。
 
 **打包这一条也别忘了（v0.93.0 实测）**：
