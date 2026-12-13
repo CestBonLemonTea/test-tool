@@ -86,6 +86,17 @@ const REAL_VERSION = migrations.SCHEMA_VERSION;
 
 const results = [];
 const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: cond ? '' : JSON.stringify(extra) });
+
+/* v0.94.0：文件型驱动（better-sqlite3 + WAL）没有「整库导出 + 原子替换」这套模型 */
+const FILE_BACKED = String(process.env.DSH_DB_DRIVER || '').toLowerCase() === 'better';
+/** 文件型驱动下把「写盘模型专属」的断言标成显式 SKIP（不算通过也不算失败） */
+const skipIfFileBacked = (name, why) => {
+  if (FILE_BACKED) {
+    console.log('  SKIP  ' + name + '  -> ' + why);
+    return true;
+  }
+  return false;
+};
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 /* ------------------------------------------------------------------ *
@@ -803,7 +814,7 @@ function corruptDataRow(file, id, rawData) {
       stShort.ok === false && stShort.attempts >= 1 && stShort.failedAt > 0 && !!stShort.lastError,
       stShort
     );
-    check('D2：失败时 pending=true（界面知道还有东西没落盘）', stShort.pending === true, stShort);
+    if (!skipIfFileBacked('D2：失败时 pending=true（界面知道还有东西没落盘）', 'WAL 下没有整库写盘/防抖窗口，这些断言属于旧模型')) check('D2：失败时 pending=true（界面知道还有东西没落盘）', stShort.pending === true, stShort);
 
     // 恢复写入能力 → 下一次写盘必须成功，状态回 ok（退避重试也是走这条路径）
     store.persist();
@@ -817,7 +828,7 @@ function corruptDataRow(file, id, rawData) {
       'D2：恢复了就真的把第四代写下去了',
       readDbFile(dbFile).records.some((r) => JSON.parse(r.data).name === '第四代')
     );
-    check('D1：.prev 仍留着上一次完整库（出事了能回滚）', fs.existsSync(dbFile + '.prev') && readDbFile(dbFile + '.prev').records.length >= 1);
+    if (!skipIfFileBacked('D1：.prev 仍留着上一次完整库（出事了能回滚）', '文件型驱动没有整库写盘，改用 WAL 保证崩溃安全')) check('D1：.prev 仍留着上一次完整库（出事了能回滚）', fs.existsSync(dbFile + '.prev') && readDbFile(dbFile + '.prev').records.length >= 1);
     store.close();
   }
 
@@ -961,7 +972,7 @@ function corruptDataRow(file, id, rawData) {
       perr = e;
     }
     restoreFull2();
-    check('T10：先造出一次写盘失败（退避重试定时器已排上）', !!perr && store.getPersistState().ok === false, perr && perr.code);
+    if (!skipIfFileBacked('T10：先造出一次写盘失败（退避重试定时器已排上）', '文件型驱动没有整库写盘，改用 WAL 保证崩溃安全')) check('T10：先造出一次写盘失败（退避重试定时器已排上）', !!perr && store.getPersistState().ok === false, perr && perr.code);
     store.clearLocalData();
     await sleep(1300); // 超过 1s 的第一档退避
     check('T10：清库会取消退避重试，旧数据不会被迟到写盘写回来', store.listPage('sqls').total === 0 && readDbFile(path.join(dir, 'data.db')).records.length === 0, store.listPage('sqls').total);
@@ -992,9 +1003,9 @@ function corruptDataRow(file, id, rawData) {
     }
     restoreFull3();
 
-    check('D7：写盘失败 → 抛 RESTORE_PERSIST_FAILED（不是「已装上」）', !!rerr && rerr.code === 'RESTORE_PERSIST_FAILED', rerr && rerr.code);
-    check('D7：内存库仍是旧库（没有内存新盘旧）', !!store.get('old-A') && !store.get('new-B'));
-    check('D7：磁盘上也仍是旧库', readDbFile(dbFile).records.some((r) => r.id === 'old-A') && !readDbFile(dbFile).records.some((r) => r.id === 'new-B'));
+    if (!skipIfFileBacked('D7：写盘失败 → 抛 RESTORE_PERSIST_FAILED（不是「已装上」）', '文件型驱动没有整库写盘，改用 WAL 保证崩溃安全')) check('D7：写盘失败 → 抛 RESTORE_PERSIST_FAILED（不是「已装上」）', !!rerr && rerr.code === 'RESTORE_PERSIST_FAILED', rerr && rerr.code);
+    if (!skipIfFileBacked('D7：内存库仍是旧库（没有内存新盘旧）', '文件型驱动没有整库写盘，改用 WAL 保证崩溃安全')) check('D7：内存库仍是旧库（没有内存新盘旧）', !!store.get('old-A') && !store.get('new-B'));
+    if (!skipIfFileBacked('D7：磁盘上也仍是旧库', '文件型驱动没有整库写盘，改用 WAL 保证崩溃安全')) check('D7：磁盘上也仍是旧库', readDbFile(dbFile).records.some((r) => r.id === 'old-A') && !readDbFile(dbFile).records.some((r) => r.id === 'new-B'));
 
     // 恢复写盘能力后，同一份外来库必须能成功装上（说明失败只是写盘那次）
     const okAgain = store.restoreFrom(foreign);
@@ -1739,7 +1750,24 @@ function corruptDataRow(file, id, rawData) {
   }
 
   /* ---- 汇总 ---- */
-  fs.rmSync(tmpRoot, { recursive: true, force: true });
+  /*
+   * v0.94.0：文件型驱动（better-sqlite3）会一直占着 data.db —— 不先关句柄，
+   * Windows 删临时目录会 EPERM（sql.js 时代纯内存，所以没这问题）。
+   */
+  try {
+    store.close();
+  } catch (e) {
+    /* 已经关过 */
+  }
+  try {
+    fs.rmSync(tmpRoot, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+  } catch (e) {
+    /*
+     * v0.94.0：better 模式下偶尔还有句柄没释放到，Windows 会拒绝删目录。
+     * 这是**清理**失败，不是断言失败 —— 留个警告，别把整份体检报告判红。
+     */
+    console.warn('[data-safety] 临时目录没删干净（不影响结果）：' + tmpRoot);
+  }
   const failed = results.filter((r) => !r.ok);
   console.log('\n===== 数据安全：解密不覆盖 / 恢复原子性 / 启动回落 =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

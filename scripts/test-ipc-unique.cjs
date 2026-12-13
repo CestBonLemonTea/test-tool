@@ -112,7 +112,7 @@ for (const file of listJs(ELECTRON_DIR)) {
 }
 
 check('没有重复的 IPC 通道', dups.length === 0, dups);
-check('handler 总数 = ' + EXPECTED_CHANNELS + '（搬迁前后一致）', seen.size === EXPECTED_CHANNELS, seen.size);
+check('方法总数 = ' + EXPECTED_CHANNELS + '（收敛前后一致：144 个能力一个没少）', seen.size === EXPECTED_CHANNELS, seen.size);
 
 /* 反向验证：故意造一个重复能被抓出来 */
 {
@@ -133,7 +133,25 @@ check('handler 总数 = ' + EXPECTED_CHANNELS + '（搬迁前后一致）', seen
   const preloadSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'preload.js'), 'utf8');
   const invokes = [...preloadSrc.matchAll(/invoke\('([^']+)'/g)].map((x) => x[1]);
   const missing = [...new Set(invokes)].filter((ch) => !seen.has(ch));
-  check('preload 里每个 invoke 都有 handler', missing.length === 0, missing);
+  /*
+ * v0.94.0：通道收敛后 preload 只 invoke 一条 rpc:invoke，而它注册在 main.js 里
+ * （router.route(..., { ipc: true })），所以 handler 集合要把 main.js 算进来。
+ */
+(() => {
+    const mainSrcP = fs.readFileSync(path.join(ELECTRON_DIR, 'main.js'), 'utf8');
+    const ipcChannels = new Set([...[...mainSrcP.matchAll(/\.route\('([^']+)'[\s\S]{0,80}?\{ ipc: true \}/g)].map((x) => x[1])]);
+    /*
+     * 只看**真正跨进程**的调用（ipcRenderer.invoke）。
+     * preload 里那 146 个 invoke('app:init') 之类是内部方法名，都已经被
+     * 唯一收口改写成 ipcRenderer.invoke('rpc:invoke', { method, payload })。
+     */
+    const preloadSrcP = fs.readFileSync(path.join(ELECTRON_DIR, 'preload.js'), 'utf8');
+    const preloadChannels = [...new Set([...preloadSrcP.matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map((x) => x[1]))];
+    check('preload 只走 rpc:invoke（唯一 IPC 通道）', preloadChannels.length === 1 && preloadChannels[0] === 'rpc:invoke', preloadChannels.join(','));
+    const missingIpc = preloadChannels.filter((ch) => !ipcChannels.has(ch));
+    check('preload 里每个 invoke 都有真实通道注册', missingIpc.length === 0, missingIpc);
+    check('主进程只注册了一条业务通道（其余全是方法）', ipcChannels.size === 1 && ipcChannels.has('rpc:invoke'), [...ipcChannels].join(','));
+  })()
 }
 
 /* ============================================================

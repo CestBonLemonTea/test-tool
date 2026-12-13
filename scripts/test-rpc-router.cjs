@@ -32,16 +32,21 @@ async function main() {
   });
 
   /* 注册三种方法 */
-  router.route('demo:ok', async (e, payload) => ({ ok: true, echo: payload }));
+  router.route('demo:ok', async (e, payload) => ({ ok: true, echo: payload }), { ipc: true });
   router.route('demo:boom', async () => {
     throw Object.assign(new Error('读文件失败'), { code: 'ENOENT' });
-  });
+  }, { ipc: true });
   router.route('demo:bare', async () => {
     throw new Error('纯文本错误');
-  });
-  router.route('app:init', async () => ({ ok: true, version: 'x' })); // 白名单通道
-  router.route('rpc:invoke', async (e, p) => router.invoke(e, p));
-  router.route('debug:ipcStats', async () => ({ ok: true, stats: router.snapshot() }));
+  }, { ipc: true });
+  router.route('app:init', async () => ({ ok: true, version: 'x' }), { ipc: true }); // 白名单通道
+  router.route('rpc:invoke', async (e, p) => router.invoke(e, p), { ipc: true });
+  router.route('debug:ipcStats', async () => ({ ok: true, stats: router.snapshot() }), { ipc: true });
+
+  /* ---------- 零、收敛语义：默认只登记方法、不注册通道 ---------- */
+  router.route('probe:noChannel', async () => ({ ok: true }));
+  check('默认不注册 IPC 通道（只有 { ipc: true } 才注册）', !handlers.has('probe:noChannel'), [...handlers.keys()].join(','));
+  check('rpc:invoke 是唯一显式注册的通道之一', handlers.has('rpc:invoke'), [...handlers.keys()].join(','));
 
   /* ---------- 一、老通道照旧可用 ---------- */
   {
@@ -104,7 +109,7 @@ async function main() {
   /* ---------- 四、观测 ---------- */
   {
     const snap = router.snapshot();
-    check('观测：方法数 = 已登记数', snap.methods === 6, snap.methods);
+    check('观测：方法数 = 已登记数（含 probe 那条）', snap.methods === 7, snap.methods);
     check('观测：样本数 = 调用次数（含失败）', snap.samples >= 7, snap.samples);
     check('观测：最慢列表有内容', Array.isArray(snap.slowest) && snap.slowest.length > 0, JSON.stringify(snap.slowest).slice(0, 60));
     check('观测：聚合里能看出失败次数', Array.isArray(snap.aggregated) && snap.aggregated.some((x) => x.failed > 0), JSON.stringify(snap.aggregated).slice(0, 80));
@@ -116,7 +121,7 @@ async function main() {
   {
     let threw = false;
     try {
-      router.route('demo:ok', async () => ({}));
+      router.route('demo:ok', /* 显式要通道 */ async () => ({}));
     } catch (e) {
       threw = /重复登记/.test(String(e && e.message));
     }

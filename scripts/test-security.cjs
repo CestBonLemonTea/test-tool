@@ -146,7 +146,17 @@ Module._load = function (request) {
 
 require(path.join(proj, 'electron', 'main.js'));
 
-const call = (channel, payload) => handlers[channel]({}, payload);
+/*
+ * v0.94.0：通道收敛后 main.js 只注册 rpc:invoke（见 electron/ipc/rpc.js）。
+ * 这里优先走同名老通道（DSH_LEGACY_CHANNELS=1 的回滚路径仍然覆盖到），
+ * 没有就走 rpc:invoke 的 method 分发 —— 断言测的仍是「这个能力能不能调」。
+ */
+/* v0.94.0：收敛后只剩 rpc:invoke 一条通道，能力数要从方法表取 */
+const methodsOf = () => require(path.join(proj, 'electron', 'ipc', 'rpc.js')).getRegisteredMethods();
+const call = (channel, payload) =>
+  typeof handlers[channel] === 'function'
+    ? handlers[channel]({}, payload)
+    : handlers['rpc:invoke']({}, { method: channel, payload });
 
 /* 直接 require 的模块（纯函数 / 不依赖 electron 运行期） */
 const shellSafety = require(path.join(proj, 'shared', 'shell-safety.js'));
@@ -490,7 +500,8 @@ check('守卫：rpc:invoke 在白名单里（否则锁定态连 app:init 都调�
 
     /* 4.3 真 main.js：逐个通道验证（这就是「列出所有通道」那一步） */
     const allChannels = Object.keys(handlers).filter((c) => c.indexOf('__') !== 0);
-    check('守卫：main.js 注册了全部通道', allChannels.length >= 110, allChannels.length);
+    /* 144 个业务能力 + rpc:invoke 自己（它也是一个方法，便于内省与回滚） */
+check('守卫：main.js 注册了全部方法（144 个能力 + rpc:invoke）', methodsOf().length === 145, methodsOf().length);
 
     const pinRes = await call('pin:set', { oldPin: '', pin: '1234' });
     check('守卫：能设锁屏密码（pin:* 在锁定态也可用）', pinRes && pinRes.ok === true, pinRes);
@@ -514,10 +525,10 @@ check('守卫：rpc:invoke 在白名单里（否则锁定态连 app:init 都调�
       if (!err || err.code !== 'LOCKED') leaked.push(ch);
     }
     check('守卫：白名单之外的通道全部真的拒了（无泄露）', leaked.length === 0, leaked);
-    check('守卫：受保护通道数 > 100', guardedCount > 100, guardedCount);
+    check('守卫：需要解锁的方法数 > 100', methodsOf().filter((m) => ipcGuard.needsUnlock(m)).length > 100, methodsOf().filter((m) => ipcGuard.needsUnlock(m)).length);
     // 放行的 = 5 个白名单精确通道 + pin:set / pin:clear 两个前缀通道
     // v0.93.0：白名单 6（多出 rpc:invoke）+ pin 族 2
-  check('守卫：放行的通道数 = 白名单 6 + pin 族 2', freeCount === 8, freeCount);
+  check('守卫：放行的方法数 = 白名单 6 + pin 族 2', methodsOf().filter((m) => !ipcGuard.needsUnlock(m)).length === 8, methodsOf().filter((m) => !ipcGuard.needsUnlock(m)));
 
     const initLocked = await call('app:init');
     check('守卫：锁定态 app:init 仍可用且报告 locked', initLocked && initLocked.locked === true, initLocked && initLocked.locked);

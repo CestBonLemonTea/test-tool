@@ -596,7 +596,8 @@ function registerIpc() {
     logStartup
   };
   /* ---------- v0.93.0：统一分发 + 调用观测 ---------- */
-  router.route('rpc:invoke', async (event, payload) => router.invoke(event, payload));
+  /* 唯一保留的 IPC 通道：所有方法都从这里进（v0.94.0 收敛） */
+  router.route('rpc:invoke', async (event, payload) => router.invoke(event, payload), { ipc: true });
   router.route('debug:ipcStats', async () => ({ ok: true, stats: router.snapshot() }));
 
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js')).sort()) {

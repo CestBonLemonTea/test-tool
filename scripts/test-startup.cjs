@@ -9,6 +9,8 @@ process.env.TT_NO_DEMO = '1';
 delete process.env.TT_DEBUG;
 
 const handlers = {};
+/* v0.94.0：收敛后能力数看方法表 */
+const methodsOfInFile = () => require(require('path').join(__dirname, '..', 'electron', 'ipc', 'rpc.js')).getRegisteredMethods();
 const clip = { value: '' };
 
 const fakeElectron = {
@@ -140,7 +142,8 @@ console.warn = function (...args) {
   }
 
   check('main.js 加载不抛异常', !crashed, crashed);
-  check('注册了 handler', Object.keys(handlers).length > 90, Object.keys(handlers).length);
+  /* v0.94.0：收敛后只有 rpc:invoke 一条通道，能力数看方法表 */
+  check('注册了方法（>90 个能力）', methodsOfInFile().length > 90, methodsOfInFile().length);
 
   /* ============================================================
    * 启动时复核「会被执行」的路径（v0.74.7）
@@ -148,7 +151,13 @@ console.warn = function (...args) {
    * 库里被塞了 jmeterPath=C:\Users\Public\evil.cmd（.cmd 是能被 cmd.exe 执行的），
    * 启动读回来必须被清空 —— 否则「换一份被改过的 data.db」就绕过 restoreFrom 那道复核。
    * ============================================================ */
-  const booted = await handlers['settings:get']({}, undefined);
+  /* v0.94.0：收敛后只有 rpc:invoke 一条通道；这里统一兜底调用 */
+const callChannel = (ch, payload) =>
+  typeof handlers[ch] === 'function'
+    ? handlers[ch]({}, payload)
+    : handlers['rpc:invoke']({}, { method: ch, payload });
+
+const booted = await callChannel('settings:get', undefined);
   check(
     '启动加载：库里被改过的 jmeterPath 被清空（不是带着脏值跑）',
     booted && booted.jmeterPath === '',
@@ -181,16 +190,28 @@ console.warn = function (...args) {
 
   // 空值不能被误判：本机没装工具时这四个键就是空串，不许因此反复 warn
   const warnsBefore = warnings.filter((w) => w.indexOf('已清空') >= 0).length;
-  await handlers['app:init']({}, undefined);
+  await callChannel('app:init', undefined);
   check('启动加载：空值不触发新的清空日志（空串 = 自动探测，合法）', warnings.filter((w) => w.indexOf('已清空') >= 0).length === warnsBefore, warnings);
 
   /* 关键通道存在 */
   for (const ch of ['data:openDir', 'data:openWorkspace', 'data:genFile', 'codescan:modules', 'demo:count']) {
-    check('通道存在：' + ch, !!handlers[ch], 'missing');
+    /* v0.94.0：收敛后只有 rpc:invoke 一条通道，能力要在方法表里 */
+  const methods = methodsOfInFile();
+  check('方法存在：' + ch, methods.indexOf(ch) >= 0, 'missing');
   }
 
   /* 两个 open 通道语义分开 */
-  check('data:openDir 和 data:openWorkspace 是两个', handlers['data:openDir'] !== handlers['data:openWorkspace'], 'same fn');
+  check(
+    'data:openDir 和 data:openWorkspace 是两个方法（不是同一个 fn）',
+    (function () {
+      const rpc = require(require('path').join(__dirname, '..', 'electron', 'ipc', 'rpc.js'));
+      const reg = rpc.__routerOf();
+      const a = reg && reg.methods.get('data:openDir');
+      const b = reg && reg.methods.get('data:openWorkspace');
+      return !!(a && b && a.fn !== b.fn);
+    })(),
+    'same fn'
+  );
 
   fs.rmSync(tmp, { recursive: true, force: true });
 

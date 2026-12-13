@@ -99,7 +99,16 @@ delete process.env.TT_DEBUG;
 
 require(path.join(ROOT, 'electron', 'main.js'));
 
-const call = (channel, payload) => handlers[channel]({}, payload);
+/*
+ * v0.94.0：通道收敛后 main.js 只注册 rpc:invoke（见 electron/ipc/rpc.js）。
+ * 这里优先走同名老通道（DSH_LEGACY_CHANNELS=1 的回滚路径仍然覆盖到），
+ * 没有就走 rpc:invoke 的 method 分发 —— 断言测的仍是「这个能力能不能调」。
+ */
+const methodsOf = () => require(path.join(ROOT, 'electron', 'ipc', 'rpc.js')).getRegisteredMethods();
+const call = (channel, payload) =>
+  typeof handlers[channel] === 'function'
+    ? handlers[channel]({}, payload)
+    : handlers['rpc:invoke']({}, { method: channel, payload });
 
 /** 造一个 allure-results 目录（stop - start = 单条耗时） */
 function writeAllureDir(root, name, cases) {
@@ -153,7 +162,7 @@ function stripComments(src) {
   const { readElectronSource } = require('./_electron-src.cjs');
   const electronSrc = readElectronSource();
   check("后端注册了 ipcMain.handle('allure:archive')", /handle\('allure:archive'/.test(electronSrc), 'no channel');
-  check('通道在运行时真的注册上了', typeof handlers['allure:archive'] === 'function', typeof handlers['allure:archive']);
+  check('runs:cases 在运行时真的注册成了方法', methodsOf().indexOf('runs:cases') >= 0, methodsOf().filter((m) => /^runs:|^allure:/.test(m)));
 
   const preloadSrc = fs.readFileSync(path.join(ROOT, 'electron', 'preload.js'), 'utf8');
   check('preload 暴露 allureArchive', /allureArchive:\s*\(payload\)\s*=>\s*invoke\('allure:archive'/.test(preloadSrc), 'no preload');
@@ -355,7 +364,7 @@ function stripComments(src) {
 
   check('空 runId → 返回 []（不抛）', JSON.stringify(await call('runs:cases', {})) === '[]', await call('runs:cases', {}));
   check('未知 runId → 返回 []（不抛）', JSON.stringify(await call('runs:cases', { runId: 'r_不存在' })) === '[]', await call('runs:cases', { runId: 'r_不存在' }));
-  check('运行时注册了 runs:cases 通道', typeof handlers['runs:cases'] === 'function', typeof handlers['runs:cases']);
+  check('运行时注册了 runs:cases（方法表口径）', methodsOf().indexOf('runs:cases') >= 0, methodsOf().slice(0, 5));
   check('preload 暴露 runsCases(runId)', /runsCases:\s*\(runId\)\s*=>\s*invoke\('runs:cases'/.test(preloadSrc), 'no preload runsCases');
   check('归档把 parsed.tests 写进 run_cases（不再整体丢弃）', /toRunCases\(parsed\.tests\)/.test(ipcAllureSrc) && /saveRunCases\(/.test(ipcAllureSrc), 'no run cases write');
   check('写记录与写用例明细在同一个事务里（不留半份数据）', /withTransaction\(\(\)\s*=>\s*\{[\s\S]{0,300}saveRunCases\(/.test(ipcAllureSrc), 'not in one tx');

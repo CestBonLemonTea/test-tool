@@ -21,6 +21,34 @@ const { toIpcError } = require('./ipc-errors');
 /** 观测环形缓冲上限：够看最近一屏调用，又不会吃内存 */
 const MAX_STATS = 2000;
 
+/**
+ * 最后一个创建出来的 router（诊断/测试用）。
+ *
+ * 为什么要有它：收敛之后 IPC 表面只剩 rpc:invoke 一条，
+ * 而测试要验「某个能力到底注册没注册」——只能问方法表，不能再数通道。
+ */
+let lastRouter = null;
+
+/** 取当前已注册的方法名（没建过 router 就返回空数组） */
+function getRegisteredMethods() {
+  /*
+   * 优先读 globalThis 上那份：测试为了 stub electron 会清模块缓存，
+   * 于是 rpc.js 可能有两个实例，只读模块级变量会拿到空表（实测）。
+   */
+  const shared = globalThis.__DSH_IPC_METHODS;
+  if (Array.isArray(shared) && shared.length) return shared.slice();
+  return lastRouter ? [...lastRouter.methods.keys()] : [];
+}
+
+/** 把方法表同步到 globalThis（诊断用，跨模块实例可读） */
+function publishMethods(api) {
+  try {
+    globalThis.__DSH_IPC_METHODS = [...api.methods.keys()];
+  } catch (e) {
+    /* 只读环境就算了 */
+  }
+}
+
 function createRouter(deps) {
   const { createHandle, needsUnlock, assertUnlocked } = deps || {};
   if (typeof createHandle !== 'function') throw new Error('createRouter 需要 createHandle');
@@ -43,11 +71,19 @@ function createRouter(deps) {
    * @param {string} channel 形如 'records:list'
    * @param {Function} fn handler
    */
-  function route(channel, fn) {
+  function route(channel, fn, opts) {
     if (!channel || typeof fn !== 'function') throw new Error('route(channel, fn) 参数不合法：' + String(channel));
     if (methods.has(channel)) throw new Error('方法重复登记：' + channel);
     const domain = String(channel).split(':')[0];
     methods.set(channel, { fn, domain });
+
+    /*
+     * v0.94.0：默认**不再为每个方法注册一条 IPC 通道** —— 全仓只留 rpc:invoke 一条。
+     * opts.ipc === true 才注册（rpc:invoke 自己需要）。
+     * DSH_LEGACY_CHANNELS=1 可退回老行为（每条通道都注册），用于回滚排障。
+     */
+    const legacy = String(process.env.DSH_LEGACY_CHANNELS || '') === '1';
+    if (!legacy && !(opts && opts.ipc)) return channel;
 
     /*
      * 老通道：外面再包一层计时。注意**不能**改变原有语义 ——
@@ -121,7 +157,15 @@ function createRouter(deps) {
     return { methods: methods.size, samples: stats.length, slowest, aggregated };
   }
 
-  return { route, invoke, snapshot, methods, stats };
+  const api = { route, invoke, snapshot, methods, stats };
+  lastRouter = api;
+  publishMethods(api);
+  return api;
 }
 
-module.exports = { createRouter, MAX_STATS };
+/** 诊断用：拿最后一个 router（测试里要对比某个方法的函数本体） */
+function __routerOf() {
+  return lastRouter;
+}
+
+module.exports = { createRouter, MAX_STATS, getRegisteredMethods, publishMethods, __routerOf };

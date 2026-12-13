@@ -119,8 +119,17 @@ const CASE_B = { filePath: 'TC_回归测试_极简链路用例.md', caseTitle: '
   require(path.join(proj, 'electron', 'main.js'));
   await new Promise((r) => setTimeout(r, 2500));
 
-  const call = (channel, payload) => handlers[channel]({}, payload);
-  check('links:* IPC 已注册', ['links:forApi', 'links:forCase', 'links:counts', 'links:save', 'links:remove', 'links:prune'].every((c) => typeof handlers[c] === 'function'), Object.keys(handlers).filter((k) => k.indexOf('links:') === 0));
+  /*
+ * v0.94.0：通道收敛后 main.js 只注册 rpc:invoke（见 electron/ipc/rpc.js）。
+ * 这里优先走同名老通道（DSH_LEGACY_CHANNELS=1 的回滚路径仍然覆盖到），
+ * 没有就走 rpc:invoke 的 method 分发 —— 断言测的仍是「这个能力能不能调」。
+ */
+const methodsOf = () => require(path.join(proj, 'electron', 'ipc', 'rpc.js')).getRegisteredMethods();
+const call = (channel, payload) =>
+  typeof handlers[channel] === 'function'
+    ? handlers[channel]({}, payload)
+    : handlers['rpc:invoke']({}, { method: channel, payload });
+  check('links:* 方法已注册（收敛后走 rpc:invoke）', methodsOf().filter((m) => /^links:/.test(m)).length >= 7, methodsOf().filter((m) => /^links:/.test(m)));
 
   const apiRec = await call('records:save', {
     collection: 'apis',

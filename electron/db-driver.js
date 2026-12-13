@@ -36,6 +36,10 @@ async function openSqlJs(bytes) {
     prepare(sql) {
       return db.prepare(sql);
     },
+    /** 上一次 run 影响的行数（sql.js 原生就有；better 侧要自己记） */
+    getRowsModified() {
+      return db.getRowsModified();
+    },
     /** 整库快照（persist 用它写盘） */
     export() {
       return db.export();
@@ -54,6 +58,8 @@ async function openSqlJs(bytes) {
 function openBetter(filePath) {
   const Database = require('better-sqlite3');
   const db = new Database(filePath);
+  /** 上一次写影响的行数（sql.js 有 getRowsModified，better 要自己记） */
+  let lastChanges = 0;
 
   /**
    * sql.js 的 prepare 语义（bind → step → getAsObject → free）用数组一次性取行来模拟。
@@ -91,8 +97,18 @@ function openBetter(filePath) {
     raw: db,
     path: filePath,
     run(sql, params) {
-      if (params === undefined) db.exec(sql);
-      else db.prepare(sql).run(params);
+      if (params === undefined) {
+        db.exec(sql);
+        lastChanges = db.prepare('SELECT changes() AS n').get().n;
+      } else {
+        const info = db.prepare(sql).run(params);
+        lastChanges = info.changes;
+      }
+      return lastChanges;
+    },
+    /** 与 sql.js 对齐：上一次写影响的行数 */
+    getRowsModified() {
+      return lastChanges;
     },
     prepare: makeStatement,
     /** 整库快照：备份/导出用（不参与日常写盘，因为文件本来就是最新的） */

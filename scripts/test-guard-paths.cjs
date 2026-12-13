@@ -138,7 +138,18 @@ const sharedHelpers = require(path.join(proj, 'electron', 'shared-helpers.js'));
 const ipcGuard = require(path.join(proj, 'electron', 'ipc-guard.js'));
 const TABLE = ipcGuard.PATH_PARAM_CHANNELS;
 
-const call = (channel, payload) => handlers[channel]({}, payload);
+/* v0.94.0：收敛后 IPC 只剩 rpc:invoke，所以「哪些通道注册了」要问方法表 */
+const methodsOf = () => require(path.join(proj, 'electron', 'ipc', 'rpc.js')).getRegisteredMethods();
+
+/*
+ * v0.94.0：通道收敛后 main.js 只注册 rpc:invoke（见 electron/ipc/rpc.js）。
+ * 这里优先走同名老通道（DSH_LEGACY_CHANNELS=1 的回滚路径仍然覆盖到），
+ * 没有就走 rpc:invoke 的 method 分发 —— 断言测的仍是「这个能力能不能调」。
+ */
+const call = (channel, payload) =>
+  typeof handlers[channel] === 'function'
+    ? handlers[channel]({}, payload)
+    : handlers['rpc:invoke']({}, { method: channel, payload });
 
 /** 越界用：一个与所有会话根、临时根都无关的位置 */
 const FORGED = path.join(tmp, '..', 'tt-guard-forged-' + Date.now(), 'x.txt');
@@ -241,7 +252,11 @@ function tableChecks() {
 
   const tableChannels = TABLE.map((r) => r.channel);
   check('表：通道不重复登记', new Set(tableChannels).size === tableChannels.length);
-  check('表：没有登记了但根本没注册的通道（孤儿行）', TABLE.every((r) => handlers[r.channel]), TABLE.filter((r) => !handlers[r.channel]).map((r) => r.channel));
+  check(
+    '表：没有登记了但根本没注册的方法（孤儿行）',
+    TABLE.every((r) => methodsOf().indexOf(r.channel) >= 0),
+    TABLE.filter((r) => methodsOf().indexOf(r.channel) < 0).map((r) => r.channel)
+  );
 
   // 源码里解构出来的路径参数，必须都在表里
   const PATH_PARAM_NAMES = ['root', 'file', 'dir', 'files', 'dirs', 'filePath'];
@@ -259,7 +274,8 @@ function tableChecks() {
   check('表：源码里解构路径入参的通道都登记了（共 ' + destructured.length + ' 个）', missing.length === 0, missing);
 
   // 所有 *:scan 必须是 seed
-  const scanChannels = Object.keys(handlers).filter((ch) => /:scan$/.test(ch));
+  /* v0.94.0：收敛后通道只剩 rpc:invoke，扫描通道要从方法表取 */
+  const scanChannels = methodsOf().filter((ch) => /:scan$/.test(ch));
   const scanNotSeed = scanChannels.filter((ch) => {
     const row = TABLE.find((r) => r.channel === ch);
     return !row || row.guard !== 'seed';

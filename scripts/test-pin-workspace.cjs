@@ -117,7 +117,15 @@ const workspaceDerive = require(path.join(__dirname, '..', 'electron', 'workspac
 
 const results = [];
 const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: cond ? '' : JSON.stringify(extra) });
-const call = (channel, payload) => handlers[channel]({}, payload);
+/*
+ * v0.94.0：通道收敛后 main.js 只注册 rpc:invoke（见 electron/ipc/rpc.js）。
+ * 这里优先走同名老通道（DSH_LEGACY_CHANNELS=1 的回滚路径仍然覆盖到），
+ * 没有就走 rpc:invoke 的 method 分发 —— 断言测的仍是「这个能力能不能调」。
+ */
+const call = (channel, payload) =>
+  typeof handlers[channel] === 'function'
+    ? handlers[channel]({}, payload)
+    : handlers['rpc:invoke']({}, { method: channel, payload });
 
 /** 7 个子目录在指定工作区下应该是什么路径（allureDir 沿用既有语义 = 工作区根）
     注意 reportDir 是探测的：默认（新旧目录都不存在）用新名字 TestResult */

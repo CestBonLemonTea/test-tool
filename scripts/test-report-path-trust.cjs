@@ -288,7 +288,15 @@ process.env.TT_NO_DEMO = '1';
 delete process.env.TT_DEBUG;
 require(path.join(ROOT, 'electron', 'main.js'));
 
-const call = (channel, payload) => handlers[channel]({}, payload);
+/*
+ * v0.94.0：通道收敛后 main.js 只注册 rpc:invoke（见 electron/ipc/rpc.js）。
+ * 这里优先走同名老通道（DSH_LEGACY_CHANNELS=1 的回滚路径仍然覆盖到），
+ * 没有就走 rpc:invoke 的 method 分发 —— 断言测的仍是「这个能力能不能调」。
+ */
+const call = (channel, payload) =>
+  typeof handlers[channel] === 'function'
+    ? handlers[channel]({}, payload)
+    : handlers['rpc:invoke']({}, { method: channel, payload });
 
 /** 造一份最小可解析的 allure-results */
 function writeAllure(dir) {

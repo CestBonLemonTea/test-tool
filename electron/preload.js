@@ -32,8 +32,18 @@ function decodeIpcError(err) {
  * 统一的调用口。所有通道都走它，于是「失败一定 reject 一个带 code 的 Error」。
  * 预期的失败（比如路径越界）仍然走结果对象 `{ok:false,code,message}`，那是正常分支。
  */
+/**
+ * 统一的调用口 —— **全仓唯一的 IPC 通道就是 rpc:invoke**（v0.94.0 收敛）。
+ *
+ * 为什么这么改：原来每条能力一条通道（146 条），新增功能要同时改域模块、preload、
+ * 渲染层三处。收成一条之后，`channel` 参数就是"方法名"，主进程按方法表分发，
+ * 门禁/错误整形/计时都在路由器一处。下面那 146 个具名 API 一个都没动。
+ *
+ * 回滚：主进程带上 DSH_LEGACY_CHANNELS=1 时，老通道照样注册；
+ * 但 preload 只走 rpc:invoke —— 这条路径永远可用，所以回滚只需要主进程那边。
+ */
 const invoke = (channel, payload) =>
-  ipcRenderer.invoke(channel, payload).catch((err) => {
+  ipcRenderer.invoke('rpc:invoke', { method: channel, payload }).catch((err) => {
     throw decodeIpcError(err);
   });
 
