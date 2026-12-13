@@ -2,10 +2,42 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | **已评估，暂不实施**（触发条件见文末） |
+| 状态 | **第 1~3 步已落地（驱动层可切换）；默认仍 sqljs**——恢复路径待改造，见「实施进展」 |
 | 日期 | 2026-12-13 |
 | 决策者 | 用户 + 四角色评审（`docs/评审-2026-12-13-四角色联合评审.md` §2.B） |
 | 相关代码 | `electron/store.js`（~1500 行数据层）、`scripts/pack.ps1`、`package.json` 的 `build.npmRebuild` |
+
+## 实施进展（2026-12-13，v0.93.0）
+
+按下面的第 1~3 步做了：
+
+| 步骤 | 状态 | 证据 |
+|---|---|---|
+| 1. 薄抽象 `electron/db-driver.js` | ✅ 完成 | 门面故意长得像 sql.js（run/prepare/export/exec/close），store 里 28 处调用几乎不用改 |
+| 2. better-sqlite3 实现 | ✅ 完成 | `openBetter()`，fileBacked=true，`export()` 用 `serialize()` 供备份 |
+| 3. 两个驱动跑同一套测试 | ✅ 部分 | `test-db-driver`（14 项，含 exec 形状与 integrity_check）全绿；`test-migrate` 在 better 下 **59/59** |
+
+**卡住的地方（这就是为什么默认没切）**：
+
+`store.restoreFrom()` 的模型是「把字节换进内存 + 整库写盘」，而文件型驱动下
+库文件正被 better 打开 —— Windows 不允许 rename 一个打开中的文件：
+
+```
+Error: EBUSY: resource busy or locked, rename '…\data.db' -> '…\data.db.prev'
+  at rotateAndRename (electron/store.js:414)
+  at writeDbAtomically (electron/store.js:356)
+  at restoreFrom (electron/store.js:3429)
+```
+
+要切默认，必须先按这个顺序改造恢复路径（每一步都要有测试）：
+
+1. `restoreFrom` 开头 `db.close()`（含 WAL checkpoint）；
+2. 换文件；
+3. 删掉旧的 `data.db-wal` / `data.db-shm`（不删会把旧事务重放到新库上）；
+4. 重新 `openBetter()`；
+5. 失败回滚时，同样先 close 再换回备份。
+
+在改造完成之前，`DSH_DB_DRIVER` 只用于实验，**默认永远是 sqljs**（`test-db-driver` 与 `test-data-safety` 各有断言钉住这一点）。
 
 ## 背景
 

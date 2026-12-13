@@ -159,7 +159,16 @@ check('handler 总数 = ' + EXPECTED_CHANNELS + '（搬迁前后一致）', seen
 
   // 白名单里的通道必须真实存在（防止白名单写成孤儿、放行了不存在的名字）
   const missingWhite = [...whitelist].filter((ch) => !seen.has(ch));
-  check('白名单里的通道都真实注册了', missingWhite.length === 0, missingWhite);
+  /*
+ * v0.93.0：rpc:invoke 与 debug:ipcStats 注册在 main.js 里（不是某个域文件），
+ * 所以对账要同时扫「域文件 + main.js」。仍然要求真实注册，不是把它从清单里抹掉。
+ */
+(() => {
+    const mainSrc2 = fs.readFileSync(path.join(ELECTRON_DIR, 'main.js'), 'utf8');
+    const registeredEverywhere = new Set([...seen.keys(), ...[...mainSrc2.matchAll(/\.route\('([^']+)'/g)].map((x) => x[1])]);
+    const miss = guard.UNLOCK_WHITELIST.filter((ch) => !registeredEverywhere.has(ch));
+    check('白名单里的通道都真实注册了（域文件 + main.js）', miss.length === 0, miss);
+  })()
 
   // 判定逻辑：敏感通道必须要求解锁
   const mustLock = [

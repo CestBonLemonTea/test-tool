@@ -4,6 +4,15 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const initSqlJs = require('sql.js');
+const dbDriver = require('./db-driver');
+
+/**
+ * 主库驱动（v0.94.0）：
+ *   'sqljs'  默认，纯内存 + 整库导出
+ *   'better' better-sqlite3，文件型 + WAL（增量写盘）
+ * 由 DSH_DB_DRIVER 选择；默认 sqljs，等双驱动测试都绿再切默认。
+ */
+let driverName = 'sqljs';
 const { encrypt, decrypt, decryptResult } = require('./security');
 const { COLLECTION_MAP, SECRET_KEYS, OPTION_SETS } = require('../shared/collections');
 /**
@@ -450,6 +459,19 @@ function persist() {
       'persist() 不能在事务里调用：整库导出会把未提交的中间态写进磁盘，sql.js 也会直接报 busy。请在 COMMIT 之后再写盘（用 store.withTransaction 时提交顺序已经帮你处理好了）。'
     );
   }
+  /*
+   * v0.94.0：文件型驱动（better-sqlite3 + WAL）自己就是落盘的，
+   * 「导出整库再重写文件」既多余、又会把 WAL 里的新数据丢掉。
+   * 这里直接返回状态：不写盘 = 不需要写盘，不是"写盘失败"。
+   */
+  if (db.fileBacked) {
+    persistState.ok = true;
+    persistState.lastOkAt = Date.now();
+    persistState.failures = 0;
+    persistState.lastError = '';
+    persistState.pending = false;
+    return getPersistState();
+  }
   const bytes = Buffer.from(db.export());
   // attempts 是「累计尝试次数」（成功+失败都算），界面靠它判断是不是一直在重试
   persistState.attempts += 1;
@@ -595,6 +617,17 @@ function ensureTrashSchema() {
  *
  * @returns {{integrity: {ok: boolean, messages: string[]}, recoveredFrom: string, quarantined: string}}
  */
+/**
+ * 按当前驱动构造主库句柄。
+ *   · sqljs：bytes → 新的内存库（原做法，一字节不变）
+ *   · better：直接开文件（fileBacked=true，persist 会跳过整库写盘）
+ * @param {Buffer|null} bytes 文件字节；null = 新库
+ */
+function openMainHandle(bytes) {
+  if (driverName === 'better') return dbDriver.openBetter(dbPath);
+  return new SQL.Database(bytes ? new Uint8Array(bytes) : undefined);
+}
+
 function openMainDb(existed) {
   const integrity = { ok: true, messages: [] };
   if (!existed) {
@@ -615,14 +648,14 @@ function openMainDb(existed) {
       }
     }
     if (!existed) {
-      db = new SQL.Database();
+      db = openMainHandle(null);
       return { integrity, recoveredFrom: '', quarantined: '' };
     }
   }
 
   let opened = null;
   try {
-    opened = new SQL.Database(new Uint8Array(fs.readFileSync(dbPath)));
+    opened = openMainHandle(fs.readFileSync(dbPath));
     const check = checkIntegrity(opened);
     if (check.ok) {
       // 结构也要过一遍：能打开但缺关键列同样用不了
@@ -712,6 +745,9 @@ async function init(dataDir) {
   backupDir = path.join(dataDir, 'backups');
   fs.mkdirSync(backupDir, { recursive: true });
 
+  /* v0.94.0：先定驱动，再初始化引擎 */
+  driverName = dbDriver.pickDriverName();
+  if (driverName === 'better') console.error('[store] 使用 better-sqlite3 驱动（WAL，增量写盘）');
   SQL = await initSqlJs({
     locateFile: (file) => path.join(path.dirname(require.resolve('sql.js')), file)
   });

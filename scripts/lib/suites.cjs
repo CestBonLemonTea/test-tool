@@ -72,6 +72,8 @@ const unit = [
   'test-io-tooltip.cjs',
   'test-runner-verdict.cjs',
   'test-ipc-errors.cjs',
+  'test-rpc-router.cjs',
+  'test-db-driver.cjs',
   'test-ipc-unique.cjs',
   'test-json-table.cjs',
   'test-jsx-text.cjs',

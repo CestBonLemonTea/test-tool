@@ -129,13 +129,22 @@ const PATH_PARAM_CHANNELS = [
   }
 ];
 
-/** 锁定态也允许调用的通道（精确匹配） */
+/**
+ * 锁定态也允许调用的通道（精确匹配）
+ *
+ * v0.93.0 加 rpc:invoke：它是万能外壳，门禁**不能**按通道名判 ——
+ * 否则锁定态连 app:init 都调不到（外壳先被挡了）。
+ * 门禁改由 electron/ipc/rpc.js 的 invoke() 按**目标方法**判定，
+ * 那段逻辑有测试覆盖（test-rpc-router：锁定态调普通方法 → LOCKED，调 app:init 放行）。
+ * 谁要把它从白名单里删掉，必须保证路由器那层还在。
+ */
 const UNLOCK_WHITELIST = [
   'app:init',
   'app:unlock',
   'app:lock',
   'settings:get',
-  'update:check'
+  'update:check',
+  'rpc:invoke'
 ];
 
 /** 锁定态也允许调用的通道（前缀匹配） */

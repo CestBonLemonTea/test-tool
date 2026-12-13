@@ -4,6 +4,57 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v0.93.0 的行为变化（评审 P2 两件大事：143 通道收敛第一层落地 + sql.js 换型做了驱动层）**：
+
+**一、通道收敛：把「注册入口」收成一个领域路由**
+
+原来 144 个通道平铺在 19 个域文件里，preload 里也是 144 个函数；每加一个能力要改三处（域模块 + preload + 渲染层），而其中大量是同构动作。
+
+这一版加的 `electron/ipc/rpc.js` 做三件事，**19 个域文件一行没改**：
+
+1. `deps.handle` 从 `ipcGuard.createHandle` 换成 `router.route` —— 它做同样的事（注册同名老通道 + 锁定门禁 + 错误整形），额外把每个 handler 登记进一张 methods 表。**preload 完全不用改**。
+2. 新通道 **`rpc:invoke`**：`{ method, payload }` → 走 methods 表分发，统一门禁 + 错误整形 + 计时。新功能走它，preload 不再跟着长。
+3. 新通道 **`debug:ipcStats`**：环形缓冲（2000 条）记录每次调用 `{ channel, ms, ok, code }`，快照里有「最慢的 10 次」和「按通道聚合的 avg/max/失败数」。以后查「哪个通道慢」不用再加日志。
+
+**安全边界没松**：`rpc:invoke` 进了解锁白名单（否则锁定态连 `app:init` 都调不到），但门禁改由路由器**按目标方法**判定 —— 锁定态调普通方法返回 `LOCKED`、调 `app:init` 放行，这两种情况都有行为断言。
+
+> 通道数 144 → **146**（+`rpc:invoke`、+`debug:ipcStats`）。
+> 新套件 `test-rpc-router`（14 项）真跑一遍：正常返回原样、抛错带 `[CODE]`、未知方法 `NO_SUCH_METHOD`、锁定门禁按方法判、观测记到数、重复登记直接抛。
+
+**二、sql.js → better-sqlite3：驱动层做完，默认没切（有硬原因）**
+
+按 ADR-001 的第 1~3 步：
+
+| 步骤 | 结果 |
+|---|---|
+| `electron/db-driver.js` 薄抽象 | ✅ 门面故意长得像 sql.js（`run/prepare/export/exec/close`），store 里 28 处调用几乎不用改 |
+| better-sqlite3 实现 | ✅ `fileBacked=true`，`export()` 用 `serialize()` 供备份 |
+| 双驱动跑同一套测试 | ✅ `test-db-driver` 17 项全绿；`test-migrate` 在 better 下 **59/59** |
+
+**但默认仍然是 sqljs**，因为踩到一个结构性的钉子：
+
+`store.restoreFrom()` 的模型是「把字节换进内存 + 整库写盘」。文件型驱动下库文件正被 better 打开，而 Windows 不允许 rename 一个打开中的文件 —— 实测直接 `EBUSY`：
+
+```
+EBUSY: resource busy or locked, rename '…\data.db' -> '…\data.db.prev'
+  at rotateAndRename (electron/store.js:414) ← writeDbAtomically ← restoreFrom
+```
+
+要切默认，恢复路径必须先改成「关句柄（含 WAL checkpoint）→ 换文件 → 删掉旧的 `-wal`/`-shm` → 重开 → 失败时同样先 close 再换回备份」，五步都要有测试。这些写进了 ADR 的「实施进展」一节。
+
+**护栏**：`test-db-driver` 新增三条断言 —— 默认驱动必须是 `'sqljs'`（恢复路径未改造前不许切）、驱动选择必须走 `pickDriverName`（不许各写一套）、`persist` 必须对文件型驱动跳过整库写盘。
+
+**三、顺手修掉 env 档的两条旧账（GUI 冒烟 48/48）**
+
+`test-gui-smoke` 之前是红的，而且**不是本次改动导致**（预览构建与 HEAD 一致）：它按「20 项平铺导航」数 DOM，可侧栅早就改成「一次显示一组」；它还在等 `.ant-message-notice`，可 v0.90.0 起提示全搬到了右下角 TipBar。
+
+现在改成：逐个点分组按钮收集每组的项（总数 + 顺序 + 归属都验）、点导航前先切分组（`代码调试` 在「自动化」组）、提示同时收 `.tip-card`。结果 **48/48**。
+
+**四、检查项与测试**：`check` 8 类 0 错 0 警；unit 111 → **112 套件**、10,332 → **10,349 项**。
+
+**v0.92.3 的行为变化（P2 四条：色值收令牌、capabilities 化、IPC 对话框收敛第一阶段、sql.js 换型评估）**：
+
+
 **v0.92.3 的行为变化（P2 四条：色值收令牌、capabilities 化、IPC 对话框收敛第一阶段、sql.js 换型评估）**：
 
 **一、硬编码色值 → 令牌**

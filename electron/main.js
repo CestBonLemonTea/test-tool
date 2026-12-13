@@ -476,6 +476,22 @@ function createTray() {
  *   各域模块一律用 `const { handle } = deps` 注册通道，不再直接 ipcMain.handle ——
  *   否则「锁屏不是安全边界」那个缺口会立刻回潮（scripts/test-ipc-unique.cjs 有护栏）。
  */
+/*
+ * v0.93.0（评审 P2 · 143 通道收敛）：所有域注册改走领域路由。
+ * 域模块里的 `handle(channel, fn)` 一行没改 —— deps 注入的 handle 现在是 router.route，
+ * 它做同样的事（注册同名通道 + 锁定门禁 + 错误整形），额外登记进 methods 表供 rpc:invoke 使用。
+ */
+function buildRouter(base) {
+  const guard = require('./ipc-guard');
+  const { createRouter } = require('./ipc/rpc');
+  return createRouter({
+    ipcMain: base.ipcMain,
+    createHandle: guard.createHandle,
+    needsUnlock: guard.needsUnlock,
+    assertUnlocked: base.assertUnlocked
+  });
+}
+
 function registerIpc() {
   const dir = path.join(__dirname, 'ipc');
   /** 路径守卫额外放行的根：数据目录自己（含 backups/、skin/） */
@@ -514,6 +530,8 @@ function registerIpc() {
     return out;
   };
 
+  const router = buildRouter({ ipcMain, assertUnlocked });
+
   const deps = {
     ipcMain,
     dialog,
@@ -539,7 +557,8 @@ function registerIpc() {
      * 统一注册入口（默认带解锁守卫）。
      * 白名单见 electron/ipc-guard.js 的 UNLOCK_WHITELIST。
      */
-    handle: ipcGuard.createHandle({ ipcMain, assertUnlocked }),
+    // v0.93.0：router.route 承担原来的 createHandle 职责（+ methods 表 + 观测）
+    handle: router.route,
     /**
      * 路径归属守卫：不在「设置里的目录 / 会话内选过扫过的目录 / 数据目录」内
      * 一律返回 { ok:false, code:'OUTSIDE_ROOT' }。
@@ -576,6 +595,10 @@ function registerIpc() {
     launchJmeter: (jmxFile) => sharedHelpers.launchJmeterAsync(settings, saveSettings, jmxFile),
     logStartup
   };
+  /* ---------- v0.93.0：统一分发 + 调用观测 ---------- */
+  router.route('rpc:invoke', async (event, payload) => router.invoke(event, payload));
+  router.route('debug:ipcStats', async () => ({ ok: true, stats: router.snapshot() }));
+
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js')).sort()) {
     const mod = require(path.join(dir, f));
     if (typeof mod.register === 'function') mod.register(deps);

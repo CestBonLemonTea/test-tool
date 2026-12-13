@@ -193,8 +193,26 @@ function startServer(root) {
 /* ------------------------------------------------------------------ */
 /* 页面小工具                                                          */
 /* ------------------------------------------------------------------ */
-/** 侧栏点一项（等它变成 active） */
-async function clickNav(page, name) {
+/**
+ * 侧栏点一项。
+ *
+ * 侧栅一次只显示一组（Sidebar.tsx 的 activeGroup），所以**要先切分组再点** ——
+ * 否则「代码调试」这种住在「自动化」组里的项，在默认的「资产」组下永远点不到
+ * （实测就是 8 秒超时）。分组归属由 expectedRoutes() 提供；找不到就按当前组直接点。
+ */
+async function clickNav(page, name, expected) {
+  const group = ((expected && expected.groups) || []).find((g) => g.items.indexOf(name) >= 0);
+  if (group) {
+    const tabs = await page.$$('.nav-tab');
+    for (const t of tabs) {
+      const text = (await t.innerText()).trim();
+      if (text.indexOf(group.label) >= 0) {
+        await t.click();
+        await new Promise((r) => setTimeout(r, 250));
+        break;
+      }
+    }
+  }
   await page.click('.nav-item:has(.nav-name:text-is("' + name + '"))', { timeout: 8000 });
 }
 
@@ -301,50 +319,74 @@ async function main() {
     pass('预览页能启动，侧栅渲染出 nav-item');
 
     currentStep = '侧栅导航';
-    const navNames = await textsOf(page, '.nav-item .nav-name');
-    const firstDiff = navNames.findIndex((n, i) => n !== expected.names[i]);
-    record(
-      '侧栅导航共 ' + expected.names.length + ' 项且顺序与 collections.js 一致',
-      navNames.length === expected.names.length && firstDiff < 0,
-      navNames.length !== expected.names.length
-        ? '数量不对：实际 ' + navNames.length + ' 项（' + navNames.join('、') + '）'
-        : '第 ' + (firstDiff + 1) + ' 项期望「' + expected.names[firstDiff] + '」，实际「' + navNames[firstDiff] + '」'
-    );
-    const groupLabels = await textsOf(page, '.nav-group-label');
-    record(
-      '侧栅 4 个分组（' + expected.groups.map((g) => g.label).join(' / ') + '）顺序一致',
-      groupLabels.join('|') === expected.groups.map((g) => g.label).join('|'),
-      groupLabels.join('、')
-    );
-    /* 每个分组里的项也要逐个对：只对组名会漏掉「项被搬到别的分组」这类回归 */
-    const domGroups = await page.$$eval('.nav-group', (els) =>
-      els.map((g) => ({
-        label: ((g.querySelector('.nav-group-label') || {}).textContent || '').trim(),
-        items: [...g.querySelectorAll('.nav-name')].map((e) => (e.textContent || '').trim())
-      }))
-    );
-    const groupDiffs = [];
-    for (let i = 0; i < Math.max(domGroups.length, expected.groups.length); i++) {
-      const want = expected.groups[i];
-      const got = domGroups[i];
-      if (!want || !got) {
-        groupDiffs.push('第 ' + (i + 1) + ' 组：期望 ' + (want ? want.label : '(无)') + ' 实际 ' + (got ? got.label : '(无)'));
-        continue;
-      }
-      if (want.label !== got.label) groupDiffs.push(want.label + ' → ' + got.label);
-      if (want.items.join('|') !== got.items.join('|')) {
-        groupDiffs.push(want.label + ' 组内容不同：期望 ' + want.items.join('/') + ' 实际 ' + got.items.join('/'));
+  /*
+   * 侧栅一次只显示一组（Sidebar.tsx 的 activeGroup），所以不能一次性数 DOM 里的 nav-item。
+   * 逐个点分组按钮，把每组的项收集起来再对：总数、顺序、归属三样都要对。
+   */
+  const groupLabels = await textsOf(page, '.nav-tab');
+  record(
+    '侧栅 4 个分组（' + expected.groups.map((g) => g.label).join(' / ') + '）顺序一致',
+    groupLabels.join('|') === expected.groups.map((g) => g.label).join('|'),
+    groupLabels.join('、')
+  );
+
+  const collected = [];
+  for (const g of expected.groups) {
+    // 点分组按钮切到该组（找不到就记失败，别静默跳过）
+    const btns = await page.$$('.nav-tab');
+    let clicked = false;
+    for (const b of btns) {
+      const text = (await b.innerText()).trim();
+      if (text.indexOf(g.label) >= 0 && text.length <= g.label.length + 4) {
+        await b.click();
+        clicked = true;
+        break;
       }
     }
-    record('每个分组里的导航项都符合预期（共 ' + expected.names.length + ' 项）', groupDiffs.length === 0, groupDiffs.join('；'));
+    if (!clicked) {
+      record('切到分组「' + g.label + '」', false, '找不到分组按钮');
+      continue;
+    }
+    await sleep(250);
+    const items = await textsOf(page, '.nav-item .nav-name');
+    collected.push({ label: g.label, items });
+  }
 
-    /* ---------- 2. 引导弹窗：出现 → 知道了 → 消失 ---------- */
+  /* 1) 每组内部的项与顺序 */
+  for (const g of expected.groups) {
+    const got = (collected.find((c) => c.label === g.label) || { items: [] }).items;
+    const diff = got.findIndex((n, idx) => n !== g.items[idx]);
+    record(
+      '分组「' + g.label + '」有 ' + g.items.length + ' 项且顺序正确',
+      got.length === g.items.length && diff < 0,
+      got.length !== g.items.length
+        ? '实际 ' + got.length + ' 项（' + got.join('、') + '）'
+        : '第 ' + (diff + 1) + ' 项期望「' + g.items[diff] + '」，实际「' + got[diff] + '」'
+    );
+  }
+
+  /* 2) 四项加总 = 期望总数（防止"某组整体丢了"却每组的检查都没跑到） */
+  const allNames = collected.reduce((acc, c) => acc.concat(c.items), []);
+  record(
+    '四组合计 ' + expected.names.length + ' 项（与 collections.js 一致）',
+    allNames.length === expected.names.length,
+    '实际 ' + allNames.length + ' 项'
+  );
+
+  /* 3) 回到第一组，后面步骤从资产页开始 */
+  const backBtn = await page.$('.nav-tab');
+  if (backBtn) {
+    await backBtn.click();
+    await sleep(250);
+  }
+
+  /* ---------- 2. 引导弹窗：出现 → 知道了 → 消失 ---------- */
     currentStep = '引导弹窗';
     await page.evaluate(() => localStorage.removeItem('runner-guide-seen'));
     await page.reload({ waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.nav-item', { timeout: 20000 });
     await sleep(700);
-    await clickNav(page, '代码调试');
+    await clickNav(page, '代码调试', expected);
     await page.waitForSelector('.ant-modal-wrap:visible', { timeout: 8000 }).catch(() => {});
     await sleep(300);
     const guideTitles = await textsOf(page, '.ant-modal-wrap:visible .ant-modal-title');
@@ -369,7 +411,7 @@ async function main() {
       let active = '';
       let signals = { textLen: 0, controls: 0, boundary: 0 };
       try {
-        await clickNav(page, name);
+        await clickNav(page, name, expected);
         await sleep(500);
         await dismissModals(page);
         await sleep(200);
@@ -445,7 +487,7 @@ async function main() {
     });
     record('预览数据可灌入（sites 现有 ' + seeded + ' 条）', seeded >= 61, '只有 ' + seeded + ' 条');
 
-    await clickNav(page, '网站管理');
+    await clickNav(page, '网站管理', expected);
     await sleep(800);
     /**
      * 「首行内容」取**整行**的 innerText，不要取第一个 td。
@@ -504,7 +546,11 @@ async function main() {
     const afterSave = await page.evaluate(async () => {
       const listed = await window.api.records('sites');
       return {
-        msgs: [...document.querySelectorAll('.ant-message-notice-content')].map((e) => (e.innerText || '').trim()),
+        /*
+     * v0.93.0：提示从 antd message 搬到了右下角 TipBar（v0.90.0），
+     * 所以这里要同时收 .tip-card —— 只认 .ant-message-notice 会永远收不到东西。
+     */
+    msgs: [...document.querySelectorAll('.tip-card, .ant-message-notice-content')].map((e) => (e.innerText || '').trim()),
         total: (Array.isArray(listed) ? listed : (listed && listed.items) || []).length,
         rows: [...document.querySelectorAll('.ant-table-tbody tr.ant-table-row td')].map((e) => (e.innerText || '').trim())
       };

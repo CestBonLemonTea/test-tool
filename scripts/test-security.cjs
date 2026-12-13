@@ -444,7 +444,13 @@ function runProbe(opts) {
     for (const ch of freeList) {
       check('守卫：' + ch + ' 锁定态放行', ipcGuard.needsUnlock(ch) === false, ch);
     }
-    check('守卫：白名单只有 5 个精确通道 + pin 前缀', ipcGuard.UNLOCK_WHITELIST.length === 5, ipcGuard.UNLOCK_WHITELIST);
+    /*
+ * v0.93.0：白名单从 5 个变 6 个 —— 多出来的是 rpc:invoke（万能外壳）。
+ * 它必须放行，否则锁定态连 app:init 都调不到；门禁改由 rpc.js 按目标方法判定。
+ * 那条逻辑在 test-rpc-router 里有行为断言，不是"放行了就不管"。
+ */
+check('守卫：白名单 6 个精确通道（含 rpc:invoke）+ pin 前缀', ipcGuard.UNLOCK_WHITELIST.length === 6, ipcGuard.UNLOCK_WHITELIST);
+check('守卫：rpc:invoke 在白名单里（否则锁定态连 app:init 都调不到）', ipcGuard.needsUnlock('rpc:invoke') === false);
     check('守卫：前缀不能误伤（pinned:x 仍需解锁）', ipcGuard.needsUnlock('pinned:set') === true);
     check('守卫：空通道名默认需要解锁', ipcGuard.needsUnlock('') === true);
 
@@ -510,7 +516,8 @@ function runProbe(opts) {
     check('守卫：白名单之外的通道全部真的拒了（无泄露）', leaked.length === 0, leaked);
     check('守卫：受保护通道数 > 100', guardedCount > 100, guardedCount);
     // 放行的 = 5 个白名单精确通道 + pin:set / pin:clear 两个前缀通道
-    check('守卫：放行的通道数 = 白名单 5 + pin 族 2', freeCount === 7, freeCount);
+    // v0.93.0：白名单 6（多出 rpc:invoke）+ pin 族 2
+  check('守卫：放行的通道数 = 白名单 6 + pin 族 2', freeCount === 8, freeCount);
 
     const initLocked = await call('app:init');
     check('守卫：锁定态 app:init 仍可用且报告 locked', initLocked && initLocked.locked === true, initLocked && initLocked.locked);
@@ -770,7 +777,15 @@ function runProbe(opts) {
     })());
     check('结构：ipc-settings.js 不再直接 path.join(skinDir(), settings.bgImage)', !/path\.join\(skinDir\(\), settings\.bgImage\)/.test(srcOf('electron/ipc/ipc-settings.js')));
     check('结构：ipc-scan.js 三处扫描都接了 assertPathIn', (srcOf('electron/ipc/ipc-scan.js').match(/assertPathIn\(dir\)/g) || []).length === 3);
-    check('结构：ipc-guard 是唯一注册入口（main.js 里 createHandle）', /handle:\s*ipcGuard\.createHandle\(/.test(srcOf('electron/main.js')));
+    /*
+ * v0.93.0：注册入口从 ipcGuard.createHandle 换成了 router.route（路由器内部仍用 createHandle）。
+ * 逻辑没变弱：仍然只有一处注册，只是外面多了一层「登记进 methods 表 + 计时」。
+ * 这条断言改成验「路由器确实由 ipcGuard.createHandle 构造」，少任何一环都红。
+ */
+check('结构：ipc-guard 是唯一注册入口（router 由它构造）',
+  /createHandle:\s*guard\.createHandle/.test(srcOf('electron/main.js')) &&
+    /handle:\s*router\.route/.test(srcOf('electron/main.js')) &&
+    /createHandle\(\{/.test(srcOf('electron/ipc/rpc.js')));
     check('结构：electron/ 下没有裸 ipcMain.handle 注册', !/ipcMain\.handle\('/.test(electronSrc));
   }
 

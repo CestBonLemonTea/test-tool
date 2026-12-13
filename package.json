@@ -1,7 +1,7 @@
 {
   "name": "test-tool",
   "productName": "测试工作台",
-  "version": "0.92.3",
+  "version": "0.93.0",
   "description": "本地测试工作台：密码库 / 测试账号 / SQL 片段 / 接口记录 / 测试笔记",
   "author": "",
   "license": "MIT",
@@ -32,6 +32,7 @@
   },
   "dependencies": {
     "@xmldom/xmldom": "^0.8.15",
+    "better-sqlite3": "^13.2.0",
     "ejs": "^3.1.10",
     "js-yaml": "^4.3.2",
     "sql.js": "^1.15.2"
@@ -102,6 +103,9 @@
       "artifactName": "test-tool-Setup-${version}-${arch}.${ext}",
       "warningsAsErrors": false
     },
-    "executableName": "test-tool"
+    "executableName": "test-tool",
+    "asarUnpack": [
+      "**/node_modules/better-sqlite3/**"
+    ]
   }
 }
