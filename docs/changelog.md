@@ -4,6 +4,58 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.0.1 的行为变化（找到 AI 按钮不出现的真正根因：capabilitiesOf 漏返回 8 个字段）**：
+
+**一、根因：capabilitiesOf 少返回了一半字段**
+
+用户在接口详情里始终看不到「生成断言建议」。查下来不是 AI 的问题，是**集合能力表出了问题**：
+
+`CollectionCapabilities` 接口声明了 **15** 个字段，而 `capabilitiesOf()` 的 return 只给了 **7** 个 ——
+另外 8 个**永远是 `undefined`**：
+
+```
+formPrefillAsEnv / envUrlHint / envRefreshOnSave / flowDetail /
+respExamplePreview / sqlEditorField / runSummary / linkedReport
+```
+
+而 `RecordDetail` 里写着 `const isApis = caps.respExamplePreview` ——
+`respExamplePreview` 恒为 `undefined`，于是 `isApis` 恒为 false，
+挂在「响应示例」下面的 AI 断言面板**永远不会渲染**。
+
+**为什么类型系统没拦住**：返回对象少给字段、消费方读 undefined，在 JS + JSDoc 下都不报错
+（类型上那个字段"有值"）。所以这是典型的**静默失效**。
+
+**连带受影响的功能**（同样一直没生效，只是还没被撞上）：
+
+| 字段 | 影响 |
+|---|---|
+| `runSummary` | 执行摘要不显示（runs 集合声明了） |
+| `flowDetail` | 流程步骤视图不显示（flows） |
+| `sqlEditorField` | SQL 编辑器不启用（sqls） |
+| `envUrlHint` / `envRefreshOnSave` | 站点地址提示与保存后刷新环境条（sites） |
+| `formPrefillAsEnv` | 新建表单的「作为环境」预填 |
+| `linkedReport` | 关联报告锚点 |
+
+修法：按「raw 给了就用 raw，没给就用该集合的合理默认」补齐 8 个字段；
+`respExamplePreview` 的默认值不硬编码集合 key，而是按「该集合是否声明了 respExample 字段」推断。
+
+**二、新增 `test-capabilities` 套件（13 项）防回潮**
+
+把「声明了就必须给」变成可执行断言：每个集合的 15 个字段都不许是 undefined。
+另外单独钉住 `apis.respExamplePreview === true`，以及 5 条「集合显式声明了必须落到结果上」。
+
+反证过：把 `respExamplePreview` 那行删掉，立刻 7 条变红；恢复就绿。
+
+**三、页面元素三个按钮边框统一**
+
+用户反馈只有「快速识别」看得出边框。根因是三个 `border-color` 深浅差太多：
+`#c7d2fe` 和 `#ddd6fe` 都是极浅色，在浅底上几乎不可见；只有 `#fcd34d` 是饱和色。
+
+现在统一：边框都取各自色系的**中间调**，底色都用各自的极浅底，三个按钮看起来是一组。
+
+**四、测试**：unit **114 套件 / 10,454 项**（新增 test-capabilities 13 项）；`check` 10 类 0 错 0 警。
+
+
 **v1.0.0 的行为变化（修「AI 按钮到处找不到」的真正原因 + 构建产物不再堆积僵尸 chunk）**：
 
 **一、AI 按钮找不到：不是文档问题，是设计缺陷**

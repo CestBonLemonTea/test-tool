@@ -185,6 +185,34 @@ export function capabilitiesOf(conf: any): CollectionCapabilities {
       typeof raw.titleWidthPct === 'number' && raw.titleWidthPct > 0
         ? Math.min(90, Math.max(20, raw.titleWidthPct))
         : legacyTitleWidthPct(conf),
+
+    /*
+     * v1.0.1：补齐 8 个漏返回的字段。
+     *
+     * 接口声明了 15 个，这里原来只给了 7 个 —— 另外 8 个**永远是 undefined**，
+     * 而消费方（RecordDetail 等）拿着类型上有值的对象去读，读到的却是 undefined，
+     * 类型系统不报错，功能静默失效。
+     *
+     * 最典型的受害者就是 `respExamplePreview`：
+     *   const isApis = caps.respExamplePreview;   // → false，AI 断言面板永不渲染
+     *
+     * 一律「raw 给了就用 raw，没给就用该集合的合理默认」，与上面几个字段同一风格。
+     */
+    formPrefillAsEnv: !!raw.formPrefillAsEnv,
+    envUrlHint: !!raw.envUrlHint,
+    envRefreshOnSave: !!raw.envRefreshOnSave,
+    flowDetail: !!raw.flowDetail,
+    /*
+     * 这个字段决定「这是不是接口记录」，是 AI 断言面板的开关，
+     * 也是详情里响应示例的渲染方式。默认按集合是否声明了 respExample 字段来判，
+     * 不硬编码集合 key。
+     */
+    respExamplePreview:
+      raw.respExamplePreview !== undefined
+        ? !!raw.respExamplePreview
+        : Array.isArray(conf && conf.fields) && (conf.fields as any[]).some((x: any) => x && x.key === 'respExample'),
+    sqlEditorField: raw.sqlEditorField !== undefined ? raw.sqlEditorField || null : null,
+    runSummary: !!raw.runSummary,
     linkedReport
   };
 }

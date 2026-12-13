@@ -5830,25 +5830,43 @@ body {
  * 做法：一支自己的颜色 + 说明文字里的关键词同色加粗（见 PageElementsEditor 的 JSX）。
  * 颜色取自现有令牌，不引入新色值。
  */
+/*
+ * v1.0.1：三个按钮统一成一组（用户反馈只有「快速识别」看起来有边框）。
+ *
+ * 原来三个都设了 border-color，但深浅差太多：
+ *   verify #c7d2fe / ai #ddd6fe 都是"极浅"，浅色背景上几乎不可见；
+ *   只有 grab #fcd34d 是饱和色，所以看着"只有它有线"。
+ *
+ * 现在统一：边框都取各自色系的中间调（能看见但不刺眼）+ 一致的极浅底色。
+ */
 .pe-tool-btn {
   font-weight: 600;
+  border-width: 1px;
+  border-style: solid;
 }
-/* 按顺序校验 —— 中性蓝灰，最常用所以最不抢眼 */
+/* 按顺序校验 —— 蓝 */
 .pe-tool-btn-verify {
   color: var(--primary, #4f46e5);
-  border-color: var(--primary-soft, #c7d2fe);
+  border-color: var(--primary, #4f46e5);
+  background: var(--primary-soft, #eef2ff);
 }
-/* 快速识别 —— 暖色，和"抓取"这个动作对应 */
+/* 快速识别 —— 橙 */
 .pe-tool-btn-grab {
   color: var(--warning, #d97706);
-  border-color: var(--warning, #fcd34d);
+  border-color: var(--warning, #d97706);
+  background: var(--warning-soft, #fffbeb);
 }
-/* AI 定位建议 —— 紫色，和 AI 来源标记同色系，一眼看出是模型给的东西 */
+/* AI 定位建议 —— 紫，和「AI 来源」标记同色系 */
 .pe-tool-btn-ai {
   color: var(--ai, #7c3aed);
-  border-color: var(--ai-border, #ddd6fe);
+  border-color: var(--ai, #7c3aed);
   background: var(--ai-soft, #f5f3ff);
 }
+
+/* 悬停：底色略加深，让"能点"更明确 */
+.pe-tool-btn-verify:hover { border-color: var(--primary, #4f46e5) !important; color: var(--primary, #4f46e5) !important; }
+.pe-tool-btn-grab:hover   { border-color: var(--warning, #d97706) !important; color: var(--warning, #d97706) !important; }
+.pe-tool-btn-ai:hover     { border-color: var(--ai, #7c3aed) !important; color: var(--ai, #7c3aed) !important; }
 
 /* 说明文字里的关键词：同色 + 加粗，扫一眼就知道哪句对应哪个按钮 */
 .pe-hint-key {
