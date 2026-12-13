@@ -407,6 +407,64 @@ function checkBuildInputs() {
   for (const p of problems) add('error', '构建输入', 'shared/', 0, p);
 }
 
+/**
+ * 共享层边界（评审 P2 第 14 条，v0.99.0）。
+ *
+ * 背景：`shared/` 里混着两类模块 ——
+ *   · 前后端共用的纯函数（可以被 src/ import）
+ *   · 只有主进程能用的（require 了 fs/path/ejs，浏览器里跑不了）
+ * 渲染层误引后者的后果：ejs/fs 被打进浏览器包，包变大且运行到那行才炸，
+ * 而**构建不会报错**。这条规矩以前靠 5 个文件各写一遍注释维持，说明撞过 5 次。
+ *
+ * 现在把它变成断言：src/ 里不许出现对这些模块的 import。
+ * 同时反向自证：清单里的模块必须**真的**依赖 node 内建 —— 否则清单过期，应当删掉。
+ */
+const SHARED_BACKEND_ONLY = [
+  { rel: 'shared/codegen.js', why: "顶部 require('ejs') → fs，渲染层一引就把模板引擎打进浏览器包" },
+  { rel: 'shared/runners.js', why: "require('path')，浏览器里没有 path" }
+];
+
+/** node 内建 / 后端专属依赖：出现在 shared 模块里就说明它不能进浏览器 */
+const NODE_ONLY_DEPS = ['fs', 'path', 'os', 'child_process', 'ejs', 'js-yaml', 'electron'];
+
+function checkSharedBoundary() {
+  /* ① 反向自证：清单里的模块必须真的 require 了 node 内建 */
+  for (const item of SHARED_BACKEND_ONLY) {
+    const abs = path.join(ROOT, item.rel.split('/').join(path.sep));
+    if (!fs.existsSync(abs)) {
+      add('error', '共享层边界', item.rel, 0, '清单里的文件不存在了（改名或删除），请更新 SHARED_BACKEND_ONLY');
+      continue;
+    }
+    const text = fs.readFileSync(abs, 'utf8');
+    const hasNodeOnly = NODE_ONLY_DEPS.some((d) => new RegExp("require\\(\\s*'" + d + "'\\s*\\\)").test(text));
+    if (!hasNodeOnly) {
+      add('warn', '共享层边界', item.rel, 0, '清单说它是后端专用，但它已经不 require 任何 node 内建了 —— 可能可以放开给渲染层，请复核后更新清单');
+    }
+  }
+
+  /* ② 正向禁令：src/ 里不许 import 这些模块 */
+  const collect = (dir, out) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) collect(p, out);
+      else if (/\.(ts|tsx)$/.test(e.name)) out.push(p);
+    }
+    return out;
+  };
+  const srcFiles = collect(path.join(ROOT, 'src'), []);
+  for (const file of srcFiles) {
+    const text = fs.readFileSync(file, 'utf8');
+    for (const item of SHARED_BACKEND_ONLY) {
+      const base = item.rel.split('/').pop().replace(/\.js$/, '');
+      /* 匹配 import ... from "<任意相对路径>/<base>" 与 require("<...>/<base>") */
+      const re = new RegExp('(?:from|require\\()\\s*[\'"]\\S*' + base + '[\'"]');
+      if (re.test(text)) {
+        add('error', '共享层边界', path.relative(ROOT, file), 0, '渲染层 import 了后端专用模块 ' + item.rel + '：' + item.why);
+      }
+    }
+  }
+}
+
 function checkScriptSyntax() {
   const files = [];
   const scriptsDir = path.join(ROOT, 'scripts');
@@ -501,6 +559,7 @@ function main() {
   checkStylesAggregate();
   checkDocsLinks();
   checkBuildInputs();
+  checkSharedBoundary();
   findFrontendImports();
   const syn = checkScriptSyntax();
   checkHardcodedPaths();
@@ -512,7 +571,7 @@ function main() {
     console.log(JSON.stringify({ errors: errs, warnings: warns }, null, 2));
   } else {
     console.log('=== 提交前自检 ===');
-    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 9 类');
+    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 10 类');
     console.log('');
 
     if (!results.length) {
