@@ -185,60 +185,76 @@ function checkMainTypes() {
 }
 
 /**
- * 设置项接线自检（P1-10 前置，v0.92.1）。
+ * 设置项接线自检（P1-10 前置，v0.92.1；v0.95.0 改成查唯一事实源）。
  *
  * 一个设置从「界面能改」到「真的生效」要经过：
- *   ipc-settings.js 的 allowed 白名单 → main.js 的 DEFAULT_SETTINGS → 渲染层消费者。
- * 三处都是手写的，漏一处的表现不是报错，而是「设置了不生效」——最难查的那类。
+ *   schema 里那条登记 → ipc-settings.js 的写库白名单 → main.js 的默认值
+ *   → shared-helpers.js 的下发归一 → 渲染层消费者。
  *
- * 这里做三件事（全部只读源码）：
- *   ① allowed 里的每个键，都要在 DEFAULT_SETTINGS 里有默认值；
- *   ② DEFAULT_SETTINGS 里的每个键，都要在 allowed 里（否则界面上改了存不进去）；
- *   ③ 每个 allowed 键至少要在 src/ 里被引用一次（否则存进去了也没人读）。
+ * v0.95.0 之前前三处都是手写的长清单，要人工对齐，漏一处不报错、只表现为
+ * 「设置了不生效」——最难查的那类。现在前三处全部从 shared/settings-schema.js
+ * 派生，**清单搬家了，所以这个检查的重点也变了**：
+ *   ① 白名单里的每个键都要有默认值（schema 里 default 必须存在）；
+ *   ② 不在白名单里的键必须显式 writable:false + 写清 why（豁免要留痕，不能靠沉默）；
+ *   ③ 每个白名单键至少要在 src/ 里被引用一次（否则存进去了也没人读）；
+ *   ④ 三处必须**真的**从 schema 派生 —— 谁又抄回一份手写清单，这里就红；
+ *   ⑤ 「会被真的执行」的 4 个路径键，schema 与 shared-helpers.EXEC_SETTING_RULES 键集一致；
+ *   ⑥ publicSettingsOf 实际吐出来的键 = schema 里标了 public 的键（防止归一里漏键）。
  */
 function checkSettingsWiring() {
   const readFile = (p) => fs.readFileSync(p, 'utf8');
-  const ipc = readFile(path.join(ROOT, 'electron', 'ipc', 'ipc-settings.js'));
-  const mainSrc = readFile(path.join(ROOT, 'electron', 'main.js'));
+  const schemaPath = path.join(ROOT, 'shared', 'settings-schema.js');
+  if (!fs.existsSync(schemaPath)) {
+    add('error', '设置接线', 'shared/settings-schema.js', 0,
+      '设置项的唯一事实源不见了（键清单/默认值/归一都在这张表上）');
+    return;
+  }
+  let schema = null;
+  try {
+    schema = require(schemaPath);
+  } catch (e) {
+    add('error', '设置接线', 'shared/settings-schema.js', 0, '加载失败：' + (e && e.message));
+    return;
+  }
 
-  const allowedMatch = /const allowed = \[([\s\S]*?)\];/.exec(ipc);
-  if (!allowedMatch) { add('warn', '设置接线', 'electron/ipc/ipc-settings.js', 0, '没找到 allowed 白名单，跳过'); return; }
-  const allowed = [...allowedMatch[1].matchAll(/'([A-Za-z0-9_]+)'/g)].map((m) => m[1]);
+  const { SETTINGS, DEFAULTS, ALLOWED_KEYS, PUBLIC_KEYS, EXEC_KEYS } = schema;
+  const keys = Object.keys(SETTINGS || {});
+  if (!keys.length) {
+    add('error', '设置接线', 'shared/settings-schema.js', 0, 'SETTINGS 是空的，跳到下面的检查没有意义');
+    return;
+  }
 
-  // DEFAULT_SETTINGS：从 `const DEFAULT_SETTINGS = {` 到下一个 `};`
-  const dIdx = mainSrc.indexOf('const DEFAULT_SETTINGS = {');
-  if (dIdx < 0) { add('warn', '设置接线', 'electron/main.js', 0, '没找到 DEFAULT_SETTINGS，跳过'); return; }
-  const dEnd = mainSrc.indexOf('\n};', dIdx);
-  const dBlock = dEnd > 0 ? mainSrc.slice(dIdx, dEnd) : mainSrc.slice(dIdx, dIdx + 4000);
-  const defaults = [...dBlock.matchAll(/^\s*([A-Za-z0-9_]+)\s*:/gm)].map((m) => m[1]);
+  /* ① 白名单里的键必须有默认值（新装用户读到 undefined = 界面一片空） */
+  for (const k of ALLOWED_KEYS) {
+    if (!Object.prototype.hasOwnProperty.call(DEFAULTS, k)) {
+      add('error', '设置接线', 'shared/settings-schema.js', 0,
+        '白名单里有 ' + k + '，但 DEFAULTS 没有它的默认值（新装用户读到 undefined）');
+    }
+  }
 
   /*
-   * 这几个键**故意**不在 allowed 白名单里，必须保留：
-   *   · pin            —— PIN 只能走 pin:set 通道（带旧 PIN 校验 + 试错节流），
-   *                       如果能从 settings:set 直接写，等于绕过了整套 PIN 保护；
-   *   · trayHintShown  —— 托盘提示只显示过一次的标记，纯内部状态，界面不该改。
-   * 它们出现在 DEFAULT_SETTINGS 里是正常的（新装要给初值），所以豁免。
+   * ② 不在白名单里的键，必须**明说**自己不接受写入，并写清为什么。
+   * 重构前这里是硬编码的 INTERNAL_KEYS = {pin, trayHintShown}；
+   * 现在豁免跟着键走（writable:false + why），再加一个内部键不用改这个脚本。
    */
-  const INTERNAL_KEYS = new Set(['pin', 'trayHintShown']);
-  const allowedSet = new Set(allowed);
-  const defaultSet = new Set(defaults);
-
-  // ① 白名单里的键必须有默认值
-  for (const k of allowed) {
-    if (!defaultSet.has(k)) {
-      add('error', '设置接线', 'electron/main.js', 0, '白名单里有 ' + k + '，但 DEFAULT_SETTINGS 没有默认值（新装用户读到 undefined）');
+  const allowedSet = new Set(ALLOWED_KEYS);
+  for (const k of keys) {
+    const spec = SETTINGS[k] || {};
+    if (!allowedSet.has(k) && spec.writable !== false) {
+      add('error', '设置接线', 'shared/settings-schema.js', 0,
+        'SETTINGS 有 ' + k + '，但它既不在 ALLOWED_KEYS 里也没标 writable:false（界面上改了存不进去）');
+    }
+    if (spec.writable === false && !spec.why) {
+      add('error', '设置接线', 'shared/settings-schema.js', 0,
+        k + ' 标了 writable:false（不给界面写），但没写 why —— 豁免必须留一行理由，否则下一个人会以为忘了加白名单');
+    }
+    // 默认值必须真的登记过（undefined 也算漏登记：新装用户读到的就是 undefined）
+    if (!Object.prototype.hasOwnProperty.call(spec, 'default')) {
+      add('error', '设置接线', 'shared/settings-schema.js', 0, k + ' 没有 default（DEFAULTS 会漏掉它）');
     }
   }
 
-  // ② 默认值必须在白名单里
-  for (const k of defaults) {
-    if (INTERNAL_KEYS.has(k)) continue;
-    if (!allowedSet.has(k)) {
-      add('error', '设置接线', 'electron/ipc/ipc-settings.js', 0, 'DEFAULT_SETTINGS 有 ' + k + '，但 allowed 白名单没有（界面上改了存不进去）');
-    }
-  }
-
-  // ③ 每个键至少有一个渲染层消费者
+  /* ③ 每个白名单键至少有一个渲染层消费者（否则就是死设置） */
   /* 自备一个递归收集：selfcheck 里没有现成的 walk（原来只在 findFrontendImports 内部有） */
   const collect = (dir, out) => {
     for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
@@ -250,9 +266,76 @@ function checkSettingsWiring() {
   };
   const srcFiles = collect(path.join(ROOT, 'src'), []);
   const srcText = srcFiles.map((p) => readFile(p)).join('\n');
-  for (const k of allowed) {
+  for (const k of ALLOWED_KEYS) {
     if (srcText.indexOf(k) < 0) {
       add('error', '设置接线', 'src/', 0, '设置项 ' + k + ' 在主进程能存，但 src/ 里没有任何地方读它（死设置）');
+    }
+  }
+
+  /*
+   * ④ 三处必须真的从 schema 派生。
+   * 这是这次重构最容易被下一次改动悄悄推翻的地方：谁在 IPC / main 里
+   * 再抄一份 ['autoLockMinutes', …] 或 { autoLockMinutes: 10, … }，
+   * 两份就会开始漂移，而这个检查是唯一能当场发现的地方。
+   */
+  const ipcSrc = readFile(path.join(ROOT, 'electron', 'ipc', 'ipc-settings.js'));
+  if (!/require\(\s*'\.\.\/\.\.\/shared\/settings-schema'\s*\)/.test(ipcSrc)) {
+    add('error', '设置接线', 'electron/ipc/ipc-settings.js', 0, '没有 require shared/settings-schema（白名单断线了）');
+  }
+  if (/const\s+allowed\s*=\s*\[/.test(ipcSrc)) {
+    add('error', '设置接线', 'electron/ipc/ipc-settings.js', 0,
+      '又出现手写的 allowed 数组了 —— 白名单只能从 schema 的 ALLOWED_KEYS 派生');
+  }
+  const mainSrc = readFile(path.join(ROOT, 'electron', 'main.js'));
+  if (!/require\(\s*'\.\.\/shared\/settings-schema'\s*\)/.test(mainSrc)) {
+    add('error', '设置接线', 'electron/main.js', 0, '没有 require shared/settings-schema（默认值断线了）');
+  }
+  if (/const\s+DEFAULT_SETTINGS\s*=\s*\{/.test(mainSrc)) {
+    add('error', '设置接线', 'electron/main.js', 0,
+      'main.js 里又出现手写的 DEFAULT_SETTINGS 字面量了 —— 默认值只能取 schema 的 DEFAULTS');
+  }
+  const helpersSrc = readFile(path.join(ROOT, 'electron', 'shared-helpers.js'));
+  if (!/settingsSchema\.publicSettingsOf\(settings\)/.test(helpersSrc)) {
+    add('error', '设置接线', 'electron/shared-helpers.js', 0,
+      'publicSettings() 没有走 schema 的 publicSettingsOf（归一清单断线了）');
+  }
+
+  /* ⑤ 「会被真的执行」的 4 个路径：schema 的标记必须和真校验器同一套键 */
+  const execBlock = /const EXEC_SETTING_RULES = \{([\s\S]*?)\n\};/.exec(helpersSrc);
+  if (!execBlock) {
+    add('error', '设置接线', 'electron/shared-helpers.js', 0, '没找到 EXEC_SETTING_RULES（可执行路径的真校验器不见了）');
+  } else {
+    const execKeys = [...execBlock[1].matchAll(/^\s{2}([A-Za-z0-9_]+):\s*\{/gm)].map((m) => m[1]);
+    const schemaSet = new Set(EXEC_KEYS);
+    const realSet = new Set(execKeys);
+    for (const k of execKeys) {
+      if (!schemaSet.has(k)) {
+        add('error', '设置接线', 'shared/settings-schema.js', 0, k + ' 在 EXEC_SETTING_RULES 里，但 schema 没标 exec:true');
+      }
+    }
+    for (const k of EXEC_KEYS) {
+      if (!realSet.has(k)) {
+        add('error', '设置接线', 'electron/shared-helpers.js', 0, k + ' 在 schema 里标了 exec:true，但 EXEC_SETTING_RULES 没有它（校验会被跳过）');
+      }
+    }
+  }
+
+  /* ⑥ 实际下发出来的键必须正好是标了 public 的那些（多一个 = 泄露内部状态，少一个 = 界面读到 undefined） */
+  let emitted = [];
+  try {
+    emitted = Object.keys(schema.publicSettingsOf({}));
+  } catch (e) {
+    add('error', '设置接线', 'shared/settings-schema.js', 0, 'publicSettingsOf({}) 抛错：' + (e && e.message));
+  }
+  const emittedSet = new Set(emitted);
+  for (const k of PUBLIC_KEYS) {
+    if (!emittedSet.has(k)) {
+      add('error', '设置接线', 'shared/settings-schema.js', 0, k + ' 标了 public，但 publicSettingsOf 没吐出来（归一里漏了）');
+    }
+  }
+  for (const k of emitted) {
+    if (PUBLIC_KEYS.indexOf(k) < 0) {
+      add('error', '设置接线', 'shared/settings-schema.js', 0, 'publicSettingsOf 吐出了 ' + k + '，但它没标 public（内部状态不该下发）');
     }
   }
 }
@@ -310,6 +393,18 @@ function checkDocsLinks() {
     }
   }
   return bad;
+}
+
+/**
+ * 构建输入清单的自证（v0.96.0）。
+ *
+ * scripts/lib/artifacts.cjs 里有一份「后端专用 shared 模块」清单：改它们不需要重建渲染包。
+ * 这条检查保证那份清单**不会变成漏检后门** —— 一旦清单里的文件被 src/ 引用了，立刻红。
+ */
+function checkBuildInputs() {
+  const artifacts = require(path.join(ROOT, 'scripts', 'lib', 'artifacts.cjs'));
+  const problems = artifacts.verifyBackendOnlyList();
+  for (const p of problems) add('error', '构建输入', 'shared/', 0, p);
 }
 
 function checkScriptSyntax() {
@@ -405,6 +500,7 @@ function main() {
   checkSettingsWiring();
   checkStylesAggregate();
   checkDocsLinks();
+  checkBuildInputs();
   findFrontendImports();
   const syn = checkScriptSyntax();
   checkHardcodedPaths();
@@ -416,7 +512,7 @@ function main() {
     console.log(JSON.stringify({ errors: errs, warnings: warns }, null, 2));
   } else {
     console.log('=== 提交前自检 ===');
-    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 8 类');
+    console.log('  脚本 ' + syn.checked + ' 个 / 检查项 9 类');
     console.log('');
 
     if (!results.length) {

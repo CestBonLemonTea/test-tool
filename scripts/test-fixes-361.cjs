@@ -14,6 +14,10 @@ const nsisSrc = fs.readFileSync(path.join(__dirname, '..', 'build', 'installer.n
 const jmxgenSrc = fs.readFileSync(path.join(__dirname, '..', 'shared', 'jmxgen.js'), 'utf8');
 const scriptSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'ScriptGenPage.tsx'), 'utf8');
 const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'SettingsPage.tsx'), 'utf8');
+/* v0.95.0：设置的键清单 / 默认值 / 归一搬到了 shared/settings-schema.js 这张表上。
+ * 原来下面几条断言 grep 的是 electron/ 里的手写清单（allowed 数组 + DEFAULT_SETTINGS +
+ * publicSettings 表达式），清单搬家后它们必然失效 —— 改成直接断言 schema 里的对应条目。 */
+const settingsSchema = require(path.join(__dirname, '..', 'shared', 'settings-schema.js'));
 
 /* ============================================================
  * #1 安装提示：说清楚「可能在托盘里」
@@ -25,7 +29,7 @@ check('进程检测用 StrCmp \$R2', /StrCmp \$R2 "0"/.test(nsisSrc), 'no strcmp
 check('托盘菜单有退出', /label: '退出'/.test(mainSrc), 'no quit menu');
 
 // #1：默认保持 tray（用户要求保留托盘功能），只是把提示说清楚
-check('默认 closeAction 是 tray', /closeAction: 'tray',/.test(mainSrc), 'changed default');
+check('默认 closeAction 是 tray', settingsSchema.DEFAULTS.closeAction === 'tray', settingsSchema.DEFAULTS.closeAction);
 check('读取逻辑 quit 优先判断', /closeAction === 'quit' \? 'quit' : 'tray'/.test(mainSrc), 'wrong fallback');
 check('设置里还能选两种行为', /value: 'tray'/.test(settingsSrc) && /value: 'quit'/.test(settingsSrc), 'options missing');
 check('安装提示说清是正常行为', /这是正常行为，不是没关掉/.test(nsisSrc), 'no clarification');
@@ -80,9 +84,9 @@ check('前端显示版本', /jmeterVersion/.test(scriptSrc), 'ui not showing');
 /* ============================================================
  * #5 Allure 目录设置
  * ============================================================ */
-check('settings 有 allureDir', /allureDir: ''/.test(mainSrc), 'no default');
-check('publicSettings 暴露 allureDir', /allureDir: settings\.allureDir/.test(mainSrc), 'not exposed');
-check('allowed 含 allureDir', /'allureDir'/.test(mainSrc), 'not allowed');
+check('settings 有 allureDir 默认值', settingsSchema.DEFAULTS.allureDir === '', settingsSchema.DEFAULTS.allureDir);
+check('publicSettings 暴露 allureDir', settingsSchema.publicSettingsOf({ allureDir: 'D:/allure' }).allureDir === 'D:/allure', 'not exposed');
+check('ALLOWED_KEYS 含 allureDir', settingsSchema.ALLOWED_KEYS.indexOf('allureDir') >= 0, 'not allowed');
 check('allure:scan 优先用 allureDir', /settings\.allureDir \|\| settings\.projectDir/.test(mainSrc), 'not used');
 check('设置页有 Allure 目录 UI', /Allure 报告目录/.test(settingsSrc), 'no ui');
 check('设置页能选 Allure 目录', /doPickAllureDir/.test(settingsSrc), 'no picker');

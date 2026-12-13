@@ -248,9 +248,17 @@ check('落叶颜色是琥珀系、且掺了主题色（不写死一个橙）', /
 
 /* ================= 8. 四处接线（少一处就是「存了但没生效」） ================= */
 {
-  check('main.js 有默认值且是关', /weatherFx:\s*'none'/.test(MAIN), 'default missing');
-  check('ipc-settings 白名单放行 weatherFx（不放行 = 存不进去）', /'weatherFx'/.test(IPC_SETTINGS), 'not in allowed list');
-  check('publicSettings 用 resolveKind 收口（不是裸取旧值）', /resolveWeatherKind\(settings\.weatherFx\)/.test(HELPERS), 'no normalization');
+  /* v0.95.0：这三条原来 grep 的是 main.js 的 DEFAULT_SETTINGS / ipc-settings.js 的 allowed
+     数组 / shared-helpers.js 的 publicSettings 表达式 —— 那一整套清单已经搬到
+     shared/settings-schema.js，所以改成**直接断言那张表**（默认值 + 白名单 + 归一行为）。
+     比 grep 强的地方：这里验的是「实际归一结果」，不是「源码里有没有这串字」。 */
+  const settingsSchema = require(path.join(ROOT, 'shared', 'settings-schema.js'));
+  const publicFx = settingsSchema.publicSettingsOf({ weatherFx: 'SNOW' });
+  check('schema 有默认值且是关', settingsSchema.DEFAULTS.weatherFx === 'none', settingsSchema.DEFAULTS.weatherFx);
+  check('白名单放行 weatherFx（不放行 = 存不进去）', settingsSchema.ALLOWED_KEYS.indexOf('weatherFx') >= 0, 'not in allowed list');
+  check('下发时用 resolveKind 收口（大写归一成小写、脏值变 none）',
+    publicFx.weatherFx === 'snow' && settingsSchema.publicSettingsOf({ weatherFx: 'tornado' }).weatherFx === 'none',
+    publicFx.weatherFx + ' / ' + settingsSchema.publicSettingsOf({ weatherFx: 'tornado' }).weatherFx);
   check('mockApi 默认值有 weatherFx（预览里要能复现）', /weatherFx:\s*'none'/.test(MOCK), 'mock default missing');
   check('mockApi init 回执带 weatherFx（踩坑 #100：漏了就是"选了没反应"）', /weatherFx:\s*settings\.weatherFx/.test(MOCK), 'init reply missing key');
   /* 拆成多行 JSX 也不该判红：断言的是「挂了、且传了当前档位」，不是格式 */
@@ -429,8 +437,12 @@ check('字形画不出像素时把精灵图置空（靠真检测，不靠猜字�
   check('松手 / 失焦会立即 flush（最后那个值不能丢）', /onPointerUp=\{flush\}/.test(skinSrc) && /onBlur=\{flush\}/.test(skinSrc), 'no flush');
   check('用户要求删掉的那句主题色说明已删', !/主题色只改主色/.test(skinSrc), 'old hint remains');
   check('App 把密度传给 WeatherLayer', /density=\{boot && boot\.settings/.test(appSrc), 'not passed');
-  check('设置白名单包含 weatherFxDensity（否则存不进去）', /'weatherFxDensity'/.test(settingsIpc), 'not whitelisted');
-  check('默认值里有 weatherFxDensity: 100', /weatherFxDensity:\s*100/.test(mainSrc), 'no default');
+  /* v0.95.0：设置项的键清单 / 默认值搬到了 shared/settings-schema.js 这张表上，
+     原来这两条 grep 的是 ipc-settings.js 的 allowed 数组和 main.js 的 DEFAULT_SETTINGS 字面量。
+     清单搬家后改成断言 schema 里的对应条目（比 grep 强：直接看这张表实际登记了什么）。 */
+  const settingsSchema = require(path.join(__dirname, '..', 'shared', 'settings-schema.js'));
+  check('设置白名单包含 weatherFxDensity（否则存不进去）', settingsSchema.ALLOWED_KEYS.indexOf('weatherFxDensity') >= 0, 'not whitelisted');
+  check('默认值里有 weatherFxDensity: 100', settingsSchema.DEFAULTS.weatherFxDensity === 100, settingsSchema.DEFAULTS.weatherFxDensity);
 }
 
 /** ---------- 汇总 ---------- */

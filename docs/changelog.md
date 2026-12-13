@@ -4,6 +4,60 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v0.96.0 的行为变化（设置项收成一张表 + 修掉进程退出的 libuv 断言）**：
+
+**一、设置项单表化：新增设置从改 4~5 处降到 1 处**
+
+原来一个设置要同时改：`ipc-settings.js` 的 `allowed` 白名单（29 键手写）、`main.js` 的 `DEFAULT_SETTINGS`（31 键手写）、
+`shared-helpers.publicSettings()` 的归一表达式、渲染层消费者。漏一处的表现是「设置页拖了没反应」，且不报错。
+
+现在唯一事实源是 `shared/settings-schema.js` 的 `SETTINGS` 表（键 → 类型 / 默认值 / 归一 / 是否下发 / 是否可写 / 是否可执行），
+`DEFAULTS` / `ALLOWED_KEYS` / `PUBLIC_KEYS` / `EXEC_KEYS` / `INTERNAL_KEYS` 全部派生，三处改为引用。
+
+**刻意没进 schema 的三样**（都有理由，不是漏了）：
+
+- `hasPin`：业务派生（渲染层要的是「有没有设过 PIN」，不是一个存储键）；
+- 7 个子目录的推导：要读盘建目录，在 `workspace-derive.js`；
+- 四个「会被真的执行」的路径校验：要 `fs.statSync` + 错误码，仍在 `shared-helpers` 的 `EXEC_SETTING_RULES`（一行未改）。
+
+`pin` / `trayHintShown` 仍不在白名单：前者只能走 `pin:set`（旧 PIN 校验 + 试错节流），后者是内部标记。
+现在豁免跟着键走（`writable:false` + 必填的 `why`），不再是脚本里硬编码一个集合。
+
+**防回潮**：`checkSettingsWiring()` 从 3 条扩到 6 条，新增的正向禁令是——
+谁在 `ipc-settings.js` 里再写 `const allowed = [...]`、或在 `main.js` 里再写 `const DEFAULT_SETTINGS = {...}`，`check` 直接红。
+另外 `schema 标 exec 的键集` 与 `EXEC_SETTING_RULES 的真键集` 双向对账。
+
+**行为一致是证出来的**：一次性对比脚本喂 34 组脏输入（null / 空串 / 0 / 越界 / 字符串数字 / NaN / `__proto__` / `constructor` …）
+× 31 键，共 **1474 次逐键比对全部相等**（含键顺序与整包 JSON）。
+
+**二、修掉进程退出的 libuv 断言（v0.95.0 那条豁免已删）**
+
+现象：`test-startup` 打印 12/12 全过，退出瞬间崩 `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)`。
+
+**根因不是数据库句柄**（我先怀疑错方向了）：是 **sql.js（WASM）的惰性编译** —— V8 把大量函数的首次编译任务派给后台线程，
+结果靠 `uv_async` 回投主线程；同一 tick 里 `process.exit()` 已让 async 句柄进 CLOSING，后台线程再回投就命中断言。
+
+四组对照复现（外部独立复核过）：
+
+| 条件 | 结果 |
+|---|---|
+| sql.js + 真跑 wasm + 同 tick `exit()` | **崩**（0xC0000409） |
+| 同上但延后一个 tick | 不崩 |
+| 不加载 sql.js | 不崩 |
+| 加载但没跑 wasm | 不崩 |
+
+修法：`test-startup` 结尾不再同 tick `exit()`，改成先 `store.close()` 再删临时目录，用 `process.exitCode` + 一个 unref 兜底定时器。
+`scripts/lib/runner.cjs` 里那条 `UV_HANDLE_CLOSING` 豁免**已删除**，判定回到「0 失败 + 退出码 0」。
+
+**三、顺手修掉一处假红（评审 §1.5 同族）**：
+
+`shared/settings-schema.js` 只有主进程 require，`src/` 完全不引用，但「产物新鲜度」检查仍要求重建渲染包。
+现在 `artifacts.cjs` 有一份**自证**的后端专用清单：清单里的文件必须真的不被 `src/` 引用（现场扫，引用了就报错）。
+检查项顺手从 8 类加到 **9 类**（新「构建输入」这条就是用来盯这份清单的）。
+
+**四、测试**：unit 112 套件 / **10,353 项**（断言改写时净增 3 条，没有删）；`check` 8 类 0 错 0 警。
+
+
 **v0.95.0 的行为变化（数据库驱动换成 better-sqlite3 + WAL，sql.js 降为可选降级）**：
 
 **一、默认驱动切过去了**

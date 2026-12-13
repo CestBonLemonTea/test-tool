@@ -111,18 +111,14 @@ function runTier(tier, files) {
     // 零断言：没打印统计，或分母是 0 —— 以前这两种都算 PASS，等于「什么都没测也是绿的」
     const zeroAssertion = !summary || summary.total === 0;
     /*
-   * v0.95.0：better-sqlite3 在 Windows 上退出瞬间偶尔触发 libuv 断言
-   * （Assertion failed: !(handle->flags & UV_HANDLE_CLOSING)）——断言全过、只是进程退出码非 0。
-   * 这是原生模块的析构顺序问题，不是测试失败。豁免**极其狭窄**：
-   *   ① 必须 0 条断言失败；② stderr 里必须正好是这个断言；③ 必须是正常打印过统计的输出。
-   * 任何一条不满足，照旧判红。
-   */
-  const libuvExitNoise = /UV_HANDLE_CLOSING/.test(String(r.stderr || ''));
-  const ok =
-    !crashed &&
-    !zeroAssertion &&
-    summary.failed === 0 &&
-    (r.status === 0 || (libuvExitNoise && summary.total > 0));
+     * 退出码必须真是 0，没有任何「输出看着对就放行」的例外。
+     *
+     * v0.95.0 删掉了历史上那条 UV_HANDLE_CLOSING 豁免：当时的崩溃是 sql.js（WASM）的惰性编译
+     * 任务回投撞上同 tick 的 process.exit()，跟数据库句柄无关；test-startup 改成让事件循环自然
+     * 排空之后，断言消失、退出码正常，豁免就没有存在理由了（宽一点的豁免等于给「退出时崩」
+     * 开后门）。
+     */
+    const ok = !crashed && !zeroAssertion && summary.failed === 0 && r.status === 0;
 
     const head = `[${String(i + 1).padStart(2, '0')}/${files.length}] ${ok ? 'PASS' : 'FAIL'}  ${file}`;
     const stat = summary

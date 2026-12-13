@@ -201,11 +201,17 @@ check('App 不再读 bgOpacity/bgOverlay/bgTextMode', !/bgOpacity|bgOverlay|bgTe
 check('App 不再有文字加深逻辑', !/needDeep/.test(appCode), 'needDeep remains');
 check('App 调用 useSkin', /useSkin\(boot/.test(appCode), 'not called');
 
-/* ---------- 9. 设置层：主题色这一个字段不能跟着误删 ---------- */
+/* ---------- 9. 设置层：主题色这一个字段不能跟着误删 ----------
+ * v0.95.0：键清单 / 默认值 / 归一搬到了 shared/settings-schema.js，
+ * 原来这三条 grep 的是 electron/ 里的三份手写清单，清单搬家后必然失效。
+ * 改成直接断言 schema 里的对应条目 + 实际下发结果（更强，连归一一起验）。
+ */
 const mainSrc = require('./_electron-src.cjs').readElectronSource();
-check('DEFAULT_SETTINGS 有 themeColor', /themeColor: 'purple'/.test(mainSrc), 'no themeColor');
-check('publicSettings 暴露 themeColor', /themeColor: settings\.themeColor/.test(mainSrc), 'not exposed');
-check('allowed 含 themeColor', /'themeColor'/.test(mainSrc), 'not allowed');
+const settingsSchema = require(path.join(root, 'shared', 'settings-schema.js'));
+check('schema 默认值有 themeColor', settingsSchema.DEFAULTS.themeColor === 'purple', settingsSchema.DEFAULTS.themeColor);
+check('publicSettings 暴露 themeColor（脏值回落 purple）', settingsSchema.publicSettingsOf({ themeColor: '' }).themeColor === 'purple', 'not exposed');
+check('ALLOWED_KEYS 含 themeColor', settingsSchema.ALLOWED_KEYS.indexOf('themeColor') >= 0, 'not allowed');
+check('main.js 没有又抄一份手写默认值清单', !/const DEFAULT_SETTINGS = \{/.test(mainSrc), 'hand-written DEFAULT_SETTINGS came back');
 
 /* ---------- 10. 设置页接入 ---------- */
 const settingsSrc = read('src', 'pages', 'SettingsPage.tsx');
@@ -479,22 +485,26 @@ check('顶部条是 .pg-surface 的第一个子元素（渐变被卡片圆角裁
  * 12. 提示设置（v0.90.0）：停留时长 + 显示倒计时条
  *
  * 这两个键必须**四处**都有，少一处就是「设置了没反应」：
- *   ① ipc-settings.js 的 allowed 白名单（漏了 = 根本存不进去）
- *   ② main.js 的 DEFAULT_SETTINGS（漏了 = 新装机器读不到默认值）
- *   ③ shared-helpers.js 的 publicSettings 归一（漏了 = 脏值原样送到界面）
+ *   ① 能通过 settings:set 写库（漏了 = 根本存不进去）
+ *   ② 有默认值（漏了 = 新装机器读不到默认值）
+ *   ③ 下发时归一（漏了 = 脏值原样送到界面）
  *   ④ mockApi 的默认值 + init 回执（漏了 = 浏览器预览里改了没反应，踩坑 #100）
+ *
+ * v0.95.0：①②③ 原来是三份手写清单（ipc-settings 的 allowed 数组 / main.js 的
+ * DEFAULT_SETTINGS / shared-helpers 的 publicSettings 表达式），现在全部由
+ * shared/settings-schema.js 派生。所以这三条断言改成**直接打 schema**
+ * ——而且验的是实际归一结果，比原来 grep 源码字符串更硬。
  * ============================================================ */
-const ipcSettingsSrc = read('electron', 'ipc', 'ipc-settings.js');
-const helpersSrc = read('electron', 'shared-helpers.js');
 const mockSrc = read('src', 'mockApi.ts');
 
-check('① allowed 含 tipDurationSeconds', /'tipDurationSeconds'/.test(ipcSettingsSrc), 'not allowed');
-check('① allowed 含 tipShowBar', /'tipShowBar'/.test(ipcSettingsSrc), 'not allowed');
-check('② DEFAULT_SETTINGS 有 tipDurationSeconds: 5（v0.91.7 从 8 下调）', /tipDurationSeconds:\s*5/.test(mainSrc), 'no default');
-check('② DEFAULT_SETTINGS 有 tipShowBar: true', /tipShowBar:\s*true/.test(mainSrc), 'no default');
-check('③ publicSettings 归一 tipDurationSeconds（夹 3~20 秒）', /tipDurationSeconds:\s*resolveTipSeconds\(settings\.tipDurationSeconds\)/.test(helpersSrc), 'not normalized');
-check('③ 归一函数把脏值回落 5', /TIP_SECONDS_DEFAULT = 5/.test(helpersSrc) && /!isFinite\(n\)\s*\|\|\s*n <= 0\)\s*return TIP_SECONDS_DEFAULT/.test(helpersSrc), 'no fallback');
-check('③ publicSettings 归一 tipShowBar', /tipShowBar:\s*settings\.tipShowBar !== false/.test(helpersSrc), 'not normalized');
+check('① ALLOWED_KEYS 含 tipDurationSeconds', settingsSchema.ALLOWED_KEYS.indexOf('tipDurationSeconds') >= 0, 'not allowed');
+check('① ALLOWED_KEYS 含 tipShowBar', settingsSchema.ALLOWED_KEYS.indexOf('tipShowBar') >= 0, 'not allowed');
+check('② 默认 tipDurationSeconds = 5（v0.91.7 从 8 下调）', settingsSchema.DEFAULTS.tipDurationSeconds === 5, settingsSchema.DEFAULTS.tipDurationSeconds);
+check('② 默认 tipShowBar = true', settingsSchema.DEFAULTS.tipShowBar === true, settingsSchema.DEFAULTS.tipShowBar);
+check('③ 下发 tipDurationSeconds 夹 3~20 秒', settingsSchema.publicSettingsOf({ tipDurationSeconds: 100 }).tipDurationSeconds === 20 && settingsSchema.publicSettingsOf({ tipDurationSeconds: 1 }).tipDurationSeconds === 3, 'not clamped');
+check('③ 归一函数把脏值回落 5', settingsSchema.publicSettingsOf({ tipDurationSeconds: 'abc' }).tipDurationSeconds === 5, 'no fallback');
+check('③ 归一函数四舍五入成整数秒', settingsSchema.publicSettingsOf({ tipDurationSeconds: '7.6' }).tipDurationSeconds === 8, 'not rounded');
+check('③ 下发 tipShowBar（false 与 "false" 都算出关，与改造前逐字一致）', settingsSchema.publicSettingsOf({ tipShowBar: 'false' }).tipShowBar === false && settingsSchema.publicSettingsOf({ tipShowBar: 0 }).tipShowBar === true, 'not normalized');
 check('④ mockApi 默认值有这两个键（秒数也是 5）', /tipDurationSeconds:\s*5/.test(mockSrc) && /tipShowBar:\s*true/.test(mockSrc), 'mock defaults missing');
 check(
   '④ mockApi init 回执带上这两个键（漏了就是「预览里改了没反应」）',

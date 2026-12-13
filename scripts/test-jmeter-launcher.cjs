@@ -171,8 +171,12 @@ async function main() {
     const pub2 = sharedHelpers.publicSettings({ jmeterHideConsole: false });
     check('publicSettings 关掉后 = false', pub2.jmeterHideConsole === false, pub2.jmeterHideConsole);
   }
-  check('main.js 的默认设置里有这个键（true）', /jmeterHideConsole:\s*true/.test(MAIN_SRC), 'default missing');
-  check('settings:set 白名单收了这个键', /'jmeterHideConsole'/.test(IPC_SETTINGS), 'not in allowed list');
+  /* v0.95.0：默认值和白名单搬到了 shared/settings-schema.js，
+     原来这两条 grep 的是 main.js 的 DEFAULT_SETTINGS 和 ipc-settings.js 的 allowed 数组。
+     改成断言 schema 里的对应条目（比 grep 强：直接看这张表登记了什么）。 */
+  const settingsSchema = require(path.join(ROOT, 'shared', 'settings-schema.js'));
+  check('schema 的默认设置里有这个键（true）', settingsSchema.DEFAULTS.jmeterHideConsole === true, settingsSchema.DEFAULTS.jmeterHideConsole);
+  check('settings:set 白名单收了这个键', settingsSchema.ALLOWED_KEYS.indexOf('jmeterHideConsole') >= 0, 'not in allowed list');
   check(
     'settings:set 把它收成真布尔（备份里可能是字符串 "false"）',
     /patch\.jmeterHideConsole !== 'false'/.test(IPC_SETTINGS),

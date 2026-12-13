@@ -7,6 +7,7 @@
  */
 const sharedHelpers = require('../shared-helpers');
 const workspaceDerive = require('../workspace-derive');
+const settingsSchema = require('../../shared/settings-schema');
 
 function register(deps) {
   const {
@@ -31,9 +32,21 @@ function register(deps) {
 
   handle('settings:set', async (e, patch) => {
     const settings = getSettings();
-    // currentSiteId：右上角「当前环境」选中的站点 id（v0.81.0）。漏在这里 = 永远存不进去
-    /* v0.90.0：提示条停留时长（秒，3~20）+ 是否显示倒计时绿条。漏在这里 = 设置页拖了没反应 */
-    const allowed = ['autoLockMinutes', 'clipboardClearSeconds', 'openCopyPassword', 'jmeterHideConsole', 'closeAction', 'workspaceDir', 'casesDir', 'jmxDir', 'jmeterPath', 'reportDir', 'allureDir', 'kbDir', 'notesDir', 'projectDir', 'javaHome', 'pythonPath', 'mvnPath', 'themeColor', 'bgImage', 'bgOpacity', 'bgTextMode', 'bgOverlay', 'bgOverlayColor', 'backupKeep', 'weatherFx', /* v0.88.0：特效密度 30~200，脏值由 shared/weatherFx.js 的 normalizeDensity 兜成 100 */ 'weatherFxDensity', 'currentSiteId', 'tipDurationSeconds', 'tipShowBar'];
+    /**
+     * 白名单：**从 shared/settings-schema.js 派生**（v0.95.0 收口）。
+     *
+     * 原来这里是一个 29 个键的手写数组（currentSiteId / tipDurationSeconds /
+     * tipShowBar / weatherFxDensity … 每加一个设置就得来补一行，漏了 = 设置页
+     * 拖了没反应，而且不报错）。现在「能通过 settings:set 写库的键」只在
+     * schema 的 SETTINGS 表里标一次（writable !== false）。
+     *
+     * pin 和 trayHintShown 故意**不在**这个清单里：
+     *   · pin          —— 只能走 pin:set 通道（旧 PIN 校验 + 试错节流），
+     *                     从 settings:set 直接写等于绕过整套 PIN 保护；
+     *   · trayHintShown —— 「提示过一次」的纯内部标记，界面不该改。
+     * 两者的键集由 scripts/selfcheck.cjs 的 checkSettingsWiring() 交叉校验。
+     */
+    const allowed = settingsSchema.ALLOWED_KEYS;
 
     /**
      * 四个「会被真的执行」的路径单独过一遍（v0.74.7 的 High）。

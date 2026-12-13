@@ -327,12 +327,18 @@ if (pw.found) {
   check('totalSize > 0', pw.totalSize > 0, pw.totalSize);
 }
 
-/* ---------- 13. 设置项：手动指定环境路径 ---------- */
+/* ---------- 13. 设置项：手动指定环境路径 ----------
+ * v0.95.0：默认值和下发清单搬到了 shared/settings-schema.js，
+ * 这几条原来 grep 的是 main.js 的 DEFAULT_SETTINGS / shared-helpers 的 publicSettings 表达式。
+ * 改成断言 schema 里的对应条目 —— 顺手把「下发时归一」也一起验了（脏值回落成空串）。
+ */
 const mainSrc2 = require('./_electron-src.cjs').readElectronSource();
-check('DEFAULT_SETTINGS 有 javaHome', /javaHome: ''/.test(mainSrc2), 'no javaHome');
-check('DEFAULT_SETTINGS 有 pythonPath', /pythonPath: ''/.test(mainSrc2), 'no pythonPath');
-check('DEFAULT_SETTINGS 有 mvnPath', /mvnPath: ''/.test(mainSrc2), 'no mvnPath');
-check('publicSettings 暴露 javaHome', /javaHome: settings\.javaHome/.test(mainSrc2), 'not exposed');
+const settingsSchema = require(path.join(__dirname, '..', 'shared', 'settings-schema.js'));
+check('schema 默认值有 javaHome', settingsSchema.DEFAULTS.javaHome === '', settingsSchema.DEFAULTS.javaHome);
+check('schema 默认值有 pythonPath', settingsSchema.DEFAULTS.pythonPath === '', settingsSchema.DEFAULTS.pythonPath);
+check('schema 默认值有 mvnPath', settingsSchema.DEFAULTS.mvnPath === '', settingsSchema.DEFAULTS.mvnPath);
+check('publicSettings 暴露 javaHome', settingsSchema.publicSettingsOf({ javaHome: 'C:/jdk' }).javaHome === 'C:/jdk', 'not exposed');
+check('publicSettings 把脏值归一成空串', settingsSchema.publicSettingsOf({ javaHome: null }).javaHome === '', 'not normalized');
 check('手动指定优先于自动探测', /if \(settings\.javaHome\) \{/.test(mainSrc2), 'manual not prioritized');
 
 /* ---------- 14. IPC：环境状态 + 打开浏览器目录 ---------- */

@@ -137,9 +137,12 @@ check('设置页没有独立 JMeter 卡片', !/tool-card-title">\s*<DashboardOut
 /* ============================================================
  * 优化 6 + 后端：workspaceDir
  * ============================================================ */
-check('DEFAULT_SETTINGS 有 workspaceDir', /workspaceDir: ''/.test(mainSrc), 'no default');
-check('publicSettings 暴露 workspaceDir', /workspaceDir: settings\.workspaceDir/.test(mainSrc), 'not exposed');
-check('allowed 含 workspaceDir', /'workspaceDir'/.test(mainSrc), 'not allowed');
+/* v0.95.0：键清单 / 默认值 / 归一搬到了 shared/settings-schema.js，
+ * 这三条原来 grep 的是 electron/ 里的手写清单，改成断言 schema 里的对应条目。 */
+const settingsSchema = require(path.join(root, 'shared', 'settings-schema.js'));
+check('schema 默认值有 workspaceDir', settingsSchema.DEFAULTS.workspaceDir === '', settingsSchema.DEFAULTS.workspaceDir);
+check('publicSettings 暴露 workspaceDir', settingsSchema.publicSettingsOf({ workspaceDir: 'D:/ws' }).workspaceDir === 'D:/ws', 'not exposed');
+check('ALLOWED_KEYS 含 workspaceDir', settingsSchema.ALLOWED_KEYS.indexOf('workspaceDir') >= 0, 'not allowed');
 check('工作区能推导子目录', /derive\('casesDir'/.test(mainSrc), 'no derive');
 check('有 util:pickDir', /handle\('util:pickDir'/.test(mainSrc), 'no ipc');
 check('preload 有 pickDir', /pickDir:/.test(preloadSrc), 'no preload');

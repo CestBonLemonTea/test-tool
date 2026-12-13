@@ -9,6 +9,8 @@ const sharedHelpers = require('./shared-helpers');
 const ipcGuard = require('./ipc-guard');
 const navGuard = require('./nav-guard');
 const workspaceDerive = require('./workspace-derive');
+// 设置项的唯一事实源（v0.95.0）：默认值 / 归一 / 白名单 / 下发清单都在那张表上
+const settingsSchema = require('../shared/settings-schema');
 
 const DEBUG = process.env.TT_DEBUG === '1';
 if (DEBUG) app.commandLine.appendSwitch('remote-debugging-port', '9222');
@@ -48,89 +50,20 @@ function defaultWorkspaceDir() {
   }
 }
 
-const DEFAULT_SETTINGS = {
-  autoLockMinutes: 10,
-  clipboardClearSeconds: 30,
-  openCopyPassword: true,
-  /**
-   * 备份保留份数（默认 10）。
-   *
-   * **一个数管两处**（v0.52.1 收口，用户明确要求「改一个数，全局生效」）：
-   *   1. backups/ 下每日自动备份（data-YYYY-MM-DD-...）；
-   *   2. jmx 局部编辑写回时同目录生成的 <文件>.bak-<时间戳>。
-   *
-   * 以前两个模块各写死一个 10，用户改不了；现在在设置页「数据与备份」里改。
-   * 迁移前 / 恢复前的安全副本不参与轮转（那是救命的，不能自动删）。
-   */
-  backupKeep: 10,
-  /**
-   * 点 X 时的行为：'tray' 缩到托盘（默认）/ 'quit' 直接退出。
-   *
-   * 为什么默认是 tray：
-   *   用户日常会频繁切回平台（查密码、看接口），缩托盘能 Ctrl+Alt+T 秒开，
-   *   比重新启动（几十秒）快得多。
-   *
-   * 代价：点 X 后进程还在（这是托盘的正常行为），
-   *       装新版本时会提示「程序正在运行」——见 installer.nsh 的提示文案。
-   *       想改的直接去「设置 → 选项 → 点 X 时」选「退出程序」。
-   */
-  closeAction: 'tray',
-  // 内部标记：首次缩托盘时提示过一次（不暴露给前端）
-  trayHintShown: false,
-  /**
-   * 工作区根目录（1 级）。
-   *
-   * 下面 7 个目录都是它的子目录，空值时自动推导：
-   *   {workspace}/test_cases、{workspace}/jmx、{workspace}/知识库 …
-   * 用户只需要配这一个，其他都能省。
-   */
-  workspaceDir: '',
-  // 空字符串 = 首次启动时按 defaultWorkspaceDir() 算，见 loadSettings()
-  casesDir: '',
-  jmxDir: '',
-  reportDir: '',
-  // Allure 报告根目录（报告分析默认扫这里，仍可手动选）
-  allureDir: '',
-  kbDir: '',
-  notesDir: '',
-  // 代码项目根目录（代码调试用）
-  projectDir: '',
-  /**
-   * 全局「当前环境」（v0.81.0）：存的是 sites 集合里某条记录的 id。
-   *
-   * 空串 = 还没选环境。接口记录只存路径，完整地址 = 这套环境的根地址 + 路径；
-   * 切环境就是改这一个值。**不能靠默认值兜一个环境**——没选就该显示「未选环境」，
-   * 拿某个环境顶上会让人以为接口配错了。
-   */
-  currentSiteId: '',
-  // 开发环境手动指定（空 = 自动探测）
-  javaHome: '',
-  pythonPath: '',
-  mvnPath: '',
-  // 皮肤：主题色 / 背景图文件名 / 面板透明度（0-100）
-  themeColor: 'purple',
-  bgImage: '',
-  bgOpacity: 85,
-  // 文字颜色：auto（透明度低时自动加深）/ deep（强制加深）/ normal（默认）
-  bgTextMode: 'auto',
-  // 背景蒙版：强度 0-100 + 颜色 dark/light
-  bgOverlay: 35,
-  bgOverlayColor: 'dark',
-  jmeterPath: '',
-  // 启动 JMeter GUI 时不弹控制台窗口：Windows 上改用 jmeterw.cmd（javaw 无控制台）。
-  // 默认开；关掉就回到 jmeter.bat（屏幕背后会多一个 java 控制台黑框）
-  jmeterHideConsole: true,
-  // 背景天气特效：none（关）/ snow / rain / sakura。
-  // 默认关 —— 装完软件不该突然满屏飘雪；脏值由 shared/weatherFx.js 的 resolveKind 兜成 none
-  weatherFx: 'none',
-  // 密度百分比：100 = 与 v0.88.0 之前完全一致（老用户不动就是老观感）
-  weatherFxDensity: 100,
-  // 右下角提示条的停留时长（**秒**，3~20）与是否画倒计时绿条（v0.90.0）。
-  // 8 秒 = 提示条一直以来的默认值；绿条默认开（关掉不影响自动消失，见 src/tip.ts）
-  tipDurationSeconds: 5,
-  tipShowBar: true,
-  pin: null
-};
+/**
+ * 默认设置值：**从 shared/settings-schema.js 派生**（v0.95.0 收口）。
+ *
+ * 这里原来是 31 个键的手写对象，和 ipc-settings.js 的 allowed 白名单、
+ * shared-helpers.js 的 publicSettings() 是三份要人工对齐的清单 ——
+ * 漏一处不报错，只表现为「设置改了不生效」。
+ * 现在唯一事实源是 shared/settings-schema.js 的 SETTINGS 表：
+ * 加一个设置只改那一处，默认值 / 归一规则 / 能不能写 / 下发不下发跟着一起变。
+ *
+ * 各键的含义（备份保留份数管两处、closeAction 为什么默认 tray、
+ * workspaceDir 的 1 级→2 级推导、tipDurationSeconds 的 3~20 …）都写成
+ * schema 表上的注释了，读设置项定义请直接看那个文件。
+ */
+const DEFAULT_SETTINGS = settingsSchema.DEFAULTS;
 
 function resolveDataDir() {
   if (process.env.TT_DATA_DIR) return process.env.TT_DATA_DIR;

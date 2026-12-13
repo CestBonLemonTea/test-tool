@@ -13,68 +13,30 @@ const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
 const { assertCommandPath, buildCmdExeInvocation } = require('../shared/shell-safety');
-const { resolveKind: resolveWeatherKind, normalizeDensity: resolveWeatherDensity } = require('../shared/weatherFx');
+// 设置项的键清单 / 默认值 / 归一收口在这个唯一事实源（v0.95.0）
+const settingsSchema = require('../shared/settings-schema');
 const { isInsideRoot } = require('./scan-rules');
 
+/**
+ * 下发给渲染层的设置快照。
+ *
+ * **键清单 + 默认值 + 归一规则全在 shared/settings-schema.js**（v0.95.0 收口）。
+ * 重构前这里是 29 个键的手写对象，和 ipc-settings.js 的 allowed 白名单、
+ * main.js 的 DEFAULT_SETTINGS 是三份要人工对齐的清单，漏一处就是
+ * 「脏值原样送到界面」或者「设置了不生效」。
+ *
+ * 这里只留**业务派生**，故意不进 schema：
+ *   · hasPin —— 由 settings.pin 派生，和 PIN 通道的语义绑死（PIN 哈希本身不下发）；
+ *   · 2 级目录（casesDir / notesDir …）怎么算出来的是 workspace-derive.js 的事，
+ *     这里只负责把它们归一成字符串。
+ *
+ * 注意：settings 是 main.js 里的活对象（loadSettings() 会整体替换），
+ * 所以一律由调用方传进来，**不在本模块里缓存**。
+ */
 function publicSettings(settings) {
-  return {
-    projectDir: settings.projectDir || '',
-    javaHome: settings.javaHome || '',
-    pythonPath: settings.pythonPath || '',
-    mvnPath: settings.mvnPath || '',
-    themeColor: settings.themeColor || 'purple',
-    bgImage: settings.bgImage || '',
-    bgOpacity: settings.bgOpacity === undefined ? 85 : settings.bgOpacity,
-    bgTextMode: settings.bgTextMode || 'auto',
-    bgOverlay: settings.bgOverlay === undefined ? 35 : settings.bgOverlay,
-    bgOverlayColor: settings.bgOverlayColor === 'light' ? 'light' : 'dark',
-    autoLockMinutes: settings.autoLockMinutes,
-    clipboardClearSeconds: settings.clipboardClearSeconds,
-    openCopyPassword: settings.openCopyPassword !== false,
-    // 备份保留份数：每日备份与 jmx 写回共用（默认 10，范围 1..100）
-    backupKeep: settings.backupKeep === undefined ? 10 : settings.backupKeep,
-    closeAction: settings.closeAction === 'quit' ? 'quit' : 'tray',
-    workspaceDir: settings.workspaceDir || '',
-    casesDir: settings.casesDir || '',
-    jmxDir: settings.jmxDir || '',
-    reportDir: settings.reportDir || '',
-    allureDir: settings.allureDir || '',
-    kbDir: settings.kbDir || '',
-    notesDir: settings.notesDir || '',
-    jmeterPath: settings.jmeterPath || '',
-    // 全局当前环境（sites 记录 id，v0.81.0）。空串 = 还没选；界面照实显示「未选环境」
-    currentSiteId: settings.currentSiteId || '',
-    // 启动 JMeter GUI 时不弹控制台窗口（Windows 换 jmeterw.cmd）。默认开，老配置里没这个键也算开
-    jmeterHideConsole: settings.jmeterHideConsole !== false,
-    // 背景天气特效：none / snow / rain / sakura。
-    // 用 shared/weatherFx.js 的 resolveKind 收口 —— 存进去的脏值（手改过的 state 文件、
-    // 以后删掉的档位）到这里就变成 none，界面不用自己再判一遍
-    weatherFx: resolveWeatherKind(settings.weatherFx),
-    // 特效密度（v0.88.0）：归一收口在这里 —— 脏值 / 越界值一律回落 100，
-    // 界面拿到的永远是个 30~200 的整数（滑杆不用自己再夹一次）
-    weatherFxDensity: resolveWeatherDensity(settings.weatherFxDensity),
-    /*
-     * 提示条（v0.90.0）：停留时长按**秒**存（界面滑杆就是 3~20 秒），
-     * 归一收口在这里 —— 脏值（没存过 / 手改过的 state / "12" 这种字符串）回落 8，
-     * 越界夹进 3~20，保证前端拿到的永远是个可以直接显示的整数秒。
-     * 换算成毫秒只在前端喂 tip.ts 那一处做（tipDurationSeconds * 1000）。
-     */
-    tipDurationSeconds: resolveTipSeconds(settings.tipDurationSeconds),
-    // 只有明确的 false 才算关；缺键 / "false" 字符串 / 脏值都按开（老配置没这个键 = 保持老观感）
-    tipShowBar: settings.tipShowBar !== false && settings.tipShowBar !== 'false',
-    hasPin: !!settings.pin
-  };
-}
-
-/** 提示停留时长（秒，3~20）：脏值回落 5（v0.91.7 从 8 下调），和 DEFAULT_SETTINGS / 前端 normalizeTipPrefs 对齐 */
-const TIP_SECONDS_MIN = 3;
-const TIP_SECONDS_MAX = 20;
-const TIP_SECONDS_DEFAULT = 5;
-
-function resolveTipSeconds(raw) {
-  const n = Math.round(Number(raw));
-  if (!isFinite(n) || n <= 0) return TIP_SECONDS_DEFAULT;
-  return Math.max(TIP_SECONDS_MIN, Math.min(TIP_SECONDS_MAX, n));
+  const out = settingsSchema.publicSettingsOf(settings);
+  out.hasPin = !!settings.pin;
+  return out;
 }
 
 /**

@@ -37,6 +37,18 @@ const ROOT = path.resolve(__dirname, '..', '..');
  */
 const BUILD_INPUTS = ['src', 'shared'];
 
+/**
+ * 后端专用的 shared 模块：**不参与**产物新鲜度判断。
+ *
+ * 为什么需要：`shared/` 里大部分模块前后端共用（会被打进渲染包），但有几个只有主进程 require。
+ * 改它们不会让 dist/app.js 变旧，却会触发「先重建再验」的假红 —— 而假红多了，真红就没人看了。
+ *
+ * 这份清单**自证**：checkStale() 会现场确认每个文件都没被 src/ 引用；
+ * 哪天有人把它 import 进渲染层，这条会立刻报错（而不是悄悄漏检）。
+ */
+const BACKEND_ONLY_SHARED = ['shared/settings-schema.js'];
+
+
 /** 遍历目录时跳过的子目录：依赖与静态资源不参与新旧判断 */
 const SKIP_DIRS = ['node_modules', 'assets'];
 
@@ -57,10 +69,39 @@ function formatMtime(ms) {
  * 递归取目录里最新的文件修改时间，并记下是哪个文件最新（报错时要说清是谁比谁新）。
  * @returns {{at: number, file: string}}
  */
+/**
+ * 自证：清单里的文件必须真的没被 src/ 引用（被引用就该算构建输入）。
+ * @returns {string[]} 违规说明（空 = 清单可信）
+ */
+function verifyBackendOnlyList() {
+  const problems = [];
+  const collect = (dir, out) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      if (e.isDirectory()) collect(p, out);
+      else if (/\.(ts|tsx)$/.test(e.name)) out.push(p);
+    }
+    return out;
+  };
+  const srcFiles = collect(path.join(ROOT, 'src'), []);
+  const srcText = srcFiles.map((p) => fs.readFileSync(p, 'utf8')).join('\n');
+  for (const relPath of BACKEND_ONLY_SHARED) {
+    const base = path.basename(relPath).replace(/\.js$/, '');
+    if (srcText.indexOf(base) >= 0) {
+      problems.push(relPath + ' 被 src/ 引用了，但它被列为后端专用 —— 要么改回构建输入，要么从清单里删掉');
+    }
+  }
+  return problems;
+}
+
 function newestMtime(dir) {
   let newest = 0;
   let newestFile = '';
+  /* Windows 上 path.relative 是反斜杠，清单里是正斜杠 —— 归一后再比 */
+  const normPath = (x) => String(x).split(path.sep).join('/');
+  const backendOnly = new Set(BACKEND_ONLY_SHARED.map(normPath));
   const walk = (p) => {
+
     let entries;
     try {
       entries = fs.readdirSync(p, { withFileTypes: true });
@@ -74,7 +115,9 @@ function newestMtime(dir) {
         walk(full);
       } else {
         try {
-          const t = fs.statSync(full).mtimeMs;
+          /* 后端专用文件不参与新鲜度判断（清单自证见 verifyBackendOnlyList） */
+    if (backendOnly.has(normPath(rel(full)))) continue;
+    const t = fs.statSync(full).mtimeMs;
           if (t > newest) {
             newest = t;
             newestFile = full;
@@ -272,6 +315,8 @@ function runAsarVerify() {
 }
 
 module.exports = {
+  BACKEND_ONLY_SHARED,
+  verifyBackendOnlyList,
   ROOT,
   BUILD_INPUTS,
   newestMtime,

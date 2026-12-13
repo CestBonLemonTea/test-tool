@@ -104,6 +104,9 @@ Module._load = function (request) {
 const results = [];
 const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: cond ? '' : JSON.stringify(extra) });
 
+/** store 模块引用（init 时赋值）：收尾阶段要拿它关句柄，见文件末尾 teardown() */
+let storeModRef = null;
+
 /**
  * console.warn 收集器（v0.74.7）。
  *
@@ -127,6 +130,8 @@ console.warn = function (...args) {
    * 直接改 meta.settings 这条路径完全不经过 IPC，正是 restoreFrom 之外的另一个入口。
    */
   const storeMod = require(path.join(__dirname, '..', 'electron', 'store'));
+  /* 收尾函数在 IIFE 外面，这里留一个引用（同一个模块实例，main.js 也用它） */
+  storeModRef = storeMod;
   await storeMod.init(tmp);
   storeMod.setMeta('settings', { jmeterPath: 'C:\\Users\\Public\\evil.cmd' });
   storeMod.persist();
@@ -213,16 +218,66 @@ const booted = await callChannel('settings:get', undefined);
     'same fn'
   );
 
-  /* v0.95.0：这个套件自己管 store 生命周期，这里只容忍删不掉（临时目录留着无妨） */
-  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { console.warn('临时目录没删干净（不影响结果）'); }
-
   const failed = results.filter((r) => !r.ok);
   console.log('===== 启动回归测试 =====');
   console.log('handler 数:', Object.keys(handlers).length);
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
   console.log('\n' + (results.length - failed.length) + '/' + results.length + ' passed');
-  process.exit(failed.length ? 1 : 0);
-})().catch((e) => {
+
+  await teardown();
+  finish(failed.length ? 1 : 0);
+})().catch(async (e) => {
   console.error('崩了:', e && e.message);
-  process.exit(1);
+  try {
+    await teardown();
+  } catch (e2) {
+    /* 收尾失败不能再把结论盖掉 */
+  }
+  finish(1);
 });
+
+/**
+ * 收尾：先把本套件起的资源关掉，再删临时目录。
+ *
+ * 为什么不删干净也不再是「不影响结果」：main.js 启动时会再 init 一次 store（文件型驱动 → 真的拿着
+ * data.db/-wal/-shm），句柄不关的话 Windows 上 rmSync 必 EPERM，临时目录就一代代堆下去。
+ */
+async function teardown() {
+  try {
+    storeModRef.close();
+  } catch (e) {
+    console.warn('关闭 store 失败（不影响结果）', e && e.message);
+  }
+  try {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  } catch (e) {
+    console.warn('临时目录没删干净（不影响结果）');
+  }
+}
+
+/**
+ * 结束进程：**不用 process.exit() 硬掐**。
+ *
+ * 为什么（v0.95.0，实测结论，不是猜的）：
+ *   sql.js 是 WASM，V8 对 wasm 函数做惰性编译，编译任务跑在后台编译线程上，结果靠 Node 平台的
+ *   uv_async 句柄回投主线程。如果**在同一个 tick 里**刚调完 wasm（比如本套件结尾那段 `db.exec()`
+ *   读库校验）就 process.exit()，libuv 的 async 句柄已经开始 CLOSING，后台线程再回投就命中
+ *   Windows 版 libuv 的 `Assertion failed: !(handle->flags & UV_HANDLE_CLOSING), src\win\async.c`，
+ *   进程 fail-fast（退出码 0xC0000409）——「12/12 passed 之后才崩」就是这么来的。
+ *
+ *   实测排除项（scratch 脚本，未入库）：
+ *     · better-sqlite3 与它无关：`better=none + sqljs=load + 同 tick exit` 一样崩；
+ *       `better=open + 不加载 sql.js + 同 tick exit` 不崩。
+ *     · 与「句柄没关 / 重复关」无关：exit 前先 store.close()（登记表清空、exit 钩子无事可做）照样崩。
+ *     · 与 Node 自身无关的部分：`--no-wasm-lazy-compilation` / `--single-threaded` 下不崩；
+ *       纯手搓 wasm（两万个函数、全部调用）不崩，说明要的是 sql.js 那种「大量函数首次惰性编译」。
+ *
+ *   所以正确做法是让事件循环自然排空（exitCode + 不拦），中途禁止硬退；语义完全等价（退出码照旧）。
+ *   兜底定时器本身 unref，不吊住循环；真遇到别的句柄把循环挂住，5 秒后从定时器回调里退（换了一个
+ *   tick，不会踩上面那个时序）。
+ */
+function finish(code) {
+  process.exitCode = code;
+  const watchdog = setTimeout(() => process.exit(code), 5000);
+  if (watchdog && typeof watchdog.unref === 'function') watchdog.unref();
+}
