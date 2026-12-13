@@ -420,7 +420,13 @@ function runProbe(opts) {
     check('迁移：重跑后数据不变', rec2 && rec2.data.accounts[0].password === 'SecretPlain1', rec2 && rec2.data);
     const rawDb2 = fs.readFileSync(path.join(v7dir, 'data.db'));
     check('迁移：重跑后仍然没有明文', rawDb2.indexOf(Buffer.from('SecretPlain1')) === -1, 'plaintext in db!');
+    /*
+     * v0.95.0：这里不能直接 close 就走 —— 下面第 4 节还要用同一个 store。
+     * 文件型驱动（默认 better）close 会真的释放句柄、db 变 null，后面 pin:set 一调就炸。
+     * 幂等性已经验完（两次 init + 数据不变），所以重新 init 回主数据目录继续用。
+     */
     storeMod.close();
+    await storeMod.init(tmp);
   }
 
   /* ============================================================
@@ -917,7 +923,17 @@ check('结构：ipc-guard 是唯一注册入口（router 由它构造）',
   }
 
   /* ---------------- 汇总 ---------------- */
+  /* v0.95.0：先关库再删临时目录（文件型驱动不关句柄，Windows 会拒绝删除） */
+try {
+  require(path.join(proj, 'electron', 'store.js')).close();
+} catch (e) {
+  /* 已经关过 */
+}
+try {
   fs.rmSync(tmp, { recursive: true, force: true });
+} catch (e) {
+  console.warn('临时目录没删干净（不影响结果）');
+}
   const failed = results.filter((r) => !r.ok);
   console.log('\n===== 后端安全测试（第 2 波） =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

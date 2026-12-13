@@ -213,7 +213,8 @@ const booted = await callChannel('settings:get', undefined);
     'same fn'
   );
 
-  fs.rmSync(tmp, { recursive: true, force: true });
+  /* v0.95.0：这个套件自己管 store 生命周期，这里只容忍删不掉（临时目录留着无妨） */
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { console.warn('临时目录没删干净（不影响结果）'); }
 
   const failed = results.filter((r) => !r.ok);
   console.log('===== 启动回归测试 =====');

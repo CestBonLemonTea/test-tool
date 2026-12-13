@@ -500,7 +500,9 @@ async function domainChecks() {
   guardLayerChecks();
   await domainChecks();
 
-  fs.rmSync(tmp, { recursive: true, force: true });
+  /* v0.95.0：先关库再删目录（better 是文件型驱动，句柄不关 Windows 会拒绝删） */
+  try { require(require('path').join(__dirname, '..', 'electron', 'store.js')).close(); } catch (e) { /* 已关或没开 */ }
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { console.warn('临时目录没删干净（不影响结果）'); }
 
   const failed = results.filter((r) => !r.ok);
   console.log('===== 路径守卫总表测试（v0.51.0） =====');

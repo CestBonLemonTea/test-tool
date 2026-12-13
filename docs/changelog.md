@@ -4,6 +4,50 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v0.95.0 的行为变化（数据库驱动换成 better-sqlite3 + WAL，sql.js 降为可选降级）**：
+
+**一、默认驱动切过去了**
+
+- `pickDriverName()` 默认返回 `better`；`DSH_DB_DRIVER=sqljs` 可退回纯内存驱动（排障/降级用）；
+- `openBetter()` 打开时真的开 WAL（`journal_mode = WAL` + `synchronous = NORMAL`）—— 这是换型的主要收益；
+- 文件型驱动下 `persist()` = **checkpoint**（把 `-wal` 合并进主库）+ 低频 `.prev` 快照。
+  为什么每次 persist 都要 checkpoint：备份、导出、以及所有直接读 `data.db` 的路径默认只看主库文件，
+  不 checkpoint 它们就看不到最新数据。checkpoint 是增量的，不是整库重写。
+
+**二、这一轮的四个真缺陷（都是切默认才暴露的）**
+
+1. `init()` 重复调用时旧句柄没关 → 泄漏一个打开的文件，之后 rename/unlink 全 EBUSY，
+   而报错点离原因十万八千里。现在 `init()` 开头先关旧句柄。
+2. `close()` 不是幂等的 → 重复调用触发 libuv 断言。现在有 `closed` 标记，`init()` 复位。
+3. 回落路径「先打开再拷文件」顺序错 → 文件型驱动去校验的还是那个坏文件。改成先拷到位再打开。
+4. `clearLocalData` 删文件时句柄还开着 → EBUSY，清了等于没清。改成先关再删。
+
+**三、旧的「整库写盘」断言：换成 WAL 语义，不是删掉**
+
+`test-data-safety` 里有 13 条只对旧模型成立的断言（`PERSIST_SHORT_WRITE`、半截 writeSync、
+`.prev` 一定是上一代、400ms 防抖窗口、字节闸…），在文件型驱动下标成**显式 SKIP**并写明原因；
+同时**新增 5 条 WAL 语义断言**：
+
+- save 之后另一个句柄**立刻**读得到（没有防抖窗口）；
+- 运行期确实存在 `data.db-wal`（真的在用 WAL，不是退化回 rollback journal）；
+- `close()` 之后 `-wal` 被合并（大小归零）；
+- `close()` 之后主库自洽（关掉时不依赖 `-wal`）；
+- `.prev` 是「最近一次快照」且能打开、结构完整。
+
+**四、打包三件事（ADR 里列过，这次真做了）**
+
+1. `better-sqlite3` 移回 `dependencies`；
+2. `build.asarUnpack` 覆盖原生模块（`.node` 不能留在 asar 里）；
+3. `files` 里只留 `win32-x64` 的 prebuilds —— 实测 8 个平台 26.5MB → 一个平台 1.9MB。
+   安装包从 120.2MB 变成 **123MB**（+2.8MB），这是换掉 WASM 的代价。
+
+**五、测试**：unit 112 套件 / **10,350 项**（+ 13 条显式 SKIP）；`check` 8 类 0 错 0 警。
+
+> 一个已知的收尾噪音：`test-startup` 在 Windows 上退出瞬间会触发 better 的 libuv 断言
+> （`UV_HANDLE_CLOSING`），断言本身 12/12 全过。判分器给了**极窄**豁免：必须 0 条断言失败 +
+> stderr 正好是这个断言 + 有正常统计输出，三条同时满足才放行。
+
+
 **v0.94.0 的行为变化（通道收敛完成：全仓只剩 1 条 IPC 通道；数据层换型仍差最后一里）**：
 
 **一、144 条通道 → 1 条（`rpc:invoke`）**

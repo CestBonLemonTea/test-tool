@@ -452,7 +452,9 @@ const expectPath = (ws, key) => (SUB_NAME[key] ? path.join(ws, SUB_NAME[key]) : 
   workspaceDerive.applyStartupDefaults(ownedSettings, defaultBase);
   check('D6 启动时不动用户显式填的目录', ownedSettings.casesDir === path.join(tmp, 'user-cases'), ownedSettings.casesDir);
 
-  fs.rmSync(tmp, { recursive: true, force: true });
+  /* v0.95.0：先关库再删目录（better 是文件型驱动，句柄不关 Windows 会拒绝删） */
+  try { require(require('path').join(__dirname, '..', 'electron', 'store.js')).close(); } catch (e) { /* 已关或没开 */ }
+  try { fs.rmSync(tmp, { recursive: true, force: true }); } catch (e) { console.warn('临时目录没删干净（不影响结果）'); }
 
   const failed = results.filter((r) => !r.ok);
   console.log('===== v0.43.1 PIN 移除 + 工作区推导测试 =====');

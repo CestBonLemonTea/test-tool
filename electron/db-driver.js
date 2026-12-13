@@ -54,10 +54,47 @@ async function openSqlJs(bytes) {
   };
 }
 
+/* ---------------- 句柄登记表（防止进程退出时析构顺序出问题） ---------------- */
+/**
+ * 所有打开的 better 句柄。
+ *
+ * 为什么需要：进程退出时如果还有句柄没关，better 的析构会在 libuv 已经收尾之后跑，
+ * Windows 上会直接断言失败（UV_HANDLE_CLOSING），表现为「测试全过但进程崩了」。
+ * 统一登记 + 退出前关掉，就不会踩这个顺序问题。
+ */
+const openHandles = new Set();
+let exitHookBound = false;
+function bindExitHook() {
+  if (exitHookBound) return;
+  exitHookBound = true;
+  process.once('exit', () => {
+    for (const h of [...openHandles]) {
+      try {
+        h.close();
+      } catch (e) {
+        /* 已经关了 */
+      }
+    }
+    openHandles.clear();
+  });
+}
+
 /* ---------------- better-sqlite3 驱动 ---------------- */
 function openBetter(filePath) {
   const Database = require('better-sqlite3');
   const db = new Database(filePath);
+  bindExitHook();
+  openHandles.add(db);
+  /*
+   * v0.95.0：开 WAL —— 这是换型的主要收益（增量写盘、读写不互斥）。
+   * 不开的话默认还是 rollback journal，等于只换了 API 没换存储模型。
+   */
+  try {
+    db.pragma('journal_mode = WAL');
+    db.pragma('synchronous = NORMAL');
+  } catch (e) {
+    console.error('[db-driver] 开 WAL 失败（退回默认日志模式）', e);
+  }
   /** 上一次写影响的行数（sql.js 有 getRowsModified，better 要自己记） */
   let lastChanges = 0;
 
@@ -155,6 +192,8 @@ function openBetter(filePath) {
         db.close();
       } catch (e) {
         /* 已经关过 */
+      } finally {
+        openHandles.delete(db);
       }
     }
   };
@@ -164,10 +203,14 @@ function openBetter(filePath) {
  * 按环境变量选驱动。默认仍是 sql.js —— 换默认要等双驱动测试跑绿之后再单独一步做。
  * @returns {'sqljs'|'better'}
  */
+/**
+ * 选驱动。**默认 better**（v0.95.0 起）：WAL + 增量写盘。
+ * DSH_DB_DRIVER=sqljs 可回到纯内存驱动（排障/降级用）。
+ */
 function pickDriverName(env) {
   const v = String((env || process.env).DSH_DB_DRIVER || '').toLowerCase();
-  if (v === 'better' || v === 'better-sqlite3') return 'better';
-  return 'sqljs';
+  if (v === 'sqljs') return 'sqljs';
+  return 'better';
 }
 
 module.exports = { openSqlJs, openBetter, pickDriverName };

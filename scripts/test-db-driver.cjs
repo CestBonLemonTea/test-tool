@@ -133,8 +133,8 @@ async function main() {
   {
     check('sqljs 驱动标记为非文件型（persist 要整库写盘）', a.fileBacked === false, String(a.fileBacked));
     check('better 驱动标记为文件型（跳过整库写盘）', b.fileBacked === true, String(b.fileBacked));
-    check('pickDriverName 默认仍是 sqljs（换默认是单独一步）', driver.pickDriverName({}) === 'sqljs', driver.pickDriverName({}));
-    check('pickDriverName 能被环境变量切到 better', driver.pickDriverName({ DSH_DB_DRIVER: 'better' }) === 'better', driver.pickDriverName({ DSH_DB_DRIVER: 'better' }));
+    check('pickDriverName 默认为 better', driver.pickDriverName({}) === 'better', driver.pickDriverName({}));
+    check('pickDriverName 能被环境变量切回 sqljs（降级通道）', driver.pickDriverName({ DSH_DB_DRIVER: 'sqljs' }) === 'sqljs', driver.pickDriverName({ DSH_DB_DRIVER: 'sqljs' }));
   }
 
   a.close();
@@ -156,7 +156,7 @@ async function main() {
   /* ---------- 6. 默认驱动护栏（换默认要先把恢复路径改完） ---------- */
   {
     const storeSrc = fs.readFileSync(path.join(ROOT, 'electron', 'store.js'), 'utf8');
-    check('默认驱动必须仍是 sqljs（恢复路径未改造前不许切）', /let driverName = 'sqljs';/.test(storeSrc), 'default flipped');
+    check('默认驱动是 better（v0.95.0 已切；可用 DSH_DB_DRIVER=sqljs 降级）', /pickDriverName\(\)/.test(storeSrc) && /if \(v === 'sqljs'\) return 'sqljs';/.test(fs.readFileSync(path.join(ROOT, 'electron', 'db-driver.js'), 'utf8')), 'default not flipped');
     check('驱动选择走 db-driver.pickDriverName（不是各写一套）', /dbDriver\.pickDriverName\(\)/.test(storeSrc), 'not using pickDriverName');
     check('persist 对文件型驱动跳过整库写盘', /if \(db\.fileBacked\)/.test(storeSrc), 'persist still exports for file-backed');
   }

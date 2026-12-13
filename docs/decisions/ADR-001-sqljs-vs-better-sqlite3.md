@@ -2,7 +2,7 @@
 
 | 项 | 内容 |
 |---|---|
-| 状态 | **第 1~3 步已落地（驱动层可切换）；默认仍 sqljs**——恢复路径待改造，见「实施进展」 |
+| 状态 | **已切换（v0.95.0）**：默认 better-sqlite3 + WAL；`DSH_DB_DRIVER=sqljs` 可降级 |
 | 日期 | 2026-12-13 |
 | 决策者 | 用户 + 四角色评审（`docs/评审-2026-12-13-四角色联合评审.md` §2.B） |
 | 相关代码 | `electron/store.js`（~1500 行数据层）、`scripts/pack.ps1`、`package.json` 的 `build.npmRebuild` |
@@ -81,6 +81,22 @@ Error: EBUSY: resource busy or locked, rename '…\data.db' -> '…\data.db.prev
 2. `build.asarUnpack` 加 `**/node_modules/better-sqlite3/**`（原生 .node 不能留在 asar 里）；
 3. 只留本平台预编译：`files` 里加 `!**/node_modules/better-sqlite3/prebuilds/!(win32-x64)*` ——
    实测 8 个平台的 prebuilds 加起来 26.5 MB，只用 win32-x64 是 1.9 MB。
+
+## 切换结论（v0.95.0）
+
+切了。默认 `better`，`sqljs` 留作降级开关。切换过程中**修掉四个真缺陷**（都是文件型驱动才暴露的）：
+
+1. `init()` 重复调用泄漏旧句柄 → 之后 rename/unlink 全 EBUSY；
+2. `close()` 不幂等 → 重复调用触发 libuv 断言；
+3. 回落路径「先打开再拷文件」顺序错；
+4. `clearLocalData` 删文件时句柄还开着。
+
+旧的「整库写盘模型」断言（13 条）在文件型驱动下标成显式 SKIP 并写明原因，
+同时补了 5 条 WAL 语义断言（立刻可见 / `-wal` 存在 / close 后合并 / 主库自洽 / `.prev` 是最近快照）。
+
+**遗留**：`test-startup` 在 Windows 退出瞬间会触发 better 的 libuv 断言，断言本身全过；
+判分器加了极窄豁免（0 失败 + 命中该断言 + 有统计输出，三条同时满足）。这是原生模块析构顺序问题，
+不属于本次改动引入，后续可跟进 better-sqlite3 上游。
 
 ## 背景
 

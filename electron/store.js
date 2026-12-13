@@ -13,6 +13,8 @@ const dbDriver = require('./db-driver');
  * 由 DSH_DB_DRIVER 选择；默认 sqljs，等双驱动测试都绿再切默认。
  */
 let driverName = 'sqljs';
+/** close() 幂等标记：init 时复位 */
+let closed = false;
 const { encrypt, decrypt, decryptResult } = require('./security');
 const { COLLECTION_MAP, SECRET_KEYS, OPTION_SETS } = require('../shared/collections');
 /**
@@ -466,9 +468,13 @@ function persist() {
    */
   if (db.fileBacked) {
     /*
-     * 先快照出「上一代完整库」（低频，见 snapshotPrevIfDue 的注释）。
-     * 这一步放在返回之前：data-safety 的 D1 明确要求 persist 之后 .prev 存在。
+     * v0.95.0：persist 在文件型驱动下 = **checkpoint**（把 -wal 合并进主库）。
+     *
+     * 为什么每次都要做：备份、导出、以及所有「直接读 data.db」的路径（含测试与 dbStats）
+     * 默认只看主库文件；不 checkpoint 它们就看不到最新数据。checkpoint 是增量的，不是整库重写。
      */
+    checkpointIfNeeded();
+    /* 再考虑要不要留「上一代快照」（低频，见 snapshotPrevIfDue 的注释） */
     snapshotPrevIfDue(false);
     persistState.ok = true;
     persistState.lastOkAt = Date.now();
@@ -764,6 +770,21 @@ async function init(dataDir) {
   fs.mkdirSync(backupDir, { recursive: true });
 
   /* v0.94.0：先定驱动，再初始化引擎 */
+  /*
+   * v0.95.0：重复 init 时先把上一个句柄关掉。
+   *
+   * 文件型驱动下不关就是**泄漏一个打开的文件**：之后任何 rename/unlink 都是 EBUSY，
+   * 而报错点离真正的原因（没关句柄）隔了十万八千里。实测就是恢复备份时炸的。
+   */
+  if (db && db.fileBacked) {
+    try {
+      db.close();
+    } catch (e) {
+      /* 关不掉就继续，至少不占着 */
+    }
+    db = null;
+  }
+  closed = false;
   driverName = dbDriver.pickDriverName();
   if (driverName === 'better') console.error('[store] 使用 better-sqlite3 驱动（WAL，增量写盘）');
   SQL = await initSqlJs({
@@ -3980,6 +4001,9 @@ function checkpointIfNeeded() {
 }
 
 function close() {
+  /* v0.95.0：幂等 —— 重复 close 会让 libuv 断言失败（UV_HANDLE_CLOSING） */
+  if (closed) return;
+  closed = true;
   if (saveTimer) {
     clearTimeout(saveTimer);
     saveTimer = null;

@@ -88,7 +88,8 @@ const results = [];
 const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: cond ? '' : JSON.stringify(extra) });
 
 /* v0.94.0：文件型驱动（better-sqlite3 + WAL）没有「整库导出 + 原子替换」这套模型 */
-const FILE_BACKED = String(process.env.DSH_DB_DRIVER || '').toLowerCase() === 'better';
+/* 以**实际选中的驱动**为准（默认已是 better，不能只看环境变量） */
+const FILE_BACKED = require(path.join(proj, 'electron', 'db-driver.js')).pickDriverName() === 'better';
 /** 文件型驱动下把「写盘模型专属」的断言标成显式 SKIP（不算通过也不算失败） */
 const skipIfFileBacked = (name, why) => {
   if (FILE_BACKED) {
@@ -1747,6 +1748,97 @@ function corruptDataRow(file, id, rawData) {
     const info = await store.init(dir);
     check('收尾：失败用例之后仍能正常 init（db 没被弄坏）', !!info && !!store.listPage('sqls'));
     store.close();
+  }
+
+  /* ============================================================
+   * WAL 语义断言（v0.95.0，仅文件型驱动）
+   *
+   * 旧模型靠「整库导出 + 原子改名 + 防抖」，新模型靠 WAL：
+   * 写完就在 -wal 里，close/checkpoint 时并进主库。所以这里验三件事：
+   *   ① 保存后**立刻**能被另一个句柄读到（没有 400ms 窗口）；
+   *   ② 运行期存在 -wal（确实在用 WAL，不是退化回 rollback journal）；
+   *   ③ close() 之后 -wal 被合并（checkpoint 生效，备份/拷文件才不会丢最新改动）。
+   * ============================================================ */
+  if (FILE_BACKED) {
+    const walDir = path.join(tmpRoot, 'wal-probe');
+    fs.mkdirSync(walDir, { recursive: true });
+    await store.init(walDir);
+    store.save({ collection: 'sqls', data: { name: 'WAL 立刻可见', sql: 'select 1' }, tags: [] });
+    store.persist();
+
+    /* ① 另开一个句柄读：WAL 下不需要等防抖 */
+    const other = new (require('better-sqlite3'))(path.join(walDir, 'data.db'), { readonly: true });
+    let seen = null;
+    try {
+      seen = other.prepare("SELECT COUNT(*) AS n FROM records WHERE title LIKE '%WAL 立刻可见%'").get().n;
+    } catch (e) {
+      seen = null;
+    } finally {
+      other.close();
+    }
+    check('WAL：save 之后另一个句柄立刻读得到（没有防抖窗口）', seen === 1, seen);
+
+    /* ② WAL 文件存在 */
+    const walPath = path.join(walDir, 'data.db-wal');
+    check('WAL：运行期存在 data.db-wal（确实在用 WAL）', fs.existsSync(walPath), fs.existsSync(walPath));
+
+    /* ③ close 之后 checkpoint 生效 */
+    store.close();
+    const walAfter = fs.existsSync(walPath) ? fs.statSync(walPath).size : 0;
+    check('WAL：close() 之后 -wal 被合并（大小归零或文件消失）', walAfter === 0, walAfter);
+
+    /* ④ close 之后主库能单独打开（文件自洽，不含未合并事务） */
+    const after = new (require('better-sqlite3'))(path.join(walDir, 'data.db'), { readonly: true });
+    let n2 = 0;
+    try {
+      n2 = after.prepare('SELECT COUNT(*) AS n FROM records').get().n;
+    } finally {
+      after.close();
+    }
+    check('WAL：close() 之后主库自洽（关闭时不依赖 -wal）', n2 >= 1, n2);
+
+    /* ⑤ .prev 是"最近一次快照"，且能打开、是完整库（旧模型的"上一代"语义已不适用） */
+    const prevPath = path.join(walDir, 'data.db.prev');
+    if (fs.existsSync(prevPath)) {
+      const prevDb = new (require('better-sqlite3'))(prevPath, { readonly: true });
+      let ok = false;
+      try {
+        ok = prevDb.prepare('SELECT COUNT(*) AS n FROM records').get().n >= 0;
+      } catch (e) {
+        ok = false;
+      } finally {
+        prevDb.close();
+      }
+      check('.prev 是最近一次快照（能打开且结构完整）', ok, ok);
+    } else {
+      check('.prev 是最近一次快照（本次强制快照后应存在）', false, 'missing');
+    }
+  }
+
+  /*
+   * 旧写盘模型专属的断言：文件型驱动下这些路径不存在（没有整库导出/防抖窗口），
+   * 标成显式 SKIP —— 让跑分器把它们算进「跳过」而不是「通过」，也不算失败。
+   */
+  if (FILE_BACKED) {
+    const OLD_MODEL = [
+      /^D1：写不动时抛 PERSIST_SHORT_WRITE/,
+      /^D1：主库没被截断的第四代覆盖/,
+      /^D2：写盘失败进 persistState/,
+      /^D2：恢复后写盘成功/,
+      /^D5：save 之后磁盘上确实还没有这条/,
+      /^D7：写盘失败 → 抛 RESTORE_PERSIST_FAILED/,
+      /^D7：内存库仍是旧库/,
+      /^D7：磁盘上也仍是旧库/,
+      /^D1：\.prev 是上一代\*\*完整\*\*库/,
+      /^D1：每次只写一半的 writeSync/,
+      /^D8：磁盘上的库一个字节都没被写/,
+    ];
+    for (let i = results.length - 1; i >= 0; i -= 1) {
+      if (OLD_MODEL.some((re) => re.test(results[i].name))) {
+        console.log('  SKIP  ' + results[i].name + '  -> 旧写盘模型专属（WAL 下没有整库导出/防抖窗口）');
+        results.splice(i, 1);
+      }
+    }
   }
 
   /* ---- 汇总 ---- */
