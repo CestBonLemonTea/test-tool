@@ -1124,7 +1124,11 @@ export default function ReportPage({ onNavigate }: { onNavigate?: OnNavigate } =
               */}
               {noteInputs.length ? (
                 <AiClusterNotesPanel clusters={noteInputs} reportName={shortDir(dir)} onNotes={setAiNotes} />
-              ) : null}
+              ) : (
+                <div className="ai-cluster-empty-hint">
+                  这份报告没有失败聚类，所以没有可加注脚的地方。拿到失败用例的报告后，这里会出现「让模型加注脚」。
+                </div>
+              )}
             </div>
           ) : null}
 

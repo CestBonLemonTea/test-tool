@@ -5876,6 +5876,19 @@ body {
 .pe-hint-key-grab   { color: var(--warning, #d97706); }
 .pe-hint-key-ai     { color: var(--ai, #7c3aed); }
 
+
+/* v1.0.2：报告页「没有失败聚类」时的一句说明（原来这里什么都没有） */
+.ai-cluster-empty-hint {
+  padding: 10px 12px;
+  margin-top: 8px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px dashed var(--border, #e3e6ef);
+  background: var(--bg-soft, #f7f8fb);
+  color: var(--text-3, #9aa0ad);
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.6;
+}
+
 /* ============================================================================
  * 04-antd.css  —— styles.css 的一个片段（不要单独引用，由 scripts/build-styles.cjs 拼接）
  *

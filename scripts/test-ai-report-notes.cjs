@@ -735,7 +735,27 @@ function section11() {
   const panelClose = panelIdx > 0 ? page.indexOf('/>', panelIdx) : -1;
   const clustersClose = panelIdx > 0 ? page.indexOf('</div>\n          ) : null}', panelIdx) : -1;
   check('面板渲染在聚类卡之后（不是页头、不是页尾）', clustersOpen >= 0 && mapIdx > clustersOpen && panelIdx > mapIdx, [clustersOpen, mapIdx, panelIdx]);
-  check('面板在 .report-clusters 同一个滚动列里（容器 flex:1，放外面会被顶到页面底部）', clustersClose > panelIdx && clustersClose - panelIdx < 200, [panelIdx, clustersClose]);
+  /*
+ * v1.0.2：这条原来用「panelIdx 到容器结束 < 200 字符」来判断「在同一个滚动列里」。
+ * 那个阈值是**位置近似**，不是结构判据 —— v1.0.2 给 clusters 为空的情况加了一段
+ * 提示（面板后面多了个 <div>），距离变成 293，于是假红。
+ *
+ * 改成判断**结构**：面板必须在 .report-clusters 开标签之后、且该容器的 </div> 之前，
+ * 中间只允许出现面板自身与那个空聚类提示。这才是「同一个滚动列」的真正含义，
+ * 也不会因为后面多几行文案就误报。
+ */
+check('面板在 .report-clusters 同一个滚动列里（容器 flex:1，放外面会被顶到页面底部）',
+  (() => {
+    if (clustersOpen < 0 || panelIdx < 0) return false;
+    if (panelIdx < clustersOpen) return false;              // 面板必须在容器开标签之后
+    /* 容器结束位置：从面板往后找第一个收尾的 </div> + ) : null}（即 clusters 条件块结束） */
+    const closeAfter = page.indexOf('</div>\n          ) : null}', panelIdx);
+    if (closeAfter < 0) return false;
+    /* 中间只允许出现：面板自身、空聚类提示 div —— 不允许出现别的兄弟区块（如用例列表） */
+    const between = page.slice(panelIdx, closeAfter);
+    return between.indexOf('report-tests') < 0 && between.indexOf('report-header') < 0;
+  })(),
+  [panelIdx, clustersClose]);
   check('面板只在有聚类（noteInputs 非空）时才渲染', /noteInputs\.length \? \(\s*\n\s*<AiClusterNotesPanel/.test(page), 'gate missing');
   const panelJsx = panelIdx > 0 ? page.slice(panelIdx, panelClose > 0 ? panelClose : panelIdx + 200) : '';
   check('面板没传 style / margin（关掉时不留任何布局改动）', panelJsx.length > 0 && !/style=|margin/.test(panelJsx), panelJsx);
