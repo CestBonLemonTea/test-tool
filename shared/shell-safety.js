@@ -48,8 +48,11 @@ const UNSAFE_PATH_RE = /[\0-\x1f"&|<>^%!`*?\r\n]/;
  * 校验 Maven 测试类名。
  * 空串是合法状态（= 跑全部用例），跟老行为一致。
  *
+ * 为什么 value 是可选的：调用方一律先判 `if (!r.ok) return { error: r.message }`，
+ * 那之后才读 value；写成必填会逼着每个调用方再补一次假值。
+ *
  * @param {unknown} value
- * @returns {{ok: true, value: string} | {ok: false, code: string, message: string}}
+ * @returns {{ok: true, value: string, code?: string, message?: string} | {ok: false, code: string, message: string, value?: string}}
  */
 function assertTestClass(value) {
   const v = String(value === undefined || value === null ? '' : value).trim();
@@ -72,7 +75,7 @@ function assertTestClass(value) {
  *
  * @param {unknown} value
  * @param {string} label 提示语里的字段中文名，例如「项目目录」
- * @returns {{ok: true, value: string} | {ok: false, code: string, message: string}}
+ * @returns {{ok: true, value: string, code?: string, message?: string} | {ok: false, code: string, message: string, value?: string}}
  */
 function assertCommandPath(value, label) {
   const tag = label || '路径';
@@ -91,7 +94,11 @@ function assertCommandPath(value, label) {
   return { ok: true, value: v };
 }
 
-/** cmd.exe 的绝对路径（拿不到就用 PATH 里的 cmd.exe） */
+/**
+ * cmd.exe 的绝对路径（拿不到就用 PATH 里的 cmd.exe）。
+ *
+ * @returns {string}
+ */
 function comspec() {
   try {
     if (typeof process !== 'undefined' && process.env && process.env.comspec) return process.env.comspec;

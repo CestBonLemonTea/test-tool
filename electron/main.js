@@ -15,6 +15,24 @@ const settingsSchema = require('../shared/settings-schema');
 // 这一版只换加载方式，产物仍是单个 IIFE，功能零变化。
 const appProtocol = require('./app-protocol');
 
+/**
+ * 本文件（以及 ipc-misc 的 update:install）会在 app 上挂一个自定义标记。
+ *
+ * `isQuitting` **不是** Electron 的 API，是我们自己的约定：托盘菜单「退出」和
+ * 「装完更新主动退出」都会先把它置 true，好让 `createWindow` 里那条
+ * `win.on('close')` 认出「这次是真要退」，从而不把窗口缩到托盘。
+ *
+ * 为什么不给整个 app 标 any（ipc-deps.js 里那么做是因为那边是裸透传）：
+ * 这里 app 的方法（getPath / quit / on…）都用得上，标 any 等于把
+ * 「你把 app.getPathh 拼错了」这种错也一并放过。所以只把多出来的那一个字段
+ * 声明出来，其余仍走 Electron 自己的类型。
+ *
+ * @typedef {import('electron').App & {isQuitting?: boolean}} AppWithQuitFlag
+ */
+
+/** @type {AppWithQuitFlag} */
+const appWithFlag = app;
+
 /** 回退开关：万一 app:// 在某个环境白屏，用 TT_LEGACY_FILE_PROTOCOL=1 先跑起来 */
 const USE_APP_PROTOCOL = String(process.env.TT_LEGACY_FILE_PROTOCOL || '') !== '1';
 
@@ -149,6 +167,17 @@ if (!app.requestSingleInstanceLock()) {
   }
   logStartup('single instance lock failed, quit without initializing');
   app.quit();
+  /*
+   * v0.100.0：这里的顶层 `return` 是**故意的**（CommonJS 模块顶层 return 合法，
+   * 等价于"本模块到此为止"，初始化链一步都不走）。
+   * Node 实测确认：只执行到 app.quit()，后面的 whenReady / store.init 都不跑。
+   *
+   * tsc 在 allowJs 下按 ESM 语义判，报 TS1108「return outside function」—— 是误报。
+   * 改结构不行：后面有大量模块级声明，包进 IIFE 会改变作用域。
+   * 所以用带理由的 @ts-expect-error；它要求下一行**确实有错**，
+   * 哪天 tsc 不报了，这条注解本身会变红提醒我们删掉。
+   */
+  // @ts-expect-error CommonJS 顶层 return 合法，tsc 按 ESM 判属误报（见上）
   return;
 }
 
@@ -218,6 +247,13 @@ function saveSettings() {
 
 function assertUnlocked() {
   if (locked) {
+    /**
+     * LOCKED 这个 code 是和 ipc-guard / rpc.js 约定的：IPC 层看到它就不再包装，
+     * 原样抛回渲染层（域模块据此提示「请先解锁」而不是「未知错误」）。
+     * TS 的 Error 上没有 code，所以这里显式声明一次。
+     *
+     * @type {Error & {code?: string}}
+     */
     const err = new Error('已锁定，请先解锁');
     err.code = 'LOCKED';
     throw err;
@@ -388,7 +424,7 @@ function createWindow() {
   win.on('close', (e) => {
     const action = settings.closeAction === 'quit' ? 'quit' : 'tray';
     if (action === 'quit') return; // 走默认关闭流程
-    if (app.isQuitting) return; // 托盘菜单「退出」时放行
+    if (appWithFlag.isQuitting) return; // 托盘菜单「退出」时放行
     e.preventDefault();
     win.hide();
     logStartup('window hidden to tray');
@@ -442,7 +478,7 @@ function createTray() {
         { label: '显示主窗口', click: () => { if (win) { win.show(); win.focus(); } else createWindow(); } },
         { label: '立即锁定', click: () => { locked = true; if (win) win.webContents.send('app:locked'); } },
         { type: 'separator' },
-        { label: '退出', click: () => { app.isQuitting = true; app.quit(); } }
+        { label: '退出', click: () => { appWithFlag.isQuitting = true; app.quit(); } }
       ])
     );
     tray.on('double-click', () => {
@@ -601,6 +637,15 @@ function registerIpc() {
   /* ---------- v0.93.0：统一分发 + 调用观测 ---------- */
   /* 唯一保留的 IPC 通道：所有方法都从这里进（v0.94.0 收敛） */
   router.route('rpc:invoke', async (event, payload) => router.invoke(event, payload), { ipc: true });
+  /*
+   * 这里不传第三个参数 `{ ipc: true }`：
+   *   route() 的 opts 缺省 = 只登记进 methods 表，**不**注册独立 IPC 通道。
+   *   debug:ipcStats 是纯诊断入口（preload / 渲染层零引用），不需要独立通道，
+   *   需要时经 rpc:invoke 分发即可。
+   *
+   * v0.100.0：rpc.js 的 route() 已补上 `@param {{ ipc?: boolean }} [opts]`，
+   * 所以这里不再需要 @ts-expect-error。
+   */
   router.route('debug:ipcStats', async () => ({ ok: true, stats: router.snapshot() }));
 
   for (const f of fs.readdirSync(dir).filter((x) => x.endsWith('.js')).sort()) {

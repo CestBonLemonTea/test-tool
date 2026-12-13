@@ -34,7 +34,7 @@ const SNOW_DETAIL_MIN_R = 3.2;
 /**
  * 画一片六角雪花。
  *
- * @param {object} ctx canvas 2D 上下文（或任何实现了同名方法的对象）
+ * @param {CanvasRenderingContext2D} ctx canvas 2D 上下文（测试里传记录参数的假对象）
  * @param {number} r 外接半径（px）
  * @param {{ detail?: boolean }} [opts] detail=false 时只画六条臂（小粒子用）
  * @returns {{ arms: number, forks: number }} 臂数与**分叉级数**（给测试数）
@@ -79,7 +79,7 @@ function drawSnowflake(ctx, r, opts) {
  * 为什么不用 ellipse：椭圆拼出来的是「叶片」，两瓣对称、圆头圆尾；
  * 真花瓣是不对称的，尖端是收的、根部有个缺口，这几笔只能靠贝塞尔。
  *
- * @param {object} ctx canvas 2D 上下文
+ * @param {CanvasRenderingContext2D} ctx canvas 2D 上下文
  * @param {number} r 外接半径（px）
  * @param {string} outer 花瓣主色
  * @param {string} inner 脉线 / 内层浅色
@@ -135,6 +135,12 @@ function drawPetal(ctx, r, outer, inner) {
  * 用户看了一眼说「像榴莲」—— 折线画出来是均匀的星星，枫叶的关键恰恰是**不**均匀：
  * 中间一瓣最长、两侧横着张开、下面两小瓣贴着叶柄，瓣与瓣之间是深 V 缺口。
  * 曲率让每个瓣的边缘微微内收，尖角才像叶尖而不是刺。
+ *
+ * 段格式（长度随命令而变，所以是可变长元组）：
+ *   ['M', x, y] / ['L', x, y]  → 两点
+ *   ['Q', cx, cy, x, y]        → 四点（控制点 + 终点）
+ *
+ * @type {Array<[string, number, number] | [string, number, number, number, number]>}
  */
 const MAPLE_HALF = [
   ['M', 0, -1],
@@ -156,7 +162,7 @@ const MAPLE_HALF = [
  * @param {number} r 半径（像素）
  * @param {string} outer 叶面颜色
  * @param {string} inner 叶脉颜色
- * @returns {{ lobes: number, segments: number, points: number }}
+ * @returns {{ lobes: number, segments: number, points: number, width: number, height: number }} 形状统计 + 单位包围盒折算后的实际宽高（测试用它卡长宽比）
  */
 function drawMapleLeaf(ctx, r, outer, inner) {
   const radius = Math.max(0.5, Number(r) || 0);

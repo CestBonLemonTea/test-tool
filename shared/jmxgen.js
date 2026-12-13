@@ -94,7 +94,12 @@ function splitUrl(raw) {
 
 /**
  * 解析接口记录的 body，转成 JMeter 参数对。
- * @param {object} api
+ *
+ * 形状见 generateJmx 上方的 JmxApiRecord：库里存的是 { data: {...} }，
+ * 这里读的是已经摊平的那层（调用方负责摊）。
+ *
+ * @param {{bodyType?: string, body?: string}} api
+ * @returns {Array<{name: string, value: string, useEquals: boolean, isBody?: boolean}>}
  */
 function bodyParams(api) {
   const bodyType = String(api.bodyType || 'none');
@@ -174,10 +179,10 @@ const EXTRA_ELEMENT_SPECS = {
  *   为什么不当成丢弃：用户选了「只给第 3 个接口提取 token」，然后删到 2 个接口，
  *   静默丢掉会让生成的脚本少一个提取器、后面 ${token} 全是字面量，比多挂更危险。
  *
- * @param {Array} natives normalizeNative 的产物
+ * @param {Array<{kind: string, values: import('./jmxElements').ElementValues, summary: string, appliesTo: string}>} natives normalizeNative 的产物
  * @param {number} index 当前采样器序号（0 起）
  * @param {number} total 采样器总数
- * @returns {{list: Array, notes: string[]}}
+ * @returns {{list: Array<{kind: string, values: import('./jmxElements').ElementValues, summary: string, appliesTo: string}>, notes: string[]}}
  */
 function pickNatives(natives, index, total) {
   const list = [];
@@ -229,7 +234,7 @@ function normalizeExtras(list) {
 /**
  * 生成一个 JSR223 元件的 XML（含紧跟的 hashTree）。
  *
- * @param {object} extra normalizeExtras 的产物
+ * @param {{kind: string, tag: string, label: string, code: string, name: string}} extra normalizeExtras 的产物
  * @param {number} depth 缩进层级
  */
 function extraXml(extra, depth) {
@@ -252,11 +257,11 @@ function extraXml(extra, depth) {
 /**
  * 生成 HTTP 采样器的 XML。
  *
- * @param {object} api 接口记录 data
+ * @param {{method?: string, url?: string, name?: string, headers?: string, body?: string, bodyType?: string}} api 接口记录 data
  * @param {number} depth 缩进层级
  * @param {number} rtLimit RT 上限（毫秒，0 = 不生成持续时间断言）
- * @param {Array} [extras] 附加 JSR223 元件（normalizeExtras 的产物，已清洗）
- * @param {Array} [natives] 附加原生元件（本采样器要挂的那部分，已按 appliesTo 过滤）
+ * @param {Array<{kind: string, tag: string, label: string, code: string, name: string}>} [extras] 附加 JSR223 元件（normalizeExtras 的产物，已清洗）
+ * @param {Array<{kind: string, values: import('./jmxElements').ElementValues, summary: string, appliesTo: string}>} [natives] 附加原生元件（本采样器要挂的那部分，已按 appliesTo 过滤）
  * @returns {string}
  */
 function sampleXml(api, depth, rtLimit, extras, natives) {
@@ -361,33 +366,56 @@ function sampleXml(api, depth, rtLimit, extras, natives) {
 /**
  * 生成完整的 jmx。
  *
- * @param {object} opts
- *   - apis        接口记录数组 [{data: {method,url,headers,body,bodyType,name}}]
- *   - name        测试计划名
- *   - threads     线程数
- *   - rampUp      Ramp-Up（秒）
- *   - loops        循环次数
- *   - duration    持续时长（秒，0 = 不用调度器）
- *   - domain      默认域名（空 = 从第一个接口的 URL 取）
- *   - port        默认端口
- *   - onError     出错时（continue / startnextloop / stopthread）
- *   - rtLimit     RT 上限（毫秒，0 = 不生成持续时间断言）
- *   - jmeterVersion  JMeter 版本（从设置里的 jmeterPath 读，默认 5.6.3）
- *   - extraElements  附加 JSR223 代码（可选）：
+ * @typedef {object} JmxApiRecord
+ * @property {{method?: string, url?: string, headers?: string, body?: string, bodyType?: string, name?: string}} [data]
+ *           接口记录的 data（库里存的形状）
+ * @property {string} [method] 兼容：调用方已经摊平的裸字段
+ * @property {string} [url]
+ * @property {string} [headers]
+ * @property {string} [body]
+ * @property {string} [bodyType]
+ * @property {string} [name]
+ */
+
+/**
+ * @typedef {object} JmxCsvOpts
+ * @property {string} fileName
+ * @property {string} [variableNames]
+ * @property {string} [delimiter]
+ * @property {boolean} [recycle]
+ * @property {boolean} [stopThread]
+ * @property {boolean} [ignoreFirstLine]
+ * @property {string} [encoding]
+ */
+
+/**
+ * @typedef {object} JmxOpts
+ * @property {JmxApiRecord[]} [apis]        接口记录数组 [{data: {method,url,headers,body,bodyType,name}}]
+ * @property {string} [name]                测试计划名
+ * @property {string|number} [threads]      线程数
+ * @property {string|number} [rampUp]       Ramp-Up（秒）
+ * @property {string|number} [loops]        循环次数
+ * @property {string|number} [duration]     持续时长（秒，0 = 不用调度器）
+ * @property {string} [domain]              默认域名（空 = 从第一个接口的 URL 取）
+ * @property {string} [port]                默认端口
+ * @property {string} [onError]             出错时（continue / startnextloop / stopthread）
+ * @property {string|number} [rtLimit]      RT 上限（毫秒，0 = 不生成持续时间断言）
+ * @property {string} [jmeterVersion]       JMeter 版本（从设置里的 jmeterPath 读，默认 5.6.3）
+ * @property {Array<{type?: string, code?: string, name?: string}>} [extraElements] 附加 JSR223 代码（可选）：
  *          [{ type: 'assertion' | 'pre' | 'post', code: 'Groovy 代码', name: '来源模板名（可选）' }]
  *          每个采样器下都会插入对应元件（脚本生成页的「附加代码」/ 脚本模板）。
- *   - nativeElements 附加原生元件（可选，推荐用它替代 extraElements 的断言/提取场景）：
+ * @property {Array<object>} [nativeElements] 附加原生元件（可选，推荐用它替代 extraElements 的断言/提取场景）：
  *          [{ kind: 'jsonExtractor' | 'jsonAssert' | 'statusAssert' | 'bodyAssert' | 'rtAssert',
  *             values: { ... }, appliesTo: '' | '0' | '1' ... }]
  *          appliesTo 留空 = 每个采样器都挂；填数字 = 只挂第 N+1 个接口。
  *          参数不合格的元件不会静默丢弃，会进 warnings。
- *   - csv  参数化配置（可选）：
+ * @property {JmxCsvOpts} [csv]  参数化配置（可选）：
  *          { fileName: 'data.csv', variableNames: 'userName,mobile',
  *            delimiter: ',', recycle: true, stopThread: false, encoding: 'UTF-8' }
- *   - csvDir  jmx 将要保存到的目录（可选）。
+ * @property {string} [csvDir]  jmx 将要保存到的目录（可选）。
  *          传了才会把 CVS 的绝对路径改写成相对文件名（JMeter 按脚本目录找 CSV）；
  *          不传（预览时不知道存哪）就原样写绝对路径，并在 warnings 里说明它不可移植。
- *   - syncTimer  集合点（同步定时器，可选）：
+ * @property {{groupSize?: number, timeout?: number}} [syncTimer]  集合点（同步定时器，可选）：
  *          { groupSize: 500, timeout: 0 }  timeout 单位毫秒，0 = 无限等
  * @returns {{ok: boolean, xml?: string, filename?: string, warnings?: string[], message?: string}}
  */

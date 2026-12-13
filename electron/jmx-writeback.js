@@ -146,6 +146,25 @@ const THREAD_VALUE_RULE = {
  * 小工具
  * ------------------------------------------------------------------ */
 
+/**
+ * 统一的失败回执。
+ *
+ * 为什么这里不用 `@returns {{ok:false, ...}}`：JSDoc 里字面量类型 `false` 会被推成
+ * `ok: boolean`，两边的 `{ok:true}` 就再也收窄不到一起，凡是 `return fail(...)`
+ * 的地方全都是「类型不匹配」（原本 25 条错误里 21 条是这个）。
+ * 所以失败回执按「ok + 可选字段」声明，调用方判 `ok` 就够了。
+ *
+ * @typedef {object} WbFail
+ * @property {boolean} ok          恒为 false
+ * @property {string} code
+ * @property {string} message
+ */
+
+/**
+ * @param {string} code
+ * @param {string} message
+ * @returns {WbFail}
+ */
 function fail(code, message) {
   return { ok: false, code, message };
 }
@@ -553,7 +572,9 @@ function describeAllowed() {
 
 /**
  * 校验并规范化入参 edits。
- * @returns {{ok:true, edits:Array}|{ok:false,code:string,message:string}}
+ *
+ * @param {unknown} edits 渲染进程传来的原始 edits（类型完全不可信，逐条校验）
+ * @returns {{ok:boolean, edits?:Array}|WbFail}
  */
 function normalizeEdits(edits) {
   if (!Array.isArray(edits) || edits.length === 0) {
@@ -641,6 +662,10 @@ function normalizeEdits(edits) {
 /**
  * 把 edits 解析成具体的字节替换区间。
  * 任何一条定位失败 → 整单失败（要么全改要么不改）。
+ *
+ * @param {any} doc scanDocument 的返回值（本文件内部的扫描结果，loose 结构）
+ * @param {any[]} edits normalizeEdits 规范化后的条目
+ * @returns {{ok:boolean, replacements?:Array}|WbFail}
  */
 function planReplacements(doc, edits) {
   const replacements = [];
@@ -896,8 +921,7 @@ function writeAtomic(target, newBuf, originalBuf, keep) {
  * @param {string} stamp 详情返回的 stamp
  * @param {Array<{kind:string,index:number,field:string,value:(string|number),name?:string,type?:string}>} edits
  * @param {{keepBackups?:number}} [opts] keepBackups = 设置项 backupKeep（缺省用 KEEP_BACKUPS）
- * @returns {{ok:true,file:string,backup:string,pruned:number,changes:Array,editable:object}
- *          |{ok:false,code:string,message:string}}
+ * @returns {{ok:boolean, file?:string, backup?:string, pruned?:number, changes?:Array, editable?:object}|WbFail}
  */
 function writeback(file, stamp, edits, opts) {
   const keep = clampKeep(opts && opts.keepBackups);
@@ -931,14 +955,16 @@ function writeback(file, stamp, edits, opts) {
   if (buf.length !== stat.size) return fail('STALE', '文件在读取过程中被修改，请刷新详情后重试；本次未写盘');
 
   // 闸 2 + 值校验 + 定位（全部在内存里完成，任何一条失败都不写盘）
-  const normalized = normalizeEdits(edits);
-  if (!normalized.ok) return normalized;
+  const normalized = /** @type {{ok:boolean, edits?:any[]}} */ (normalizeEdits(edits));
+  if (!normalized.ok) return /** @type {WbFail} */ (normalized);
+  /** normalizeEdits 通过后一定有 edits（失败分支已在上面 return 掉了） */
+  const safeEdits = Array.isArray(normalized.edits) ? normalized.edits : [];
 
   let doc;
   let plan;
   try {
     doc = scanDocument(buf);
-    plan = planReplacements(doc, normalized.edits);
+    plan = planReplacements(doc, safeEdits);
   } catch (e) {
     // 结构异常（标签没闭合等）不该把异常抛给 Electron（会被包成看不懂的 remote method error）
     return fail('WRITE_FAILED', '扫描文件结构失败（原文件未改动）：' + errMsg(e));
@@ -959,8 +985,11 @@ function writeback(file, stamp, edits, opts) {
     return fail('WRITE_FAILED', '文件不可写（只读或权限不足）：' + errMsg(e));
   }
 
-  const written = writeAtomic(target, newBuf, buf, keep);
-  if (!written.ok) return written;
+  const written = /** @type {{ok:boolean, backup?:string, pruned?:number}} */ (writeAtomic(target, newBuf, buf, keep));
+  if (written.ok !== true) return /** @type {WbFail} */ (written);
+  /** writeAtomic 成功时一定有 backup / pruned（失败分支已在上面 return 掉了） */
+  const backupPath = typeof written.backup === 'string' ? written.backup : '';
+  const prunedCount = typeof written.pruned === 'number' ? written.pruned : 0;
 
   // 写成功后重新取 stat / 内容，返回新的 editable（前端据此刷新乐观锁）
   let afterStat = stat;
@@ -979,12 +1008,12 @@ function writeback(file, stamp, edits, opts) {
   return {
     ok: true,
     file: target,
-    backup: written.backup,
+    backup: backupPath,
     /**
      * 本次删掉了几份过期备份（0 表示没删，可能本来就不超过保留数，也可能清理失败）。
      * 保留策略见 KEEP_BACKUPS / pruneBackups；清理失败不影响 ok。
      */
-    pruned: written.pruned || 0,
+    pruned: prunedCount || 0,
     changes: plan.replacements.map((r) => r.change),
     editable: buildEditable(afterBuf, afterStat)
   };

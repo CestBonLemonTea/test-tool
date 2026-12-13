@@ -18,6 +18,34 @@ const openapi = require('../openapi');
  */
 let clipboardTimer = null;
 
+/**
+ * openapi.parseOpenApi() 的返回（stats 那层上游只标了 `{stats: object}`）。
+ *
+ * 为什么在本地复述：electron/openapi.js 的 `@returns {{items: object[], stats: object, doc: object}}`
+ * 把 stats 写成了裸 object，于是本文件读 `parsed.stats.dupList` / `parsed.stats.dup` 全报
+ * 「属性不存在 on type 'object'」。上游不归本批次改，所以在调用方补上真实字段
+ * （对应 openapi.js 里 `stats: { total, dup, dupList }` 那个字面量）。
+ *
+ * @typedef {object} OpenApiParseResult
+ * @property {object[]} items
+ * @property {OpenApiStats} stats total / dup / dupList
+ * @property {object} doc
+ */
+
+/**
+ * parseOpenApi 的 stats 实际字段（从 openapi.js 的 `stats: { total, dup, dupList }` 字面量来）。
+ *
+ * @typedef {object} OpenApiStats
+ * @property {number} total
+ * @property {number} dup
+ * @property {object[]} dupList
+ */
+
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const {
     handle,
@@ -129,7 +157,8 @@ function register(deps) {
       } catch (err) {
         return { ok: false, message: 'JSON 解析失败：' + ((err && err.message) || err) };
       }
-      const parsed = openapi.parseOpenApi(doc);
+      /** @type {OpenApiParseResult} */
+      const parsed = /** @type {OpenApiParseResult} */ (/** @type {unknown} */ (openapi.parseOpenApi(doc)));
       /**
        * 文档里声明的服务地址（servers）。
        *

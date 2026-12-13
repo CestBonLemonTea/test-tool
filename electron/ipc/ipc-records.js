@@ -110,6 +110,11 @@ function jsonErrorPosition(err, text) {
   return '：第 ' + line + ' 行第 ' + col + ' 列附近' + (snippet ? '（原文：' + snippet + '）' : '');
 }
 
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const {
     handle,

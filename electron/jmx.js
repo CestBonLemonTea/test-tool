@@ -398,8 +398,46 @@ function parseJsr223(el) {
  * 主解析
  * ------------------------------------------------------------------ */
 
+/**
+ * parseJmx 的返回值形状。
+ *
+ * 为什么要把这份形状写出来：buildDetail / checkJmx 都拿它当入参，之前只标成 `object`，
+ * 一路 `Property 'x' does not exist on type 'object'`。下面的成员就是 out 对象里实际有的那些，
+ * 元素类型用 loose object —— 各 parseXxx 返回的字段各不相同，收敛成联合太脆，
+ * 真正要守住的是「有这个桶、桶里是这个形状的条目」。
+ *
+ * @typedef {object} ParsedJmx
+ * @property {string} file
+ * @property {string} fullPath
+ * @property {string} jmeterVersion
+ * @property {string} xmlVersion
+ * @property {string} testPlanName
+ * @property {any[]} threadGroups   parseThreadGroup 的结果（含 setUp / tearDown）
+ * @property {any[]} samplers       parseHttpSampler 的结果（带 assertions/pre/post/timers 桶）
+ * @property {any[]} defaults
+ * @property {any[]} headers
+ * @property {any[]} variables
+ * @property {any[]} csvs
+ * @property {any[]} responseAssertions
+ * @property {any[]} durationAssertions
+ * @property {{pre:any[], post:any[], assert:any[]}} beanShell
+ * @property {any[]} components     断言 / 前后置 / 定时器 / 配置元件的统一清单
+ * @property {any[]} jsonExtractors
+ * @property {any[]} syncTimers
+ * @property {any[]} listeners
+ * @property {any[]} loops
+ * @property {string[]} placeholders `${XXX}` 变量名（已去重）
+ * @property {string} parseError    非空 = 这份文件没解析成功
+ */
+
+/**
+ * @param {string|Buffer} raw 文件原文
+ * @param {string} filePath
+ * @returns {ParsedJmx}
+ */
 function parseJmx(raw, filePath) {
   const text = String(raw || '');
+  /** @type {ParsedJmx} */
   const out = {
     file: path.basename(filePath || ''),
     fullPath: filePath || '',
@@ -756,7 +794,7 @@ function toNum(v) {
  *   断言/前后置平铺在文件级）。详情页关心的是「这个采样器上挂了什么」，
  *   所以这里做一层收敛：数字转 number、断言按采样器归位、给出 summary。
  *
- * @param {object} parsed parseJmx 的返回值
+ * @param {ParsedJmx} parsed parseJmx 的返回值
  * @param {{size?: number, mtimeMs?: number}} stat 文件信息
  */
 function buildDetail(parsed, stat) {

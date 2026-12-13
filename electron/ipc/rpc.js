@@ -70,6 +70,8 @@ function createRouter(deps) {
    * 注册一个方法 = 注册同名老通道 + 记进表。
    * @param {string} channel 形如 'records:list'
    * @param {Function} fn handler
+   * @param {{ ipc?: boolean }} [opts] 缺省 = 只登记进 methods 表、**不**注册独立 IPC 通道；
+   *   传 `{ ipc: true }` 才注册（v0.94.0 收敛后只有 rpc:invoke 走这条）
    */
   function route(channel, fn, opts) {
     if (!channel || typeof fn !== 'function') throw new Error('route(channel, fn) 参数不合法：' + String(channel));

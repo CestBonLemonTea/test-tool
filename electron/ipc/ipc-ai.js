@@ -80,6 +80,31 @@ function hitsLine(hits) {
   return list.length ? '已脱敏 ' + list.length + ' 处' : '未发现需要脱敏的内容';
 }
 
+/**
+ * forDigest 的返回值，`data` 收窄成「任意字段」。
+ *
+ * 为什么在本地再声明一次：shared/shareForModel.js 的 @returns 写的是 `{data:object}`，
+ * 于是 `share.data.samples` / `keyShare.data.key` 一律报「属性不存在」。
+ * 那个文件不归本批次改，所以在调用方把 data 放宽成索引访问 —— 语义上也确实如此：
+ * data 的内容完全由传进去的 `fields` 白名单决定，调用点才知道有什么字段。
+ *
+ * @typedef {object} DigestShare
+ * @property {{[k: string]: any}} data 只含白名单里挑出来的字段，再脱敏
+ * @property {Array<{path: string, kind: string}>} hits
+ * @property {boolean} blocked
+ * @property {string[]} warnings
+ */
+
+/**
+ * 把 forDigest 的 `{data:object}` 返回值窄化成 {@link DigestShare}。
+ *
+ * @param {{data: object, hits: Array<{path: string, kind: string}>, blocked: boolean, warnings: string[]}} share
+ * @returns {DigestShare}
+ */
+function asDigestShare(share) {
+  return /** @type {DigestShare} */ (/** @type {unknown} */ (share));
+}
+
 const CONFIG_KEY = 'aiConfig';
 const SECRET_KEY = 'aiKey';
 
@@ -103,6 +128,11 @@ const LOG_MAX_LOCATOR = 20;
 const CLUSTER_SAMPLE_KEEP = 5;
 const CLUSTER_SAMPLE_MAX_CHARS = 300;
 
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const { handle, store, assertUnlocked } = deps;
 
@@ -983,7 +1013,7 @@ function register(deps) {
        * 「connect to host-1:443 timed out」这种），所以它单独过一次 forDigest ——
        * 白名单字段是 count / errorRate / samples，key 不该被白名单顺带跳过。
        */
-      const keyShare = forDigest({ key: keyRaw }, ['key']);
+      const keyShare = asDigestShare(forDigest({ key: keyRaw }, ['key']));
       warnings.push(...(Array.isArray(keyShare.warnings) ? keyShare.warnings : []));
       if (keyShare.blocked) {
         return stop('blocked', '这批失败样本被外发策略拦住了，一个字都没发出去：报告内容里出现了标为「不外发」的记录');
@@ -1017,11 +1047,13 @@ function register(deps) {
       }
 
       /* 白名单：只有这三个字段有资格出去（key 已在上面单独脱敏） */
-      const share = forDigest({ count: isFinite(count) ? count : undefined, errorRate: hasRate ? errorRateRaw : undefined, samples }, [
-        'count',
-        'errorRate',
-        'samples'
-      ]);
+      const share = asDigestShare(
+        forDigest({ count: isFinite(count) ? count : undefined, errorRate: hasRate ? errorRateRaw : undefined, samples }, [
+          'count',
+          'errorRate',
+          'samples'
+        ])
+      );
       warnings.push(...(Array.isArray(share.warnings) ? share.warnings : []));
       if (share.blocked) {
         return stop('blocked', '这批失败样本被外发策略拦住了，一个字都没发出去：报告内容里出现了标为「不外发」的记录');
@@ -1274,6 +1306,10 @@ function pickResponse(data) {
 
   const EXAMPLE_KEYS = ['respExample', 'responseBody', 'respBody', 'responseSample', 'respSample', 'response'];
   let body = '';
+  // source 的取值只有这三种，和下面 @returns 里的声明一致。
+  // 用注解固定住：初始值 '' 会被推成字面量类型，再赋 'example' 就报 TS2322
+  // （checkJs 下 let 初始化收窄的常见坑，运行期无差别）。
+  /** @type {'example'|'schema'|''} */
   let source = '';
   for (const key of EXAMPLE_KEYS) {
     // `response` 是个对象时不当正文（里面还混着 status / headers），交给下面的 box 分支拆开取

@@ -34,6 +34,13 @@ const { isInsideRoot } = require('./scan-rules');
  * 所以一律由调用方传进来，**不在本模块里缓存**。
  */
 function publicSettings(settings) {
+  /**
+   * hasPin 是**本模块派生的业务字段**（settings.pin 的布尔投影），不在 settings-schema
+   * 的键清单里，所以 publicSettingsOf 的返回类型（`object`，只保证是 SETTINGS 的键）
+   * 上没有它。这里如实声明成本模块要写回的形状，而不是把 publicSettingsOf 改成 any。
+   *
+   * @type {Record<string, any>}
+   */
   const out = settingsSchema.publicSettingsOf(settings);
   out.hasPin = !!settings.pin;
   return out;
@@ -227,6 +234,10 @@ function resolveJmeterLauncher(bat, settings) {
  * 为什么单独一段：spawn 的 ENOENT / EACCES **不会同步抛出**，
  * 只会异步 emit('error')。老实现用 try/catch 接它，那两个分支是永远走不到的死代码 ——
  * 启动失败会被报成「启动成功」，用户看着空桌面等 JMeter。
+ *
+ * @param {any} err spawn / 子进程给出来的错误（形状不可控，读 code / message）
+ * @param {string} bat 真正执行的启动脚本
+ * @returns {{ok: false, code: string, message: string}}
  */
 function spawnFailResult(err, bat) {
   const code = (err && err.code) || '';
@@ -946,7 +957,16 @@ function checkExecSetting(key, value) {
 
   // 会被 cmd.exe 解释的字符（& | % ! " …）：和 jmx 脚本路径共用同一套判定
   const cmd = assertCommandPath(raw, rule.label);
-  if (!cmd.ok) return cmd;
+  /*
+   * 这里必须把失败分支**窄成**本函数的约定形状再返回。
+   *
+   * 原因：assertCommandPath 的返回类型两个分支都带可选 code/message
+   * （成功分支是 `{ok:true, value, code?, message?}`），直接 `return cmd` 会让
+   * 本函数的实际推断类型比 @returns 声明的更宽；调用方 `if (!res.ok)` 之后
+   * 仍然可能落到「没有 message 的成功分支」上，于是 res.message 报 TS2339。
+   * 按值重建一个对象，行为完全一致（这三个键就是失败分支的全部内容）。
+   */
+  if (!cmd.ok) return { ok: false, code: cmd.code, message: cmd.message };
   const target = cmd.value;
 
   let st = null;
@@ -1000,9 +1020,18 @@ function recheckExecSettings(settings) {
       settings[key] = res.value;
       continue;
     }
-    console.warn('[settings] 恢复的设置项 ' + key + ' 不合规，已清空：' + res.message);
-    settings[key] = '';
-    cleared.push(key);
+    /*
+     * 走到这里的 res 一定是失败分支（`{ok:false, code, message}`）。
+     *
+     * 用 `res.ok === false` 而不是裸 `res.message`：本仓的 JSDoc 联合
+     * `{ok:true,...} | {ok:false,...}` 在 `if (res.ok) {...continue}` 之后
+     * tsc 仍收窄不了（实测），显式比较字面量就能判出来。运行时两者完全等价。
+     */
+    if (res.ok === false) {
+      console.warn('[settings] 恢复的设置项 ' + key + ' 不合规，已清空：' + res.message);
+      settings[key] = '';
+      cleared.push(key);
+    }
   }
   return cleared;
 }

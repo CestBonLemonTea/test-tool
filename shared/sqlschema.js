@@ -144,7 +144,11 @@ function extractTableName(sql) {
 
 /**
  * 解析一条字段定义。
- * @returns {{name: string, sqlType: string, javaType: string, pyType: string, comment: string, nullable: boolean} | null}
+ *
+ * `camel` 是给 POJO / dataclass 用的驼峰名（codegen 的 model 目标读它）；
+ * 原来漏在类型里，tsc 就按返回值里那个多余字段报错。
+ *
+ * @returns {{name: string, sqlType: string, javaType: string, pyType: string, comment: string, nullable: boolean, camel: string} | null}
  */
 function parseColumn(line) {
   if (!line || SKIP_RE.test(line)) return null;

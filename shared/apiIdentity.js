@@ -115,7 +115,7 @@ function methodOf(raw) {
  * 取一条记录的「天然身份」。
  *
  * @param {string} collection 集合 key（'apis' / 'pages' / ...）
- * @param {object} data       记录的字段对象
+ * @param {{method?: string, url?: string}} [data] 记录的字段对象（只看方法和地址）
  * @returns {string} 形如 `POST /api/order`；该集合/该记录没有身份时返回空串
  */
 function apiIdentityOf(collection, data) {

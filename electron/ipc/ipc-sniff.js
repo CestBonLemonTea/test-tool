@@ -59,6 +59,39 @@ const liveSessions = [];
 const URL_REJECT = '只支持 http:// 或 https:// 开头的链接';
 
 /**
+ * 抓包会话对象（本域真正用到的方法）。
+ *
+ * 为什么要在本地声明：`createSession` 在 electron/sniffer/browser-session.js 里的
+ * `@returns` 只写了 `{object}`，于是 `sniffer.status()` 之类的调用全部被报
+ * 「属性不存在 on type 'object'」。那个文件不归本批次改，所以在**调用方**就地补形状：
+ * 只标本域用到的 8 个方法，参数/返回一律 any（本域只是转发给渲染层，不消费内部字段）。
+ *
+ * @typedef {object} SniffSession
+ * @property {() => any} status
+ * @property {(opts: any) => any} start
+ * @property {(opts: any) => any} highlight
+ * @property {(opts: any) => any} reopen
+ * @property {() => any} stop
+ * @property {() => any} stopSync
+ * @property {(url: any) => boolean} isHttpUrl
+ * @property {(reason: any) => any} reject
+ */
+
+/**
+ * 把 createSession 的宽泛返回值窄化成 {@link SniffSession}。
+ *
+ * 为什么要绕一手：TypeScript 不允许把 `object` 直接赋给结构化类型（TS2322），
+ * 而这里又不能把上游的 `@returns {object}` 改掉（不在本批次范围）。
+ * 用 `@returns` 在本地函数边界上做一次收口，既没引入 any、也没用 ts-ignore。
+ *
+ * @param {object} session createSession() 的返回值
+ * @returns {SniffSession}
+ */
+function asSniffSession(session) {
+  return /** @type {SniffSession} */ (/** @type {unknown} */ (session));
+}
+
+/**
  * 原生表达式（raw 模式）不支持实时校验（v0.66）。
  *
  * 原因：raw 存的是一整段 Playwright 代码（`page.getByRole(AriaRole.BUTTON, ...)`），
@@ -448,6 +481,11 @@ function normalizeReopenPayload(payload) {
   return { url: asUrl(payload.url), browser: payload.browser };
 }
 
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const { handle, assertUnlocked, dataDir, app, logStartup, getSettings } = deps;
 
@@ -455,10 +493,12 @@ function register(deps) {
    * 一个 IPC 域一个会话（模块级单例，但不放全局）：
    * 浏览器关了再开是同一个会话对象，界面状态不会丢（url/name/mode/selector 都还在）。
    */
-  const sniffer = sessionModule.createSession({
-    dataDir,
-    log: typeof logStartup === 'function' ? (msg) => logStartup('[sniff] ' + msg) : undefined
-  });
+  const sniffer = asSniffSession(
+    sessionModule.createSession({
+      dataDir,
+      log: typeof logStartup === 'function' ? (msg) => logStartup('[sniff] ' + msg) : undefined
+    })
+  );
 
   /**
    * 应用退出要杀干净。

@@ -1567,7 +1567,12 @@ function eachSecretLeaf(obj, secretPath, fn) {
  * 为什么不能只返回 ''：hydrate 的 data 会被表单原样提交回来，
  * 空串一旦写回就是「把密文抹成空」，这就是 P0-1。
  *
- * @returns {{data: object, unreadable: string[]}} unreadable = 解不开的 secret 路径
+ * data 的类型是 `Record<string, any>` 而不是 `object`：记录数据的键名由
+ * collection 决定（api 有 method/url、site 有 host/accounts……27 个集合各不相同），
+ * 没有一个统一的字面量形状可写。写成 `object` 的后果是下游读
+ * `rec.data.method` 一律报「Property 不存在」，所以这里如实表达「键不定、值不定」。
+ *
+ * @returns {{data: Record<string, any>, unreadable: string[]}} unreadable = 解不开的 secret 路径
  */
 function deserializeTracked(collection, data) {
   const out = JSON.parse(JSON.stringify(data || {}));
@@ -3212,8 +3217,30 @@ function mergeTags(tags) {
  * 恢复 = 覆盖当前库，所以必须先给当前库留一份安全备份。
  * ------------------------------------------------------------------ */
 
-/** 带 code 的错误：IPC 层只回 message，我们自己看 code 判断是哪一步挂的 */
+/**
+ * 本模块抛出的「带结构化字段的错误」。
+ *
+ * 为什么单独声明而不是直接用 `Error`：IPC 层只回 message，但我们自己靠
+ * `code` 分辨是哪一步挂的；上限类错误还额外带 field / bytes / limitBytes
+ * 给前端和测试直接读（不用解析中文）。
+ *
+ * `cause` 这里显式写出来：它是 ES2022 才进 Error 的标准字段，而本仓的
+ * lib 是 ES2020（tsconfig 不能改），TS 会报「要不要把 target 升到 es2022」。
+ * 运行时 Node 16+ 一直支持，所以在本仓声明一次即可。
+ *
+ * @typedef {Error & {code?: string, cause?: any, field?: string, bytes?: number, limitBytes?: number}} StoreCodedError
+ */
+
+/**
+ * 带 code 的错误：IPC 层只回 message，我们自己看 code 判断是哪一步挂的
+ *
+ * @param {string} code
+ * @param {string} message
+ * @param {any} [cause]
+ * @returns {StoreCodedError}
+ */
 function errWithCode(code, message, cause) {
+  /** @type {StoreCodedError} */
   const err = new Error(message);
   err.code = code;
   if (cause) err.cause = cause;

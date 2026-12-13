@@ -21,6 +21,16 @@ const IPC_ERR_RE = /^(?:Error invoking remote method '[^']*':\s*)?(?:Error:\s*)?
 function decodeIpcError(err) {
   const raw = String((err && err.message) || err || '');
   const m = IPC_ERR_RE.exec(raw);
+  /**
+   * 这个 Error 是要**跨越 IPC 边界回给渲染层**的统一形状：
+   * 渲染层靠 `err.code` 判断是哪类失败（LOCKED / NO_SUCH_METHOD / …），
+   * 而不是去 match 中文文案 —— 所以 code 必须挂上来。
+   *
+   * TS 的 Error 上没有 code，这里显式声明一次（不是靠 any 糊：
+   * 仍然要求它是 Error，只是多一个可选的字符串字段）。
+   *
+   * @type {Error & {code?: string}}
+   */
   const out = new Error(m ? m[2] || raw : raw);
   // 默认码：主进程没标记时也别让 code 是 undefined（界面好判断）
   out.code = m ? m[1] : (err && err.code) || 'IPC_FAILED';

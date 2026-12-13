@@ -4,6 +4,20 @@ const { safeStorage } = require('electron');
 const crypto = require('crypto');
 const { promisify } = require('util');
 
+/**
+ * scrypt 的 promise 版。
+ *
+ * 为什么这里要显式标注：`promisify` 的类型是「照抄原函数的参数表再去掉 callback」，
+ * 而 node:util 对 `crypto.scrypt` 的声明只写了 3 个参数
+ * （password / salt / keylen），第 4 个 `options` 在 @types/node 里是重载、
+ * promisify 取的是第一个重载 —— 于是 `scrypt(pin, salt, len, SCRYPT_OPTS)`
+ * 被报「Expected 3 arguments, but got 4」。
+ *
+ * **这是标注问题，不是真 bug**：运行时 scrypt 接受第 4 个 options（Node 10+ 就有），
+ * 这里传的 N/r/p/maxmem 一直生效（改这些参数会让同一 PIN 算出不同 hash，能测出来）。
+ *
+ * @type {(password: string, salt: string, keylen: number, options?: {N?: number, r?: number, p?: number, maxmem?: number}) => Promise<Buffer>}
+ */
 const scrypt = promisify(crypto.scrypt);
 
 const PREFIX_ENC = 'enc:';

@@ -219,7 +219,13 @@ function javaClassName(code) {
  * runtime 就用 detectRuntimes() 的返回结构（`{node:{path},python:{path},java:{java,javac}}`），
  * 这样主进程不用再做一层转换。
  *
- * @param {{lang:string, code:string, dir:string, runtime?:object}} input
+ * 运行时字段一律按可选写：detectRuntimes 探测不到时那一段直接不存在，
+ * 所以这里用 `rt.node || {}` 兜底 —— 类型上也必须允许缺。
+ *
+ * @param {{lang?: string, code?: string, dir?: string,
+ *          runtime?: {node?: {ok?: boolean, path?: string, viaElectron?: boolean},
+ *                     python?: {ok?: boolean, path?: string},
+ *                     java?: {java?: string, javac?: string}}}} [input]
  * @returns {{lang:string, files:{name:string,content:string}[], steps:{cmd:string,args:string[],cwd:string,env?:object}[], className:string}}
  * @throws {Error} 语言不支持 / 缺运行时（中文错误，直接给用户看）
  */
@@ -307,7 +313,7 @@ function splitSteps(plan) {
  *   D:\jdk-17\bin\javac.exe → javac
  * 用户要认的是「跑的是哪条命令」，不是一长串安装路径。
  *
- * @param {{cmd:string, args:string[]}} step
+ * @param {{cmd?:string, args?:string[]}} step
  * @returns {string} 形如 `javac Main.java`
  */
 function stepCommandLine(step) {

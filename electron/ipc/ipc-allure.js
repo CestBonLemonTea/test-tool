@@ -145,6 +145,20 @@ function buildEnvSnapshot(settings, env) {
   return out;
 }
 
+/**
+ * 空的统计口径（解析结果里 summary 缺省时用它）。
+ *
+ * 为什么是常量而不是每次写 `|| {}`：`||` 会把 `parsed.summary` 的类型并上 `{}`，
+ * 于是 `sum.failed` 之类的读取全被判定为「属性不存在」。用同一个常量兜底，
+ * 兜底语义（缺省算 0）不变，形状也保得住。
+ */
+const EMPTY_SUMMARY = { total: 0, passed: 0, failed: 0, broken: 0, skipped: 0, duration: 0 };
+
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const { handle, dialog, getWindow, getSettings, store, assertUnlocked, assertPathIn, rememberPicked } = deps;
 
@@ -295,7 +309,14 @@ function register(deps) {
       };
     }
 
-    const sum = parsed.summary || {};
+    /*
+     * 这里原来写的是 `parsed.summary || {}`：`||` 把类型变成了
+     * `{total,passed,failed,broken,skipped,duration} | {}` 的联合，
+     * 于是下面 sum.failed / sum.broken 全报「属性不存在 on type '{}'」。
+     * 改成按 null/undefined 判，既保住原有的兜底语义（解析失败时 summary 缺省），
+     * 类型上也留得住 sum 的具体形状。
+     */
+    const sum = parsed.summary == null ? EMPTY_SUMMARY : parsed.summary;
     // broken 也是「没通过」，和界面上「失败」的统计口径一致
     const summaryFailed = (Number(sum.failed) || 0) + (Number(sum.broken) || 0);
 

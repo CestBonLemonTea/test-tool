@@ -156,6 +156,26 @@ function findFrontendImports() {
  *
  * 判据用「退出码 + 错误行」而不是只看退出码：tsc 有些情况会 exit 0 但打进 stderr。
  */
+/**
+ * 主进程 checkJs 的**错误基线**（v0.100.0）。
+ *
+ * 为什么用基线而不是「必须 0 错」：
+ *   把 `electron/**` 全量纳入 checkJs 之后有 159 个错，分几批清要好几轮。
+ *   门禁不能等清完才开 —— 那期间的错误里会混进**新增**的，没人看得见。
+ *   基线的作用：立刻拦住新增，同时允许逐步减少。
+ *
+ * 规则：
+ *   · 当前 > 基线 → 红（有人加了新的，去修）
+ *   · 当前 = 基线 → 绿
+ *   · 当前 < 基线 → 绿，并提示「可以调低基线了」
+ *   · **基线只许降不许升**；真要调高，在下面写清理由（review 时会被问）
+ *
+ * 调低记录：
+ *   v0.100.0 建基线时 159（四路并行清理中）→ 同一版本内清到 0，基线随之归零。
+ *   现在就是「必须 0 错」：基线机制保留着，将来若有历史遗留再临时抬高，但要写理由。
+ */
+const CHECKJS_BASELINE = 0;
+
 function checkMainTypes() {
   const cfg = path.join(ROOT, 'tsconfig.preflight-main.json');
   if (!fs.existsSync(cfg)) {
@@ -179,6 +199,19 @@ function checkMainTypes() {
     }
     add('error', '主进程类型', m[1], +m[2], '[' + m[3] + '] ' + m[4], '这两个文件是所有 IPC 通道的公共内核，类型错了影响面是全局的');
   }
+  /*
+   * v0.100.0：基线比较（见 CHECKJS_BASELINE 的注释）。
+   * 逐条错误已经 add 了，这里再给一条汇总，说明「是新增还是存量」。
+   */
+  const total = lines.length;
+  if (total > CHECKJS_BASELINE) {
+    add('error', '主进程类型', 'electron/', 0,
+      '新增了 ' + (total - CHECKJS_BASELINE) + ' 个类型错误（基线 ' + CHECKJS_BASELINE + '，当前 ' + total + '）：先修掉新加的这些');
+  } else if (total < CHECKJS_BASELINE) {
+    add('warn', '主进程类型', 'scripts/selfcheck.cjs', 0,
+      '类型错误比基线少了 ' + (CHECKJS_BASELINE - total) + ' 个（基线 ' + CHECKJS_BASELINE + '，当前 ' + total + '）：可以把 CHECKJS_BASELINE 调低到 ' + total);
+  }
+
   if (lines.length > 20) {
     add('error', '主进程类型', 'electron/ipc', 0, '还有 ' + (lines.length - 20) + ' 条没列出来，先修前面这些');
   }

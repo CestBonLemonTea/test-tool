@@ -47,6 +47,30 @@ const fs = require('fs');
 const path = require('path');
 
 /**
+ * 本模块用到的文件系统子集（默认就是 node:fs，测试会注入替身）。
+ *
+ * 为什么不写 `object`：`applyWorkspaceChange` 会调 io.statSync / existsSync /
+ * mkdirSync，标成 `object` 等于「什么方法都没有」，三处调用全部报错。
+ * 只列这三个方法，注入方（测试）也能照着对。
+ *
+ * @typedef {object} IoLike
+ * @property {(p: string) => {isDirectory: () => boolean}} statSync
+ * @property {(p: string) => boolean} existsSync
+ * @property {(p: string, opts?: {recursive?: boolean}) => any} mkdirSync
+ */
+
+/**
+ * 本模块会读写的设置字段（**本文件用到的子集**）。
+ *
+ * `derivedDirs` 是「这个字段的当前值是谁写的」的账本：markDerived / markUser 维护它，
+ * isAutoValue 读它判断能不能被工作区重算覆盖。
+ *
+ * @typedef {object} WorkspaceSettings
+ * @property {string} [workspaceDir] 工作区根
+ * @property {Record<string, 'derived'|'user'>} [derivedDirs] 账本
+ */
+
+/**
  * 7 个子目录：设置字段 → 工作区下的相对路径。
  *
  * sub 为空串表示「工作区根本身」（allureDir 沿用既有语义：Allure 报告默认扫工作区根，
@@ -130,7 +154,7 @@ const DIR_KEYS = SUB_DIRS.map((x) => x.key);
  * 默认工作区：放在「文档」下，跟着用户走（和 main.js 的 defaultWorkspaceDir 同一算法）。
  * 换机器 / 换人 clone 下来，首次启动指向自己的文档目录，不写死某个盘。
  *
- * @param {object} app Electron 的 app（测试里是 stub，有 getPath 即可）
+ * @param {{getPath: (name: string) => string}} app Electron 的 app（测试里是 stub，有 getPath 即可）
  * @returns {string} 拿不到就返回空串
  */
 function defaultWorkspaceDir(app) {
@@ -167,7 +191,7 @@ function ensureBook(settings) {
 /**
  * 这个字段当前的值是不是「自动推导」来的（可以直接被工作区重算覆盖）。
  *
- * @param {object} settings 设置对象
+ * @param {WorkspaceSettings} settings 设置对象
  * @param {string} key      字段名
  * @param {string} defaultBase 默认工作区（「文档\测试工作台」），用于识别老版本写入的默认值
  */
@@ -200,9 +224,9 @@ function markUser(settings, key) {
  * 优先级：工作区 > 「文档\测试工作台」。
  * 只动自动值（空值 / 账上值 / 旧默认值），用户显式填的一律保留。
  *
- * @param {object} settings   设置对象（会被就地修改）
+ * @param {WorkspaceSettings} settings   设置对象（会被就地修改）
  * @param {string} defaultBase 默认工作区
- * @returns {object} settings
+ * @returns {WorkspaceSettings} settings
  */
 function applyStartupDefaults(settings, defaultBase) {
   const ws = String((settings && settings.workspaceDir) || '').trim();
@@ -246,11 +270,11 @@ function applyStartupDefaults(settings, defaultBase) {
  *   - patch 里**显式传空串**        → 「我要清空，回退到推导」→ 按工作区重算；
  *   - patch 里**没有这个键**        → 只有自动值才重算，用户填的路径保持不动。
  *
- * @param {object} settings 设置对象（会被就地修改）
+ * @param {WorkspaceSettings} settings 设置对象（会被就地修改）
  * @param {object} patch    settings:set 收到的 patch
  * @param {object} [options]
  * @param {string} [options.defaultBase] 默认工作区（识别老版本默认值用）
- * @param {object} [options.io]          文件系统替身（测试注入用，默认 fs）
+ * @param {IoLike} [options.io]          文件系统替身（测试注入用，默认 fs）
  * @returns {{workspaceDir:string, derived:string[], kept:string[], created:string[], failed:Array, skipped:number, rootReady:boolean}}
  *          推导报告：derived 重算的字段、kept 保留的字段、created 新建的目录、failed 建失败的目录
  */

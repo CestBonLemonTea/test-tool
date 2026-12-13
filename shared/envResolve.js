@@ -24,6 +24,19 @@
  * 别在前端再写一套（叫法一变就会两套行为）。
  */
 
+/**
+ * 站点记录里真正被读的字段（`data` 内层）。
+ *
+ * 本文件所有取站点的地方都兼容两种入参：记录对象 `{ data: {...} }` 或裸字段对象，
+ * 所以用 `{ data?: SiteFields } & SiteFields` 这个交叉形状来标注，
+ * 两种写法都通得过检查，也不用给 `data` 编造一个不存在的类型。
+ *
+ * @typedef {object} SiteFields
+ * @property {string} [baseUrl] 手填的根地址（留空则从 url 派生）
+ * @property {string} [url]     站点地址（派生根地址用）
+ * @property {boolean} [asEnv]  是否作为「环境」（只有 === false 才算否）
+ */
+
 /** http / https 绝对地址（splitUrl / matchSiteByHost 只认这两种协议） */
 const HTTP_URL = /^https?:\/\//i;
 
@@ -148,7 +161,7 @@ function splitUrl(absoluteUrl) {
  *
  * 兼容两种入参：记录对象 `{ data: {...} }` 或裸字段对象 `{ path, url }`。
  *
- * @param {object} api
+ * @param {{data?: {path?: string, url?: string}, path?: string, url?: string}} api
  * @returns {string} 路径（取不到返回 ''）
  */
 function apiPathOf(api) {
@@ -187,7 +200,7 @@ function apiPathOf(api) {
  * 严格 `=== false` 也挡住了存盘的字符串 'false'：那是历史数据里的脏值，
  * 不能因为一个字符串让用户在列表里忽然找不到自己的环境。
  *
- * @param {object} site 站点记录（`{data:{asEnv}}` 或裸字段对象）
+ * @param {{data?: {asEnv?: boolean}, asEnv?: boolean}} site 站点记录（`{data:{asEnv}}` 或裸字段对象）
  * @returns {boolean}
  */
 function siteIsEnv(site) {
@@ -227,7 +240,7 @@ function originOf(url) {
  * 只读不写 —— 派生值**绝不回写** data.baseUrl，否则「自动」就变成了「自定义」，
  * 用户之后改地址时根地址不会跟着变（导入模板就是这个坑）。
  *
- * @param {object} site
+ * @param {{data?: SiteFields, baseUrl?: string, url?: string}} site
  * @returns {string} 根地址；手填的和派生的都没有 → ''
  */
 function siteBaseUrlOf(site) {
@@ -244,7 +257,7 @@ function siteBaseUrlOf(site) {
  *   auto    没填，从 url 的 origin 派生出来
  *   none    两者都没有（或 url 不是完整地址，派生不出来）
  *
- * @param {object} site
+ * @param {{data?: SiteFields, baseUrl?: string, url?: string}} site
  * @returns {'manual'|'auto'|'none'}
  */
 function siteBaseUrlSourceOf(site) {
@@ -270,8 +283,8 @@ function siteBaseUrlSourceOf(site) {
  * 接口自己绑了 siteId 的，调用方要先把「绑定的那套环境」解析出来再传进来，
  * 或者自己按绑定关系单独显示（渲染层 apiUrlView 就是这么做的）。
  *
- * @param {object} api         接口记录（`{data}` 或裸字段对象）
- * @param {object} currentSite 当前环境站点（`{data:{baseUrl}}` 或裸字段对象）；没有就传 null
+ * @param {{data?: {path?: string, url?: string}, path?: string, url?: string}} api         接口记录（`{data}` 或裸字段对象）
+ * @param {{data?: SiteFields, baseUrl?: string, url?: string}|null} currentSite 当前环境站点（`{data:{baseUrl}}` 或裸字段对象）；没有就传 null
  * @returns {{url: string, reason: 'ok'|'absolute'|'no-site'|'no-base'|'no-path'}}
  */
 function resolveApiUrl(api, currentSite) {
@@ -507,7 +520,8 @@ function varEnvName(name) {
  * 没有 JS 目标。需求里写的 `process.env.X || ''` 只对 JS 成立，所以这里按语言给：
  * java → System.getProperty，python → os.environ，js → process.env（暂无人用，留着给将来的 JS 目标）。
  *
- * @param {'java'|'python'|'js'} kind
+ * @param {string} kind 目标语言；只认 java / python / js，其它（含未来的新目标）一律返回 null
+ * @param {string} name 变量名
  * @returns {string|null} 读不出来（不认识的语言）→ null，调用方要原样保留占位并告警
  */
 function envSecretExpr(kind, name) {
@@ -519,7 +533,28 @@ function envSecretExpr(kind, name) {
   return null;
 }
 
-/** 回执台账：三个数组 + 给人看的警告，都是去重后的名字/文案 */
+/**
+ * 回执台账：三个数组 + 给人看的警告，都是去重后的名字/文案。
+ *
+ * @typedef {object} EnvLedger
+ * @property {string[]} used     用到的变量名（去重）
+ * @property {string[]} secrets  其中属于密钥的变量名
+ * @property {string[]} missing  占位了但没替换掉的变量名
+ * @property {string[]} warnings 给人看的告警文案
+ */
+
+/**
+ * 一条环境变量记录（`parseEnvVariables` 的产物）。
+ *
+ * @typedef {object} EnvVar
+ * @property {string} key     变量名（占位里写的那个）
+ * @property {string} value   变量值（可能自己还套着占位）
+ * @property {boolean} [secret] 密钥：落代码时不许写明文，只写读配置的表达式
+ */
+
+/**
+ * @returns {EnvLedger}
+ */
 function makeEnvLedger() {
   return { used: [], secrets: [], missing: [], warnings: [] };
 }
@@ -550,15 +585,20 @@ function envMiss(ledger, name, why) {
  * 是一个**语法完全合法、但打错接口**的请求 —— 生成出来的代码能跑、结果错，
  * 这种错最难查。留着占位至少跑起来会 404，用户一眼知道哪儿没填。
  *
+ * @typedef {object} EnvSubOpts
+ * @property {Array<EnvVar>} [vars]   `[{key,value,secret}]`（见 parseEnvVariables）
+ * @property {string} [kind]  密钥变量读配置的写法；**不认识的 kind 会原样传下去**（见函数里的注释），
+ *                            所以这里故意放宽成 string，而不是只写三个字面量
+ * @property {EnvLedger} [ledger]      回执台账（makeEnvLedger()），会被就地写
+ * @property {boolean} [keepSecrets] 密钥变量原样保留（调用方后面还会再替换一次时用）
+ * @property {boolean} [displayMode] 注释/docstring 用：密钥变量保留占位，不记任何账
+ * @property {boolean} [silentUnknown] 名字不在变量表里时悄悄留着（流程生成用，见下）
+ * @property {number} [depth]       递归层数（内部用）
+ */
+
+/**
  * @param {string} text
- * @param {object} opts
- * @param {Array<object>} opts.vars   `[{key,value,secret}]`（见 parseEnvVariables）
- * @param {'java'|'python'|'js'} [opts.kind]  密钥变量读配置的写法
- * @param {object} [opts.ledger]      回执台账（makeEnvLedger()），会被就地写
- * @param {boolean} [opts.keepSecrets] 密钥变量原样保留（调用方后面还会再替换一次时用）
- * @param {boolean} [opts.displayMode] 注释/docstring 用：密钥变量保留占位，不记任何账
- * @param {boolean} [opts.silentUnknown] 名字不在变量表里时悄悄留着（流程生成用，见下）
- * @param {number} [opts.depth]       递归层数（内部用）
+ * @param {EnvSubOpts} opts
  * @returns {string}
  */
 function substituteEnvVars(text, opts) {

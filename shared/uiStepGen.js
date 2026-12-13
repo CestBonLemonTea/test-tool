@@ -413,16 +413,43 @@ function elementRef(step, o, ctx, elName) {
  * ============================================================ */
 
 /**
- * @param {object} o
- *   steps    [{ actionId, params: {el: '页面元素name', text: '...'}, elementMode, elementSelector }]
- *   lang     'java' | 'python'
- *   pomMode  'none' | 'generated' | 'existing'
- *   pomClass 类名（generated 时从页面名推，existing 时用户填）
- *   pomVar   变量名（默认按类名推：LoginPage → loginPage / login_page）
- *   pageName / pageUrl  推类名用
- *   elements 可选：页面元素集合，步骤里没带定位值时按名字兜底查
- *   methodName 可选：显式指定测试方法名
- * @returns {{ code: string, imports: string[], warnings: string[] }}
+ * 一条 UI 步骤。
+ *
+ * params 里有哪些键由积木自己决定（el / text / url / name / selector / ms …），
+ * 所以这里只写常见的几个 + 索引签名 —— 写死成三五个键的话，每种积木都要回来补一次。
+ *
+ * @typedef {object} UiStep
+ * @property {string} [actionId]        积木 id（goto / click / fill / assert-… 等）
+ * @property {{el?: string, text?: string, url?: string, name?: string, selector?: string, [k: string]: any}} [params]
+ *           这个积木的参数（任意表单值，所以是 any —— 各积木参数集不同，统一在 formatParam 里转字符串）
+ * @property {string} [elementMode]     这一步自带的定位方式（css / xpath / role / raw …）
+ * @property {string} [elementSelector] 这一步自带的定位值
+ */
+
+/**
+ * @typedef {object} UiStepInput
+ * @property {UiStep[]} [steps]        [{ actionId, params: {el: '页面元素name', text: '...'}, elementMode, elementSelector }]
+ * @property {string} [lang]           'java' | 'python'
+ * @property {string} [pomMode]        'none' | 'generated' | 'existing'
+ * @property {string} [pomClass]       类名（generated 时从页面名推，existing 时用户填）
+ * @property {string} [pomVar]         变量名（默认按类名推：LoginPage → loginPage / login_page）
+ * @property {string} [pageName]       推类名用
+ * @property {string} [pageUrl]        推类名用
+ * @property {Array<object>} [elements] 可选：页面元素集合，步骤里没带定位值时按名字兜底查
+ * @property {string} [methodName]     可选：显式指定测试方法名
+ * @property {string} [className]      可选：类名输入框的值（POM 自动取名时优先级最高）
+ * @property {string} [packageName]    Java 基包名（fileCode 的 package 行 / POM 的 import 用）
+ * @property {boolean} [shotOnFail]    失败自动截图（默认关）
+ */
+
+/**
+ * 生成结果。
+ *
+ * fileCode / testClassName 是 v0.65 / v0.72 加的「完整可编译文件」与推导出的类名，
+ * 原来的返回类型标注里漏了它们，tsc 就按「返回了多余字段」报错。
+ *
+ * @param {UiStepInput} [o]
+ * @returns {{ code: string, fileCode?: string, testClassName?: string, imports: string[], warnings: string[] }}
  */
 function generateSteps(o) {
   const input = o || {};

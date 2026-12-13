@@ -48,6 +48,22 @@ function recordLabel(kind, data, it) {
 }
 
 /**
+ * store.list() 的返回：真数组 + 挂在上面的非枚举元信息（见 store.js 的 list 注释）。
+ * 元信息是可选的 —— 注入桩只实现 list 时没有这两样，所以下面全是「有就用，没有就退化算」。
+ *
+ * @typedef {any[] & {total?: number, truncated?: boolean}} ListWithMeta
+ */
+
+/**
+ * 台账里的一条记录（本文件只读 id / title / data 三样）。
+ *
+ * @typedef {object} ScanRecord
+ * @property {string} [id]
+ * @property {string} [title]
+ * @property {{[k: string]: any}} [data]
+ */
+
+/**
  * 把 store.list() 的结果整理成「带真数的清单」（D3）。
  *
  * 为什么这么写而不是直接调 store.listPage：
@@ -56,11 +72,12 @@ function recordLabel(kind, data, it) {
  *     盯着 `store.list('pages')` 这个调用形态 —— 保留它，护栏不用改，
  *     而元信息照样拿得到（注入桩只实现了 list 时退化成「按条数算」= 没截断）。
  *
- * @param {object} items store.list() 的数组
- * @returns {{items: object[], total: number, truncated: boolean}}
+ * @param {ListWithMeta | object | null | undefined} items store.list() 的结果
+ * @returns {{items: ScanRecord[], total: number, truncated: boolean}}
  */
 function pageMeta(items) {
-  const arr = Array.isArray(items) ? items : [];
+  /** @type {ListWithMeta} */
+  const arr = Array.isArray(items) ? /** @type {ListWithMeta} */ (items) : [];
   return {
     items: arr,
     total: typeof arr.total === 'number' ? arr.total : arr.length,
@@ -83,6 +100,11 @@ function expandAll(store, collection, meta) {
   return meta;
 }
 
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const { handle, dialog, store, getWindow, getSettings, assertUnlocked, assertPathIn, rememberPicked } = deps;
 

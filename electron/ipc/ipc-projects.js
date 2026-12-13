@@ -22,6 +22,11 @@
  */
 const projects = require('../projects');
 
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const { handle, shell, fs, getSettings, assertUnlocked, assertPathIn } = deps;
 

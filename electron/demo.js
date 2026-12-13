@@ -21,6 +21,21 @@
 const fs = require('fs');
 const path = require('path');
 
+/**
+ * demo 模块用到的 store 成员（**本文件用到的子集**，不是 store 的完整接口）。
+ *
+ * 为什么只写子集：store 有几十个导出，把整份形状抄一遍就成了第二份真源，
+ * store 加一个函数这边就得跟着改。这里只声明 demo 真正碰的五个方法，
+ * 够让 `store.getMeta(...)` 这类调用有类型、又不承担同步维护成本。
+ *
+ * @typedef {object} DemoStore
+ * @property {(key: string, fallback?: any) => any} getMeta
+ * @property {(key: string, value: any) => void} setMeta
+ * @property {(collection: string, opts?: object) => any[]} list
+ * @property {(input: {collection: string, data: object, tags?: string[], favorite?: boolean}) => any} save
+ * @property {(id: any) => void} remove
+ */
+
 /** 示例标签：所有 demo 记录都带这个标签 */
 const DEMO_TAG = '示例';
 
@@ -484,9 +499,9 @@ function writeDemoFiles(demoRoot) {
 /**
  * 首次启动时写入示例数据。
  *
- * @param {object} store store 模块
+ * @param {DemoStore} store store 模块
  * @param {string} demoRoot 配套文件放哪（一般是 %APPDATA%/测试工作台/demo）
- * @returns {{seeded: boolean, records: number, files: any[]}}
+ * @returns {{seeded: boolean, records: number, files: any[], skippedBecauseHasData?: number, errors?: {collection: string, error: string}[]}}
  */
 function seedDemo(store, demoRoot) {
   // 已经写过就不重复写（用户删了也不该自己长回来）
@@ -539,7 +554,7 @@ function seedDemo(store, demoRoot) {
 /**
  * 清除所有示例数据（记录 + 配套文件）。
  *
- * @param {object} store
+ * @param {DemoStore} store
  * @param {string} demoRoot
  */
 function clearDemo(store, demoRoot) {

@@ -103,11 +103,11 @@ function header(title, d, extra) {
 /**
  * 生成快照 SQL。
  *
- * @param {object} opts
- *   - dialect  'mysql' | 'sqlite'
- *   - database 库名（sqlite 下用于注释，SQL 里不需要）
- *   - tables   表名数组
- *   - mode     'table'（建备份表）/ 'dump'（命令行导出）
+ * @param {object} [opts]
+ * @param {string} [opts.dialect]  'mysql' | 'sqlite'
+ * @param {string} [opts.database] 库名（sqlite 下用于注释，SQL 里不需要）
+ * @param {string[]} [opts.tables] 表名数组
+ * @param {string} [opts.mode]     'table'（建备份表）/ 'dump'（命令行导出）
  * @returns {{ok: boolean, sql?: string, message?: string}}
  */
 function genSnapshot(opts = {}) {
@@ -205,11 +205,12 @@ function genSnapshot(opts = {}) {
 /**
  * 生成清理 SQL。
  *
- * @param {object} opts
- *   - dialect  'mysql' | 'sqlite'
- *   - database 库名
- *   - tables   [{name, mode: 'truncate'|'delete'|'drop', where: '条件'}]
- *   - confirm  危险操作必须传 true
+ * @param {object} [opts]
+ * @param {string} [opts.dialect]  'mysql' | 'sqlite'
+ * @param {string} [opts.database] 库名
+ * @param {Array<{name: string, mode?: string, where?: string}>} [opts.tables]
+ *        mode：'truncate' | 'delete' | 'drop'（不认识的一律按 delete）
+ * @param {boolean} [opts.confirm] 危险操作必须传 true
  * @returns {{ok: boolean, sql?: string, message?: string, warning?: string}}
  */
 function genCleanup(opts = {}) {
@@ -324,10 +325,11 @@ function genCleanup(opts = {}) {
 /**
  * 生成还原 SQL。
  *
- * @param {object} opts
- *   - dialect  'mysql' | 'sqlite'
- *   - database 库名
- *   - pairs    [{table, backup, mode: 'insert'|'replace'|'truncate-insert'}]
+ * @param {object} [opts]
+ * @param {string} [opts.dialect]  'mysql' | 'sqlite'
+ * @param {string} [opts.database] 库名
+ * @param {Array<{table: string, backup: string, mode?: string}>} [opts.pairs]
+ *        mode：'insert' | 'replace' | 'truncate-insert'（不认识的一律按 replace）
  * @returns {{ok: boolean, sql?: string, message?: string}}
  */
 function genRestore(opts = {}) {

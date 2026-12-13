@@ -106,6 +106,35 @@ function limitLabel(bytes) {
 }
 
 /**
+ * codelab 拆出来的一步（javac / java / python / node 的一条命令）。
+ *
+ * 为什么在本地声明：shared/codelab.js 的 splitSteps 只写 `@returns {{compile:object[], run:object[]}}`，
+ * 于是下面 `runner.run({cmd: step.cmd, args: step.args, ...})` 全部报
+ * 「Type 'object' is not assignable to '{cmd: string; args: string[]}'」。
+ * 那个文件不归本批次改，所以在调用方把一步的形状补齐。
+ *
+ * @typedef {object} CodelabStep
+ * @property {string} cmd 可执行文件（绝对路径或 PATH 上的名字）
+ * @property {string[]} args 参数数组（spawn 用，不过 shell）
+ * @property {string} [cwd]
+ * @property {{[k: string]: string}} [env]
+ */
+
+/**
+ * 输出汇聚器的可调项（生产的默认值来自文件顶部的 OUTPUT_* 常量）。
+ *
+ * 全部可选、全是「不传就用默认值」—— 传它们的主要场景是测试想把批量/上限调小，
+ * 免得跑一遍要等真的攒够 8KB。
+ *
+ * @typedef {object} SinkOptions
+ * @property {number} [batchBytes] 攒够多少字节就发一批
+ * @property {number} [batchMs] 最多攒多少毫秒就发一批
+ * @property {number} [maxBytes] 单任务转发上限（超了只发一次「已截断」）
+ * @property {number} [logMaxBytes] 落盘日志的大小上限
+ * @property {string} [dir] 落盘目录（默认 %TEMP%\test-tool-runner）
+ */
+
+/**
  * 造一个输出汇聚器。
  *
  * 规则（改这里之前先读一遍，每条都踩过坑）：
@@ -121,7 +150,7 @@ function limitLabel(bytes) {
  *
  * @param {object|Function} win BrowserWindow，或返回它的函数（窗口可能被重建，用函数更稳）
  * @param {string} runId 运行 id（也是日志文件名的一部分）
- * @param {object} [options] 仅测试用：{batchBytes, batchMs, maxBytes, logMaxBytes, dir}
+ * @param {SinkOptions} [options] 仅测试用：调小批量 / 上限，或指定落盘目录
  * @returns {{write: Function, flush: Function, close: Function, logPath: string, truncated: boolean, totalBytes: number, forwardedBytes: number}}
  */
 function createOutputSink(win, runId, options) {
@@ -367,6 +396,11 @@ function sweepOutputLogs(dir, maxAgeMs) {
   return removed;
 }
 
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const { handle, dialog, shell, app, fs, path, getWindow, getSettings, assertUnlocked, assertPathIn, rememberPicked } = deps;
 
@@ -504,7 +538,11 @@ function register(deps) {
       }
     };
 
-    /** 跑一步：复用 runner.run（spawn + 解码 + 超时杀进程树都在里面） */
+    /**
+     * 跑一步：复用 runner.run（spawn + 解码 + 超时杀进程树都在里面）
+     *
+     * @param {CodelabStep} step
+     */
     const execStep = (step) =>
       new Promise((resolve) => {
         const id = runner.run({
@@ -520,7 +558,15 @@ function register(deps) {
         entry.stepId = id;
       });
 
-    const steps = codelab.splitSteps(plan);
+    /*
+     * codelab.splitSteps 的 `@returns` 写的是 `{compile:object[], run:object[]}`，
+     * 元素类型是裸 object，所以循环里的 step 拿不到 cmd/args。
+     * 这里按 CodelabStep 收口（字段来自 shared/codelab.js 里 steps 那个字面量）。
+     */
+    /** @type {{compile: CodelabStep[], run: CodelabStep[]}} */
+    const steps = /** @type {{compile: CodelabStep[], run: CodelabStep[]}} */ (
+      /** @type {unknown} */ (codelab.splitSteps(plan))
+    );
 
     // 后台推进，不阻塞 IPC 返回
     (async () => {

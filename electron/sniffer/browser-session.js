@@ -99,6 +99,93 @@ const URL_ASSOC_KEY_HTTPS =
 const BROWSER_EXE_RE = /^(msedge|chrome|chromium)\.exe$/i;
 const BROWSER_POSIX_RE = /^(msedge|chrome|chromium|google-chrome|google-chrome-stable|microsoft-edge)$/i;
 
+/* ============================================================
+ * 类型说明（**只在类型层存在**，运行时一个字节都不占）
+ * ============================================================
+ * 这个文件不做严格类型检查，下面这些 typedef 只为让 checkJs 认得形状：
+ * 都是「代码里本来就在传/在用的东西」的书面化，没有引入新的约束。
+ */
+
+/**
+ * 浏览器选择：auto = 跟系统默认浏览器，edge / chrome = 只用指定的那个。
+ * @typedef {'auto'|'edge'|'chrome'} BrowserChoice
+ */
+
+/** 真正能被拉起的浏览器（auto 不是一种浏览器） */
+/** @typedef {'edge'|'chrome'} BrowserName */
+
+/**
+ * resolveBrowser 成功时的结果。
+ * @typedef {object} ResolveBrowserOk
+ * @property {true} ok
+ * @property {BrowserName} name 实际选中/找到的那个
+ * @property {string} path 可执行文件绝对路径
+ * @property {string[]} tried 找过的路径（排查用）
+ * @property {BrowserChoice} chosen 用户选的（auto/edge/chrome）
+ * @property {string} source 'explicit' | 'default-browser' | 'fallback' | 'no-default-info'
+ * @property {string} [progId] 系统默认浏览器的 ProgId
+ * @property {BrowserName} [preferred] 系统默认浏览器对应的浏览器名（认得出才有）
+ */
+
+/**
+ * resolveBrowser 失败时的结果。
+ * @typedef {object} ResolveBrowserFail
+ * @property {false} ok
+ * @property {BrowserChoice} chosen
+ * @property {string[]} tried
+ * @property {string} message
+ * @property {string} [progId] 只给日志看：系统默认浏览器是谁
+ */
+
+/** @typedef {ResolveBrowserOk|ResolveBrowserFail} ResolveBrowserResult */
+
+/**
+ * findBrowser（老接口）成功时的结果。
+ * @typedef {object} FindBrowserOk
+ * @property {true} ok
+ * @property {BrowserName} name
+ * @property {string} path
+ * @property {string[]} tried
+ * @property {BrowserChoice} chosen
+ */
+
+/**
+ * findBrowser（老接口）失败时的结果。
+ * @typedef {object} FindBrowserFail
+ * @property {false} ok
+ * @property {string[]} tried
+ * @property {string} message
+ */
+
+/** @typedef {FindBrowserOk|FindBrowserFail} FindBrowserResult */
+
+/**
+ * spawnSync / 注入的假 spawnSync 的返回值（只用到这几个字段）。
+ * @typedef {object} SpawnSyncResult
+ * @property {number|null} [status]
+ * @property {*} [stdout]
+ * @property {*} [stderr]
+ * @property {Error & {message: string}} [error]
+ */
+
+/**
+ * 跑一条外部命令（默认是 child_process.spawnSync，测试里会整个换掉）。
+ * @typedef {(cmd: string, args: string[], options?: object) => SpawnSyncResult} RunSync
+ */
+
+/**
+ * 带「可注入依赖」的函数统一入参。
+ *
+ * defaultProgId 给了就不读注册表（单测用）；
+ * powershellPath 只在 Windows 列进程时用。
+ *
+ * @typedef {object} ProcOptions
+ * @property {RunSync} [spawnSync] 注入 spawnSync（测试/列进程用）
+ * @property {string} [powershellPath] PowerShell 可执行文件
+ * @property {string} [defaultProgId] 注入「系统默认浏览器 ProgId」（测试用，跳过注册表）
+ */
+
+
 /**
  * 两个地址是不是「同一个页面」。
  *
@@ -166,13 +253,18 @@ function isFileSync(p) {
  * 注意：这里只管「有哪些路径」；**用哪个浏览器**由 resolveBrowser() 决定
  * （默认浏览器是 Chrome 就该先用 Chrome，v0.56 的真机 bug3）。
  *
- * @param {object} [env] 环境变量（默认 process.env）
- * @returns {Array<{name: 'edge'|'chrome', path: string}>}
+ * @param {Record<string, string>} [env] 环境变量（默认 process.env）
+ * @returns {Array<{name: BrowserName, path: string}>}
  */
 function browserCandidates(env) {
   const e = env || process.env;
+  /** @type {Array<{name: BrowserName, path: string}>} */
   const out = [];
   const seen = new Set();
+  /**
+   * @param {string} name
+   * @param {string} p
+   */
   const add = (name, p) => {
     const value = String(p || '').trim();
     if (!value) return;
@@ -206,12 +298,12 @@ function browserCandidates(env) {
  * 新的选择逻辑走 resolveBrowser()；这个函数留着是因为它是最朴素的
  * 「按候选顺序找第一台存在的」，排查时很好用。
  *
- * @param {object} [env]
- * @returns {{ok: true, name: 'edge'|'chrome', path: string, tried: string[]}
- *          |{ok: false, tried: string[], message: string}}
+ * @param {Record<string, string>} [env]
+ * @returns {FindBrowserResult}
  */
 function findBrowser(env) {
   const candidates = browserCandidates(env);
+  /** @type {string[]} */
   const tried = [];
   for (const item of candidates) {
     tried.push(item.path);
@@ -236,12 +328,15 @@ function findBrowser(env) {
 /**
  * 宽松归一化：认不出的一律当 auto。
  * 严格校验走 parseBrowserChoice()（IPC 入参用它，好把写错的值得回给用户）。
+ *
+ * @param {*} value
+ * @returns {BrowserChoice}
  */
 function normalizeBrowserChoice(value) {
   const raw = String(value === undefined || value === null ? '' : value)
     .trim()
     .toLowerCase();
-  return BROWSER_CHOICES.indexOf(raw) >= 0 ? raw : DEFAULT_BROWSER_CHOICE;
+  return /** @type {BrowserChoice} */ (BROWSER_CHOICES.indexOf(raw) >= 0 ? raw : DEFAULT_BROWSER_CHOICE);
 }
 
 /**
@@ -251,13 +346,13 @@ function normalizeBrowserChoice(value) {
  * 而不是悄悄当成 auto（那样用户会以为「我指定了 Chrome」）。
  *
  * @param {*} value
- * @returns {{ok: boolean, choice: 'auto'|'edge'|'chrome', message?: string}}
+ * @returns {{ok: boolean, choice: BrowserChoice, message?: string}}
  */
 function parseBrowserChoice(value) {
   if (value === undefined || value === null) return { ok: true, choice: DEFAULT_BROWSER_CHOICE };
   const raw = String(value).trim().toLowerCase();
   if (!raw) return { ok: true, choice: DEFAULT_BROWSER_CHOICE };
-  if (BROWSER_CHOICES.indexOf(raw) >= 0) return { ok: true, choice: raw };
+  if (BROWSER_CHOICES.indexOf(raw) >= 0) return { ok: true, choice: /** @type {BrowserChoice} */ (raw) };
   return {
     ok: false,
     choice: DEFAULT_BROWSER_CHOICE,
@@ -286,7 +381,7 @@ function progIdToBrowser(progId) {
  * 读一条 UserChoice 的 ProgId（内部工具，**纯读取**：失败/没有键都回空串）。
  *
  * @param {string} key 注册表键
- * @param {Function} run spawnSync
+ * @param {RunSync} run spawnSync
  * @returns {string}
  */
 function queryProgId(key, run) {
@@ -313,7 +408,7 @@ function queryProgId(key, run) {
  * 「明明设了 Chrome 却按 Edge 起」的困惑。两个都认不出就回空串，
  * 调用方据此退回 Edge → Chrome 的顺序。**不抛异常、不联网**。
  *
- * @param {object} [options] {spawnSync, defaultProgId}（defaultProgId 用于单测注入）
+ * @param {ProcOptions} [options] {spawnSync, defaultProgId}（defaultProgId 用于单测注入）
  * @returns {string}
  */
 function readDefaultBrowserProgId(options) {
@@ -336,12 +431,10 @@ function readDefaultBrowserProgId(options) {
  *   edge   → 只用 Edge（找不到就明确报错，不偷偷换成 Chrome）
  *   chrome → 只用 Chrome（同上）
  *
- * @param {'auto'|'edge'|'chrome'} choice
- * @param {object} [env]
- * @param {object} [options] {spawnSync, defaultProgId}
- * @returns {{ok:true, name:'edge'|'chrome', path:string, tried:string[], chosen:string,
- *            source:string, progId?:string}
- *          |{ok:false, chosen:string, tried:string[], message:string}}
+ * @param {BrowserChoice} choice
+ * @param {Record<string, string>} [env]
+ * @param {ProcOptions} [options] {spawnSync, defaultProgId}
+ * @returns {ResolveBrowserResult}
  */
 function resolveBrowser(choice, env, options) {
   const o = options || {};
@@ -349,7 +442,12 @@ function resolveBrowser(choice, env, options) {
   if (!parsed.ok) return { ok: false, chosen: parsed.choice, tried: [], message: parsed.message };
   const chosen = parsed.choice;
 
+  /** @type {string[]} */
   const tried = [];
+  /**
+   * @param {BrowserName[]} names
+   * @returns {{name: BrowserName, path: string}|null}
+   */
   const pick = (names) => {
     for (const name of names) {
       for (const c of browserCandidates(env)) {
@@ -362,6 +460,10 @@ function resolveBrowser(choice, env, options) {
   };
 
   const triedText = tried.length ? tried.length + ' 个位置' : '0 个位置';
+  /**
+   * @param {BrowserName[]} names
+   * @returns {ResolveBrowserFail}
+   */
   const notFound = (names) => {
     const list = names.map((n) => BROWSER_LABEL[n] || n).join(' / ');
     return {
@@ -386,6 +488,7 @@ function resolveBrowser(choice, env, options) {
 
   const progId = o.defaultProgId !== undefined ? String(o.defaultProgId || '') : readDefaultBrowserProgId(o);
   const preferred = progIdToBrowser(progId);
+  /** @type {BrowserName[]} */
   const order = preferred ? [preferred, preferred === 'edge' ? 'chrome' : 'edge'] : ['edge', 'chrome'];
   const hit = pick(order);
   if (!hit) {
@@ -398,12 +501,30 @@ function resolveBrowser(choice, env, options) {
     : hit.name === preferred
       ? 'default-browser'
       : 'fallback';
-  return { ok: true, name: hit.name, path: hit.path, tried, chosen, source, progId, preferred };
+  return {
+    ok: true,
+    name: hit.name,
+    path: hit.path,
+    tried,
+    chosen,
+    source,
+    progId,
+    // 只有认得出默认浏览器时才有这个字段（认不出就是空串，别把 '' 当浏览器名放进去）
+    preferred: preferred || undefined
+  };
 }
 
-/** resolveBrowser 的结果 → 一句人话（日志/排查用） */
+/**
+ * resolveBrowser 的结果 → 一句人话（日志/排查用）
+ *
+ * 入参用宽松的 object：这里只读 source / progId / preferred / name 几个字段，
+ * 失败分支（没有 source）也会走到这里（回最后那句「认不出默认浏览器」）。
+ *
+ * @param {ResolveBrowserResult} resolved
+ * @returns {string}
+ */
 function describeBrowserSource(resolved) {
-  const r = resolved || {};
+  const r = resolved || /** @type {any} */ ({});
   if (r.source === 'explicit') return '按你的选择';
   if (r.source === 'default-browser') return '系统默认浏览器' + (r.progId ? '（' + r.progId + '）' : '');
   if (r.source === 'fallback') {
@@ -508,7 +629,7 @@ function parsePsOutput(stdout) {
  * 失败（没有 PowerShell / 超时）时回 ok:false —— 这时候**不要杀任何东西**，
  * 让上层如实报错，而不是瞎猜。
  *
- * @param {object} [options] {spawnSync, powershellPath}
+ * @param {ProcOptions} [options] {spawnSync, powershellPath}
  */
 function listBrowserProcesses(options) {
   const o = options || {};
@@ -768,6 +889,31 @@ function buildLaunchArgs(options) {
   return args;
 }
 
+/**
+ * 页面里读到的高亮「事实」。
+ *
+ * 由 highlight.parseSniffState() 生成，字段含义：
+ *   found   匹配到几个（invalid 时可能是 0）
+ *   total   带 selector 后缀时，总候选数
+ *   visible 第一个匹配是不是当前可见
+ *   inIframe 命中的是不是都在 iframe 里（画不了框）
+ *   reason  画不了框的原因：'shadow-dom' | 'in-iframe' | ''
+ *   label   元素的简短描述（「已高亮『登录』」里的那个）
+ *   invalid 定位值本身不合法（语法错或浏览器不认）
+ *   error   invalid 时的错误原文
+ *
+ * @typedef {object} SniffFacts
+ * @property {number} [found]
+ * @property {number} [total]
+ * @property {boolean} [visible]
+ * @property {boolean} [inIframe]
+ * @property {string} [reason]
+ * @property {string} [label]
+ * @property {boolean} [invalid]
+ * @property {string} [error]
+ */
+
+/** @returns {SniffFacts} */
 function emptyFacts() {
   return {
     found: 0,
@@ -789,7 +935,7 @@ function emptyFacts() {
  *      或 `>> text=xxx` 这类引擎）→ 那是**平台的限制**，不是用户写错。
  *      说成「你写错了」会让人反复检查一条其实正确的定位器。
  *
- * @param {object} facts 事实对象
+ * @param {SniffFacts} facts 事实对象
  * @param {string} [selector] 用户填的定位值（用来判断是哪一类）
  */
 function factsMessage(facts, selector) {
@@ -818,18 +964,28 @@ function factsMessage(facts, selector) {
 }
 
 /**
+ * createSession 的入参（测试里几乎每一项都能换掉）。
+ *
+ * @typedef {object} SessionOptions
+ * @property {string} [dataDir] 数据目录（profile 落在 <dataDir>/sniff-profile）
+ * @property {Record<string, string>} [env] 环境变量（默认 process.env）
+ * @property {boolean} [headless] 无头模式（优先于 env.TT_SNIFF_HEADLESS=1）
+ * @property {BrowserChoice} [browser] 初始浏览器选择（默认 auto）
+ * @property {(msg: string) => void} [log] 日志回调（写 startup.log 用）
+ * @property {Function} [spawn] 注入 spawn（测试用）
+ * @property {RunSync} [spawnSync] 注入 spawnSync（测试/列进程用）
+ * @property {string} [defaultProgId] 注入「系统默认浏览器 ProgId」（测试用）
+ * @property {Function} [createCdpClient] 注入 CDP 工厂（测试用）
+ * @property {Function} [fetch] 注入 fetch（测试用）
+ * @property {number} [readyTimeoutMs] 等就绪超时（测试把 45 秒缩短用）
+ * @property {number} [pollIntervalMs] 轮询间隔（同上）
+ * @property {string} [powershellPath] PowerShell 可执行文件
+ */
+
+/**
  * 造一个浏览器会话。
  *
- * @param {object} options
- * @param {string} options.dataDir 数据目录（profile 落在 <dataDir>/sniff-profile）
- * @param {object} [options.env] 环境变量（默认 process.env）
- * @param {boolean} [options.headless] 无头模式（优先于 env.TT_SNIFF_HEADLESS=1）
- * @param {'auto'|'edge'|'chrome'} [options.browser] 初始浏览器选择（默认 auto）
- * @param {Function} [options.log] 日志回调（写 startup.log 用）
- * @param {Function} [options.spawn] 注入 spawn（测试用）
- * @param {Function} [options.spawnSync] 注入 spawnSync（测试/列进程用）
- * @param {string} [options.defaultProgId] 注入「系统默认浏览器 ProgId」（测试用）
- * @param {Function} [options.createCdpClient] 注入 CDP 工厂（测试用）
+ * @param {SessionOptions} options
  * @returns {object} session
  */
 function createSession(options) {
@@ -1100,7 +1256,7 @@ function createSession(options) {
    * 「浏览器刚拉起来就退出了…」、状态却还是未启动。
    *
    * @returns {Promise<{ok:true, port:number, wsPath:string, browser:string, webSocketDebuggerUrl:string}
-   *                  |{ok:false, reason:'dap-timeout'|'version-timeout', message:string}>}
+   *                  |{ok:false, reason:'dap-timeout'|'version-timeout', message:string, port?:number}>}
    */
   async function waitForDevTools(profileDir, timeoutMs) {
     const deadline = Date.now() + timeoutMs;
@@ -1410,8 +1566,14 @@ function createSession(options) {
        * 万一浏览器只是慢了一步（刚好在超时之后才写好 DevToolsActivePort），
        * 上层还能用 findUsableInstance() 认领它，而不是先杀再拉一个新的。
        * 收尾由 launchFresh() 按「有没有可用实例 / 要不要重试」决定。
+       *
+       * 下面多一个 waitFailed 只是给 TS 收窄类型用（`!wait.ok` 之后直接写
+       * `wait.reason`，那条判断会被「先展开成 object 再判」吃掉）；
+       * 运行时就是 wait 本身，一个字段都没变。
+       * @type {{ok:false, reason:string, message:string}}
        */
-      return { ok: false, reason: wait.reason, retried: isRetry, message: wait.message };
+      const waitFailed = /** @type {any} */ (wait);
+      return { ok: false, reason: waitFailed.reason, retried: isRetry, message: waitFailed.message };
     }
     debugPort = wait.port;
     browserVersion = wait.browser;
@@ -1552,13 +1714,19 @@ function createSession(options) {
     if (!dataDir) return { ok: false, message: '数据目录没准备好，浏览器配置存不下来' };
     const resolved = resolveBrowser(current.browserChoice, env, resolveOptions());
     if (!resolved.ok) {
-      log('sniff: 选浏览器失败：' + resolved.message);
-      return { ok: false, message: resolved.message };
+      /**
+       * 拆出来只给 TS 收窄用：直接写 `resolved.message`，
+       * 后面 describeBrowserSource() 收过这个联合类型，那道 `!resolved.ok` 判断会被抹掉。
+       * 运行时就是 resolved 本身。
+       * @type {ResolveBrowserFail}
+       */
+      const failed = /** @type {any} */ (resolved);
+      log('sniff: 选浏览器失败：' + failed.message);
+      return { ok: false, message: failed.message };
     }
     log(
       'sniff: 选用浏览器 ' + resolved.name + '（' + describeBrowserSource(resolved) + '）：' + resolved.path
     );
-
     if (alive) {
       const probe = await probeCurrent();
       if (probe.ok) {

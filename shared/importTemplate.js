@@ -170,7 +170,9 @@ function firstOptionValue(field) {
 
 /**
  * 单个字段的示例值。
- * @param {object} field COLLECTIONS 里的字段定义
+ *
+ * @param {{type?: string, key?: string, default?: any, options?: Array<{value: any}>, optionsKey?: string}} [field]
+ *        COLLECTIONS 里的字段定义；`default` 是用户表单里的初值，类型由字段自己决定（所以是 any）
  * @returns {*} 可直接 JSON 序列化的值
  */
 function sampleValue(field) {

@@ -133,9 +133,9 @@ function guessClassFromFile(file, text) {
  * 拼不出来（没选环境 / 环境没填根地址）就**原样透传**：地址少一节时生成器照原样写出来，
  * 用户一眼能看出「这是相对路径」，比在这里偷偷塞个默认 host 强。
  *
- * @param {object} data 接口记录的 data
- * @param {{sites?: Array<object>, site?: object|null, kind?: 'java'|'python'}} ctx
- * @returns {object} 新的 data（带 `url` 已替换/已拼好；有变量时带 `envVars` / `envVarsUsed`）
+ * @param {ApiRecordData} data 接口记录的 data
+ * @param {{sites?: ApiRecordData[], site?: ApiRecordData|null, kind?: 'java'|'python'}} ctx
+ * @returns {ApiRecordData} 新的 data（带 `url` 已替换/已拼好；有变量时带 `envVars` / `envVarsUsed`）
  */
 function withEnvRecord(data, ctx) {
   if (!data || typeof data !== 'object') return data;
@@ -216,6 +216,30 @@ function attachApiInput(input, payload, store, ctx) {
   return null;
 }
 
+/**
+ * 接口记录 / 环境站点记录的 data（本文件只读这几样）。
+ *
+ * 为什么在本地声明：这两个形状在库里是 JSON blob（store 存的是 data 字段），
+ * 上游没有 .d.ts，`withEnvRecord` 原来只能写 `@param {object} data`，
+ * 于是 `data.siteId` 和 `sites.find(r => r.id ...)` 里的属性全报「不存在 on type object」。
+ * 这里按代码实际读取的字段补充，其余字段走索引访问。
+ *
+ * @typedef {object} ApiRecordData
+ * @property {string} [id] 记录 id（站点记录也有）
+ * @property {string} [siteId] 这条接口绑定的环境 id
+ * @property {string} [url]
+ * @property {string} [path] 接口相对路径
+ * @property {string} [baseUrl] 环境站点的根地址
+ * @property {string} [name]
+ * @property {object[]} [envVars] 替换出来的变量（withEnvRecord 写回）
+ * @property {string[]} [envVarsUsed] 这次真正用到的变量名（withEnvRecord 写回）
+ */
+
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const { handle, dialog, store, fs, path, getWindow, getSettings, assertUnlocked, assertPathIn, rememberPicked } = deps;
 
@@ -252,7 +276,14 @@ function register(deps) {
    */
   const lastDirByTarget = new Map();
 
-  /** 写文件并包一层统一的错误信息（覆盖确认里「另存到别的目录」分支也用它） */
+  /**
+   * 写文件并包一层统一的错误信息（覆盖确认里「另存到别的目录」分支也用它）
+   *
+   * @param {string} full 目标绝对路径
+   * @param {string} code 文件内容
+   * @param {string} filename 文件名（回执里带回去给界面显示）
+   * @returns {{ok: boolean, file?: string, filename?: string, message?: string}}
+   */
   function writeCodeFile(full, code, filename) {
     try {
       fs.mkdirSync(path.dirname(full), { recursive: true });
@@ -466,6 +497,14 @@ function register(deps) {
      * 看到的一字不差，所以这个键在有 code 的情况下直接不用（也不报错，界面上
      * doSaveBricks 本来就不发它）。
      */
+    /*
+     * gen 是两条路的并集：inline 分支给的是 `{ok,code,filename}`（原样代码，没有变量替换），
+     * generate() 给的是 GenerateResult（带 envVarsReceipt——「哪些变量没填」的回执）。
+     * 下面两处 `gen.envVarsReceipt` 在 inline 分支本来就是 undefined，
+     * 但联合类型里那个成员不存在，读它会报 TS2339。
+     * 这里把 gen 收口成「两条路共有的字段 + 可选 envVarsReceipt」，与运行期完全一致。
+     */
+    /** @type {{ok: boolean, code?: string, filename?: string, message?: string, envVarsReceipt?: any}} */
     const gen = inlineCode ? { ok: true, code: inlineCode, filename: inlineName } : codegen.generate(targetKey, input);
     if (!gen.ok) return gen;
 

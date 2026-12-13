@@ -467,7 +467,9 @@ function detectAll() {
  * @param {object} [opts.env] 额外环境变量
  * @param {number} [opts.timeout] 超时（毫秒）
  * @param {(chunk: {stream: 'stdout'|'stderr', text: string}) => void} opts.onData 输出回调
- * @param {(result: {code: number|null, signal: string|null, duration: number, timedOut: boolean}) => void} opts.onExit 退出回调
+ * @param {(result: {code: number|null, signal: string|null, duration: number, timedOut: boolean, error?: string}) => void} opts.onExit 退出回调
+ *   error 只在「spawn 本身就抛了」（cmd 不存在等同步异常）时出现：
+ *   那种情况没有子进程，拿不到 code / signal，只能把 message 带出去。
  * @returns {string} 运行 id（可用于 cancel）
  */
 function run(opts) {

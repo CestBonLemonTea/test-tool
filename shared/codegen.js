@@ -203,8 +203,10 @@ function parseJsonBody(body) {
  * v0.82.0：接环境变量。`api.envVars`（`[{key,value,secret}]`）是 IPC 层按
  * 「接口绑定环境 → 当前环境 → 没有」选好的一张变量表，这里只负责替换，不查库、不带站点逻辑。
  *
- * @param {object} api apis 记录的 data
- * @param {{kind?: 'java'|'python', ledger?: object}} [env] 目标语言 + 回执台账
+ * 形状见文件里 ApiRecord 的 typedef：api 是接口记录的 data（不是外层包装）。
+ *
+ * @param {ApiRecord} api apis 记录的 data
+ * @param {{kind?: string, ledger?: import('./envResolve').EnvLedger}} [env] 目标语言 + 回执台账
  */
 function buildContext(api, env) {
   const kind = env && env.kind === 'python' ? 'python' : 'java';
@@ -299,6 +301,12 @@ function buildContext(api, env) {
  * 为什么字段叫 `envVarsReceipt` 而不是 `envVars`：`envVars` 这个输入字段装的是
  * **变量表**（`[{key,value,secret}]`，含密钥明文），回执里装的是**名字清单**。
  * 两者同名会让人以为回执里能拿到值 —— 那就等于在返回值里给密钥开了后门。
+ *
+ * 注意回执里**故意没有** warnings：给界面的那份只报「哪个名字没填」，
+ * 文案统一走生成结果的 warnings 数组，免得同一条告警两处都出现。
+ *
+ * @param {import('./envResolve').EnvLedger|null} ledger
+ * @returns {{used: string[], secrets: string[], missing: string[]}}
  */
 function envReceipt(ledger) {
   return {
@@ -1933,24 +1941,58 @@ function renameNote(rawName, rowNo, name, hit) {
 /**
  * 生成代码。
  *
+ * @typedef {object} ApiRecord
+ * @property {string} [method]        HTTP 方法（缺省 GET）
+ * @property {string} [url]           接口地址（可能是 `{{var}}` 占位）
+ * @property {string} [path]          只存路径时的路径字段
+ * @property {string} [name]          接口名
+ * @property {string} [module]        所属模块（类名从它推）
+ * @property {string} [paramTable]    query/path/header 参数的 JSON 文本
+ * @property {string} [bodyType]      none / json / x-www-form-urlencoded / form-data
+ * @property {string} [body]          请求体原文
+ * @property {import('./envResolve').EnvVar[]} [envVars] 已按当前环境选好的变量表
+ * @property {string[]} [envVarsUsed] IPC 层已经替换过的变量名（回执补全用）
+ */
+
+/**
+ * @typedef {object} GenerateInput
+ * @property {ApiRecord} [api]       接口记录（kind=api 用）
+ * @property {ApiRecord[]} [apis]    多接口（kind=api 用，长度 > 1 时走「一个类 N 个方法」）
+ * @property {{name?: string, url?: string, elements?: Array<{name?: string, mode?: string, selector?: string, desc?: string}>}} [page]
+ *           页面信息（kind=page 用）：mode 缺省 = css；语义化定位由 shared/locatorModes.js 生成 getByXXX 调用
+ * @property {string} [json]         JSON 文本（kind=model 用）
+ * @property {string} [sql]          CREATE TABLE 文本（kind=model 用，优先于 json）
+ * @property {string} [className]    类名（可选，覆盖自动推断）
+ * @property {boolean} [useConfig]   生成的代码是否读 config.yaml（可选，默认 false = 硬编码默认值）。
+ *           true 时接口类依赖 Config / config_loader，Playwright 基类从 config.yaml 的 browser 段读 headless / timeoutMs。
+ *           老默认值改不得：v0.74.1 之前的所有产物都是硬编码那套。
+ * @property {string} [configFile]   选中的配置文件名（可选，如 config-staging.yaml；只在 useConfig=true 时生效）。
+ *           会写进产物的默认值里，运行期的 -DconfigFile / CONFIG_FILE 仍可覆盖它。
+ *           非法（带路径、引号、..）时整份生成失败 —— 它要进字符串字面量。
+ * @property {string} [packageName]  Java 基包名（可选）：留空 = 老默认 com.test.<子包>，填了就落它下面的子包。
+ *           非法时整个生成失败（宁可报错，也不要交一份编译不过的文件）。
+ *           理由和落点见上面 javaPackageOf（M5：包名漂移）。
+ */
+
+/**
+ * 生成结果。成功时带 code/filename/target，失败时只带 message ——
+ * 所以可选字段一律标成可选，别逼调用方先判 ok 再取一个不存在的字段。
+ *
+ * @typedef {object} GenerateResult
+ * @property {boolean} ok
+ * @property {string} [code]
+ * @property {string} [filename]
+ * @property {object} [target]           命中的生成目标（TARGETS 里那一条）
+ * @property {number} [count]            多接口时生成的接口数
+ * @property {string[]} [warnings]       代码能出、但用户该知道的事
+ * @property {{used: string[], secrets: string[], missing: string[]}} [envVarsReceipt] 环境变量回执
+ * @property {string} [message]          失败原因（ok=false 时）
+ */
+
+/**
  * @param {string} targetKey 生成目标
- * @param {object} input
- *   - api      接口记录（kind=api 用）
- *   - page     页面信息（kind=page 用）：{ name, url, elements: [{name, mode?, selector, desc}] }
- *              mode 缺省 = css；语义化定位由 shared/locatorModes.js 生成 getByXXX 调用
- *   - json     JSON 文本（kind=model 用）
- *   - className 类名（可选，覆盖自动推断）
- *   - useConfig 生成的代码是否读 config.yaml（可选，默认 false = 硬编码默认值）。
- *              true 时接口类依赖 Config / config_loader，Playwright 基类从
- *              config.yaml 的 browser 段读 headless / timeoutMs。
- *              老默认值改不得：v0.74.1 之前的所有产物都是硬编码那套。
- *   - configFile 选中的配置文件名（可选，如 config-staging.yaml；只在 useConfig=true 时生效）。
- *              会写进产物的默认值里，运行期的 -DconfigFile / CONFIG_FILE 仍可覆盖它。
- *              非法（带路径、引号、..）时整份生成失败 —— 它要进字符串字面量。
- *   - packageName Java 基包名（可选）：留空 = 老默认 com.test.<子包>，填了就落它下面的子包。
- *              非法时整个生成失败（宁可报错，也不要交一份编译不过的文件）。
- *              理由和落点见上面 javaPackageOf（M5：包名漂移）。
- * @returns {{ok: boolean, code?: string, filename?: string, message?: string}}
+ * @param {GenerateInput} [input]
+ * @returns {GenerateResult}
  */
 function generate(targetKey, input = {}) {
   const target = TARGETS.find((t) => t.key === targetKey);

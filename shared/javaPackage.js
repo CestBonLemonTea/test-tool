@@ -99,7 +99,13 @@ function isSafeJavaPackage(pkg) {
  *   · 填了 com.acme → 页面对象 com.acme.pages、接口类 .api、POJO .model、基类 .base
  *   · 已经以该子包结尾就不再叠一层（填 com.test.pages 不会变成 com.test.pages.pages）
  *
- * @returns {{ok:true, pkg:string, explicit:boolean}|{ok:false, message:string}}
+ * 返回的字段按 ok 分支可选：调用方要么 `if (!r.ok) 用 message`，要么 `r.pkg`。
+ * 把两个分支的字段都写成可选，是为了让「先判 ok 再取字段」这种正常写法过类型检查
+ * （原来写死成互斥联合，但调用方直接读 `.message` / `.pkg` 时 tsc 会抱怨字段不在另一个分支上）。
+ *
+ * @param {string} kind 生成目标的 kind（api / page / model / base …）
+ * @param {string} [packageName] 用户填的基包名；空 = 走老默认
+ * @returns {{ok:true, pkg:string, explicit:boolean, message?:string}|{ok:false, message:string, pkg?:string, explicit?:boolean}}
  */
 function javaPackageOf(kind, packageName) {
   const sub = JAVA_SUB_PACKAGE[kind];

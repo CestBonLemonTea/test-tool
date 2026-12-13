@@ -113,9 +113,15 @@ function clip(text, max) {
 /**
  * 组装 messages。
  *
- * @param {object} input
- *   { collection, title, kind, result, assertion:{ expected, actual }, data }
- *   **data 必须是调用方已经脱敏过的**（本函数不做任何脱敏，也不检查）。
+ * 形状：{ collection, title, kind, result, assertion:{ expected, actual }, data }
+ * **data 必须是调用方已经脱敏过的**（本函数不做任何脱敏，也不检查）。
+ *
+ * 为什么字段全标成可选：这些是「从记录里挑出来的几段文本」，缺哪个都得照常拼
+ * （缺了就走「（未提供）」那支），调用方不该为了凑齐字段造空串。
+ *
+ * @param {{collection?: string, title?: string, kind?: string, result?: string,
+ *          assertion?: {expected?: string, actual?: string}, data?: any}} [input]
+ *        data 是「任意形状的记录正文 JSON」，这里只用 textOf 当文本截断，不读它的字段，所以是 any
  * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
  */
 function buildExplainMessages(input) {
@@ -338,12 +344,17 @@ const ASSERTION_SYSTEM_PROMPT = [
 /**
  * 组装断言建议的 messages。
  *
- * @param {object} input
- *   { collection, title, method, url, status, headers, responseBody, data, ms, source }
- *   **里面每个字段都必须是调用方已经脱敏过的**（本函数不做任何脱敏，理由同文件头）。
- *   `responseBody` 为空时才用 `data` 顶上（调用方一般两个都给：前者是提纯的响应，后者是整条记录）；
- *   `ms` 是这次响应的实测耗时，只当参考（让模型别把上限压到 200ms 这种必炸的值）；
- *   `source === 'schema'` 时说明「这条记录只有响应 Schema，没有真实样例」，让模型别把示例值当实测值。
+ * 形状：{ collection, title, method, url, status, headers, responseBody, data, ms, source }
+ * **里面每个字段都必须是调用方已经脱敏过的**（本函数不做任何脱敏，理由同文件头）。
+ * `responseBody` 为空时才用 `data` 顶上（调用方一般两个都给：前者是提纯的响应，后者是整条记录）；
+ * `ms` 是这次响应的实测耗时，只当参考（让模型别把上限压到 200ms 这种必炸的值）；
+ * `source === 'schema'` 时说明「这条记录只有响应 Schema，没有真实样例」，让模型别把示例值当实测值。
+ *
+ * @param {{collection?: string, title?: string, method?: string, url?: string,
+ *          status?: string|number, headers?: any, responseBody?: any, data?: any,
+ *          ms?: string|number, source?: string}} [input]
+ *        headers / responseBody / data 是「响应头 / 响应体 / 整条记录」的任意 JSON，
+ *        这里只当文本截断，不读内部字段，所以是 any
  * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
  */
 function buildAssertionMessages(input) {
@@ -626,10 +637,12 @@ const CLUSTER_SYSTEM_PROMPT = [
 /**
  * 组装「聚类注脚」的 messages。
  *
- * @param {object} input
- *   { lang, reportName, clusters:[{ key, count, errorRate, samples:[string] }] }
- *   **clusters 必须是调用方已经过 forDigest 挑字段 + 脱敏的**（本函数不脱敏，理由同文件头）。
- *   `errorRate` 是「这个类占全部失败用例的百分比」，没有就整行不出现（不写 0%，那会被读成真值）。
+ * 形状：{ lang, reportName, clusters:[{ key, count, errorRate, samples:[string] }] }
+ * **clusters 必须是调用方已经过 forDigest 挑字段 + 脱敏的**（本函数不脱敏，理由同文件头）。
+ * `errorRate` 是「这个类占全部失败用例的百分比」，没有就整行不出现（不写 0%，那会被读成真值）。
+ *
+ * @param {{lang?: string, reportName?: string,
+ *          clusters?: Array<{key?: string, count?: string|number, errorRate?: string|number, samples?: string[]}>}} [input]
  * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
  */
 function buildClusterNoteMessages(input) {
@@ -879,9 +892,10 @@ const LOCATOR_SYSTEM_PROMPT = [
 /**
  * 组装「元素定位建议」的 messages。
  *
- * @param {object} input
- *   { pageName, pageUrl, elementName, html }
- *   **html 必须是调用方已经脱敏过的**（forPaste 的出口；本函数不脱敏，理由同文件头）。
+ * 形状：{ pageName, pageUrl, elementName, html }
+ * **html 必须是调用方已经脱敏过的**（forPaste 的出口；本函数不脱敏，理由同文件头）。
+ *
+ * @param {{pageName?: string, pageUrl?: string, elementName?: string, html?: string}} [input]
  * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
  */
 function buildLocatorMessages(input) {

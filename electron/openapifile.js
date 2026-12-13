@@ -108,7 +108,7 @@ function loadFile(filePath) {
  * 解析 OpenAPI 文件，返回接口列表（**不写数据库**）。
  *
  * @param {string} filePath
- * @returns {{ok: boolean, items?: any[], doc?: string, message?: string}}
+ * @returns {{ok: boolean, items?: any[], doc?: string, file?: string, message?: string, code?: string}}
  */
 function parseFile(filePath) {
   const loaded = loadFile(filePath);

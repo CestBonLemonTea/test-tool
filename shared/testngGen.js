@@ -48,9 +48,10 @@ function isValidClassName(name) {
 /**
  * 生成 testng.xml。
  *
- * @param {object} input
- * @param {Array<{name:string, classes:string[], comment?:string}>} input.tests
+ * @param {object} [input]
+ * @param {Array<{name:string, classes:string[], comment?:string}>} [input.tests]
  *        测试分组：一个 <test> 节点一组。classes 是**全限定类名**或**简单类名**。
+ *        （写成可选：没传就按「没有分组」处理并给出告警，调用方不必先判空。）
  * @param {string} [input.suiteName]
  * @param {'none'|'methods'|'tests'|'classes'|'instances'} [input.parallel]
  * @param {number} [input.threadCount]

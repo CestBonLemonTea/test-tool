@@ -156,10 +156,26 @@ function collectSecrets(blocks) {
 }
 
 /**
+ * 已勾选积木的填写值（左侧表单填什么这里就有什么，没填的字段不出现）。
+ *
+ * 每个字段都写成 `string|number|boolean` 的可选值：表单值本来就是这个三样之一，
+ * 具体怎么转（数字 / 布尔 / 字符串）由生成器按字段自己判，不在这里收紧。
+ *
+ * @typedef {object} ConfigBlocks
+ * @property {{name?: string, baseUrl?: string, apiPrefix?: string}} [env]
+ * @property {{driver?: string, host?: string, port?: string|number, database?: string, user?: string, charset?: string}} [db]
+ * @property {{loginPath?: string, userSelector?: string, passwordSelector?: string, submitSelector?: string, defaultAccount?: string, successCheck?: string}} [login]
+ * @property {{items?: Array<{label?: string, account?: string}>}} [accounts]
+ * @property {{name?: string, headless?: boolean|string, timeoutMs?: string|number, slowMo?: string|number, viewport?: string, retry?: string|number}} [browser]
+ * @property {{allureDir?: string, logLevel?: string, screenshotOnFail?: boolean|string}} [report]
+ * @property {{items?: Array<string>|string}} [variables]
+ */
+
+/**
  * 生成 config.yaml。
  *
- * @param {object} input
- * @param {object} input.blocks   已勾选积木的填写值，形如 { env: {...}, db: {...}, ... }
+ * @param {object} [input]
+ * @param {ConfigBlocks} [input.blocks]   已勾选积木的填写值，形如 { env: {...}, db: {...}, ... }
  * @param {string} [input.generatedAt] 时间戳（测试时可注入固定值）
  * @param {string} [input.toolVersion] 平台版本，写进文件头
  * @param {string} [input.commentLang] 'zh' | 'en'，注释语言（默认 zh）

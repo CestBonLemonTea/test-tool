@@ -19,8 +19,6 @@
  * 2. 只能引用**前面步骤已定义**的变量，否则宁可生成一句警告也不假装能跑。
  * 3. 接口快照（method/path/headers/body）在**选接口的那一刻**就抄进步骤里，
  *    生成时不再回查 apis 集合 —— 接口记录后来被改 / 被删，已存的流程照样生成得出来。
- *
- * @returns {{ code: string, imports: string[], warnings: string[], variables: Array<{name:string,fromStep:number,type:string}> }}
  */
 
 const { actionById, isIdentifier } = require('./apiActions.js');
@@ -622,13 +620,15 @@ const DIG_HELPER = [
  * ============================================================ */
 
 /**
- * @param {object} o
- *   steps    [{ actionId, params }]（call 的 params 里带接口快照）
- *   before   可选，**前置步骤**（v0.76.0）：登录 / 取 token / 造数据
- *   after    可选，**后置步骤**（v0.76.0）：清理 / 登出
- *   lang     'java' | 'python'
- *   baseUrl  可选，生成时拼在 path 前
- *   testName 可选，测试方法名
+ * 一条流程步骤：`{ actionId, params }`。call 的 params 里带接口快照。
+ *
+ * @typedef {object} FlowStep
+ * @property {string} [actionId] 积木 id（不认识就跳过并告警）
+ * @property {object} [params]   这个积木的参数
+ */
+
+/**
+ * 生成入参。
  *
  * 三段的分工（v0.76.0）：
  *   before → Java `@BeforeMethod` / Python 独立函数 `_before_xxx()`
@@ -642,7 +642,32 @@ const DIG_HELPER = [
  * 为什么后置用 @AfterMethod 且**不吞异常**：
  *   清理失败本身就是要知道的事（数据没删干净会污染下一次）。
  *   但 TestNG 的 @AfterMethod 抛异常不会掩盖 @Test 的失败，两者都会报 —— 正好。
- * @returns {{ code: string, imports: string[], warnings: string[], variables: Array<{name:string,fromStep:number,type:string}> }}
+ *
+ * @typedef {object} ApiFlowInput
+ * @property {FlowStep[]} [steps]    主体步骤 [{ actionId, params }]（call 的 params 里带接口快照）
+ * @property {FlowStep[]} [before]   可选，**前置步骤**（v0.76.0）：登录 / 取 token / 造数据
+ * @property {FlowStep[]} [after]    可选，**后置步骤**（v0.76.0）：清理 / 登出
+ * @property {string} [lang]         'java' | 'python'
+ * @property {string} [baseUrl]      可选，生成时拼在 path 前
+ * @property {string} [testName]     可选，测试方法名
+ * @property {string} [packageName]  Java 基包名（可选，落进 fileCode 的 package 行）
+ * @property {import('./envResolve').EnvVar[]} [envVars] 环境变量表（调用方已按「绑定环境 → 当前环境」选好）
+ * @property {Function} [envSub]     替换函数（shared/envResolve.js 的 substituteEnvVars）：(text, opts) => string
+ */
+
+/**
+ * 生成结果。
+ *
+ * fileCode / testClassName 是 v0.65 之后加的「完整可编译文件」与推导出的类名 ——
+ * 原来的返回类型标注里漏了它们，tsc 就按「返回了多余字段」报错。
+ *
+ * 注意：没选任何步骤时返回的是**退化版**（fileCode / testClassName / envVarsReceipt 都没有，
+ * 只有一条告警）—— 调用方必须先看 warnings，不能假定字段齐全。
+ *
+ * @param {ApiFlowInput} [o]
+ * @returns {{ code: string, fileCode?: string, testClassName?: string, imports: string[], warnings: string[],
+ *            variables: Array<{name:string,fromStep:number,type:string}>,
+ *            envVarsReceipt?: {used: string[], secrets: string[], missing: string[]} }}
  */
 function generateApiFlow(o) {
   const input = o || {};

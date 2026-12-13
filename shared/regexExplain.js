@@ -1278,11 +1278,38 @@ const CLASS_UNIT = Object.freeze({
 });
 
 /**
+ * 解析器产出的平铺节点（`{kind, raw, desc, start, end, depth, …}`）。
+ *
+ * 只声明下面几处真正读到的字段；其余字段（各种 kind 专有的）按需自己带，
+ * 所以留了索引签名 —— 否则每加一种节点都要回来改这个 typedef。
+ *
+ * @typedef {object} RegexItem
+ * @property {string} kind   节点类型：literal / char / charclass / class / any / anchor / group / alt / quantifier / noop / flags / ignored …
+ * @property {string} [raw]  源码原文
+ * @property {string} [desc] 解析器给的说明文字
+ * @property {number} start  在正则里的起点
+ * @property {number} end    在正则里的终点
+ * @property {number} depth  嵌套层数
+ */
+
+/**
+ * foldTerms 折出来的 term：一个原子 + 可能挂在它后面的量词 + （分组才有）子分支。
+ *
+ * @typedef {object} RegexTerm
+ * @property {RegexItem} item
+ * @property {RegexItem|null} quant
+ * @property {Array<RegexTerm[]>|null} branches
+ */
+
+/**
  * 把平铺节点折成 term 树。
  *
  * 解析器把量词当成**兄弟节点**压栈（`{9}` 的 desc 自己写着「前面的「\d」」），
  * 所以拼句子必须先折叠：`原子 + 紧随其后的量词` = 一个短语。
  * 分组是特例：组本身在 depth d，组内子项在 d+1，组后面跟的量词又回到 d。
+ *
+ * @param {RegexItem[]} items
+ * @returns {RegexTerm[][]} 分支数组（顶层有 `a|b` 时长度 > 1）
  */
 function foldTerms(items) {
   let i = 0;
@@ -1562,7 +1589,11 @@ const JOIN = '，接着是';
 
 /**
  * 生成一个 term 的短语片段。
- * @returns {{text:string, at:number|null, end:number|null}}
+ *
+ * `lit` 只在「单个字面量」那支出现（留给 mergeLiterals 合并 `\.com`），所以是可选的。
+ *
+ * @param {RegexTerm} node
+ * @returns {{text:string, at:number|null, end:number|null, lit?:string}}
  */
 function termPhrase(node) {
   const it = node.item;
@@ -1748,7 +1779,7 @@ function casualUnitText(u, n) {
 
 /**
  * 口语档句子。返回 null 表示「这一段说不准」，调用方用 buildSentence 兜底。
- * @param {Array<Array<object>>} branches foldTerms() 的结果
+ * @param {RegexTerm[][]} branches foldTerms() 的结果
  */
 function casualSentence(branches) {
   if (!branches || branches.length !== 1) return null;

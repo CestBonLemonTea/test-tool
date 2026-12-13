@@ -444,6 +444,13 @@ async function checkUpdate(force) {
     const wantedName = safeAssetName(rawAsset.name) || `test-tool-Setup-${latest}-x64.exe`;
     const wantedUrl = isAllowedUpdateUrl(rawAsset.url) ? String(rawAsset.url).trim() : `${DOWNLOAD_BASE}/${tag}/${wantedName}`;
 
+    /**
+     * 初值的形状要和 fetchLatestManifest 的返回对齐（含 sha512 / name / size 这些可选字段），
+     * 否则 tsc 会把这里推断成「只有 ok + message 的窄对象」，
+     * 下面 `manifest = await fetchLatestManifest(tag)` 就赋不进去（TS2322）。
+     *
+     * @type {{ok: boolean, sha512?: string, name?: string, size?: number, message?: string}}
+     */
     let manifest = { ok: false, message: '没有取到 latest.yml' };
     try {
       manifest = await fetchLatestManifest(tag);
@@ -596,7 +603,7 @@ function probe(url) {
  * 抽成纯函数是为了能单测：给一个假 EventEmitter 就能钉住
  * 「abort / aborted 一定回调」和「close 只在确实取消时才算中断」。
  *
- * @param {object} target req 或 res（任何带 on/once 的事件源）
+ * @param {{on: (ev: string, fn: (...a: any[]) => void) => any, once?: (ev: string, fn: (...a: any[]) => void) => any}} target req 或 res（任何带 on/once 的事件源）
  * @param {() => boolean} isCancelled 只有用户真的取消了，close 才算异常中断
  * @param {() => void} onAbort 中断时的回调（调用方自己用 settled 做幂等）
  */
@@ -984,8 +991,13 @@ const SEGMENT_MAX_ATTEMPTS = 3;
 /**
  * 起一个脱手的等待器（cmd 批处理）去装；**等到它写下第一行日志才算成功**，
  * 起不来就让调用方退回「直接拉起安装包」。
+ *
+ * 返回类型必须包 Promise：async 函数吐出来的永远是 Promise，
+ * 写成裸对象会让 `const r = await launchWhenExited(...)` 被推断成对象本身，
+ * 下游 `r.ok` 看着对、其实是在 Promise 上取的属性（tsc 报 TS1064 就是在指这个）。
+ *
  * @param {string} target 安装包绝对路径
- * @returns {{ ok: boolean, message?: string, log?: string }}
+ * @returns {Promise<{ ok: boolean, message?: string, log?: string }>}
  */
 async function launchWhenExited(target) {
   const dir = downloadDir();

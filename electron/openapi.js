@@ -40,15 +40,63 @@ const MAX_SKIP_DETAIL = 8;
  */
 const MAX_RESOLVE_NODES = 50000;
 
+/**
+ * OpenAPI 3 / Swagger 2.0 文档里**本文件会读到的字段**（不是完整规范）。
+ *
+ * 为什么写成"松散"的形状而不是 `object`：`object` 上读任何属性都会报
+ * 「Property 'x' does not exist on type 'object'」，而文档是外部 JSON，
+ * 字段一定存在与否不可知 —— 所以全部标成可选，读出来可能是 undefined，
+ * 调用点本来也都做了兜底（`|| ''`、isObj 判断）。
+ *
+ * 为什么不用 `Record<string, any>`：那样等于放弃检查，
+ * 拼错的字段名（比如把 `servers` 写成 `server`）就查不出来了。
+ *
+ * @typedef {object} OpenApiDoc
+ * @property {string} [openapi]   OpenAPI 3 的版本号（如 '3.0.3'）
+ * @property {string} [swagger]   Swagger 2.0 的版本号（出现即判为非 OpenAPI 3）
+ * @property {Record<string, any>} [paths] 路径表：'/a/b' → pathItem
+ * @property {{title?: string, version?: string}} [info]
+ * @property {{url?: string, description?: string, variables?: Record<string, any>}[]} [servers]
+ * @property {string} [host]      Swagger 2.0：服务主机
+ * @property {string} [basePath]  Swagger 2.0：路径前缀
+ * @property {string[]} [schemes] Swagger 2.0：协议列表
+ */
+
+/**
+ * 库里已存在的接口记录（diffApi 的 before）与这次解析出的新条目（after）。
+ *
+ * 只列 diffApi 真正读取的四个成员；库里的记录字段很多，这里不重复声明
+ * （多声明一份就会有人指着它说「和 shared/collections.js 对不上」）。
+ *
+ * @typedef {object} ApiDiffSide
+ * @property {any} [paramSpec]  参数表（可能是 JSON 文本，也可能是数组）
+ * @property {string} [reqSchema]  请求体 schema 文本
+ * @property {string} [respSchema] 响应体 schema 文本
+ */
+
 function isObj(v) {
   return !!v && typeof v === 'object' && !Array.isArray(v);
 }
 
 /**
+ * 带 `code` 的 Error。
+ *
+ * 本仓的惯例是「在 Error 上挂一个 code 给上层判类型」
+ * （ipc/rpc.js 的 toIpcError、ipc-guard.js 的 LOCKED 都是这个形状），
+ * 而 TS 的 Error 类型上没有 code —— 不是误报，是类型定义确实缺这条。
+ * 所以这里把「本函数返回带 code 的 Error」写进签名，不靠 any。
+ *
+ * @typedef {Error & {code?: string}} CodedError
+ */
+
+/**
  * 预算用尽：抛出去让上层（apis:sync / openapifile.parseFile）变成一句明确的失败。
  * 不在这里返回半成品 —— 半展开的 schema 会被当成「文档就这样」写进库。
+ *
+ * @returns {CodedError}
  */
 function tooComplexError() {
+  /** @type {CodedError} */
   const err = new Error(
     '文档过于复杂：展开 $ref / 别名超过 ' + MAX_RESOLVE_NODES + ' 个节点，已中止。请让开发在 Apifox 里把 schema 拆小一点再导出'
   );
@@ -499,8 +547,8 @@ function diffSchemaPair(beforeText, afterText, which) {
 
 /**
  * 比对库里旧记录与这次解析出来的新条目，只返回影响面相关的变更。
- * @param {object} before records.data（可能没有镜像字段）
- * @param {object} after  解析出来的新 item
+ * @param {ApiDiffSide} before records.data（可能没有镜像字段）
+ * @param {ApiDiffSide} after  解析出来的新 item
  * @returns {{kind:string,label:string,detail?:string}[]}
  */
 function diffApi(before, after) {
@@ -523,7 +571,7 @@ function diffApi(before, after) {
 }
 
 /**
- * @param {object} doc   JSON.parse 之后的 OpenAPI 文档
+ * @param {OpenApiDoc} doc   JSON.parse 之后的 OpenAPI 文档
  * @returns {{items: object[], stats: object, doc: object}}
  */
 function parseOpenApi(doc) {
@@ -644,7 +692,7 @@ function parseOpenApi(doc) {
  *   往里加字段等于改契约；而「服务地址」这件事跟接口条目是两条独立的线
  *   （一个文档 3 个 servers、0 个 paths 也说得通），所以拆成独立出口。
  *
- * @param {object} doc  JSON.parse 之后的 OpenAPI 3 / Swagger 2.0 文档
+ * @param {OpenApiDoc} doc  JSON.parse 之后的 OpenAPI 3 / Swagger 2.0 文档
  * @returns {{servers: {name:string, baseUrl:string, env:string}[], stats: object}}
  */
 function serversFromDoc(doc) {

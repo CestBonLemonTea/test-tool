@@ -60,6 +60,167 @@ const runner = require('./runner');
 const jtl = require('./jtl');
 const { buildCmdExeInvocation } = require('../shared/shell-safety');
 
+/* ========================================================================== *
+ * 零、形状声明（JSDoc typedef，纯注释，运行时零成本）
+ *
+ * 为什么要写这一层：本文件的 fs / path / spawn 全是**可注入**的（测试里传替身），
+ * 所以不能直接标成 `typeof import('fs')` —— 替身本来就只有 basename / existsSync
+ * 这几个成员。下面按「本文件真正用到的那几个成员」描述形状，替身和真模块都装得下。
+ * ========================================================================== */
+
+/**
+ * 本文件用到的 fs 成员子集（真 fs 和测试替身都满足）。
+ *
+ * @typedef {object} FsLike
+ * @property {(p:string) => boolean} existsSync
+ * @property {(p:string, opts?:{recursive?:boolean}) => (string|undefined)} mkdirSync
+ * @property {(p:string) => {size?:number, isFile?:() => boolean}} statSync
+ * @property {(p:string, flags?:string) => number} openSync
+ * @property {(fd:number, buf:Buffer, offset:number, len:number, pos:number) => number} readSync
+ * @property {(fd:number) => void} closeSync
+ * @property {(p:string, data:string|Buffer, encoding?:string) => void} writeFileSync
+ */
+
+/**
+ * 本文件用到的 path 成员子集。
+ *
+ * @typedef {object} PathLike
+ * @property {(p:string) => string} basename
+ * @property {(p:string) => string} dirname
+ * @property {(...parts:string[]) => string} join
+ */
+
+/**
+ * 一次压测的输出路径集合（start 回执和 run-exit 事件共用同一份）。
+ *
+ * @typedef {object} RunOutPaths
+ * @property {string} jtl      result.jtl
+ * @property {string} log      jmeter-run.log（JMeter 自己写的运行日志）
+ * @property {string} html     html-report 目录（`-o` 的目标，内含 index.html）
+ * @property {string} [stdout] jmeter-stdout.log（我们自己存的 stdout/stderr）
+ */
+
+/** @typedef {{lines:number, bytes:number}} JtlTick */
+
+/**
+ * result.jtl 行数观察器。tests 只用到 tick，但 lines()/bytes() 是公开接口，一起描述。
+ *
+ * @typedef {object} JtlWatcher
+ * @property {() => JtlTick} tick
+ * @property {() => number} lines
+ * @property {() => number} bytes
+ */
+
+/**
+ * createRunner 的内部运行状态（一个 runId 一份）。
+ *
+ * @typedef {object} RunState
+ * @property {string} runId
+ * @property {string} jmxFile
+ * @property {string} dir
+ * @property {RunOutPaths} paths
+ * @property {number} startedAt
+ * @property {number} timeoutMs
+ * @property {boolean} finished
+ * @property {ReturnType<typeof setInterval>|null} heartbeat
+ * @property {string} stderrTail
+ * @property {unknown} inner   runner.run 返回的句柄（只回传给 cancelRun，自己不碰）
+ * @property {JtlWatcher} watcher
+ * @property {boolean} [canceled]
+ */
+
+/**
+ * finish() / start 里接到的退出信息。
+ *
+ * @typedef {object} RunExitInfo
+ * @property {number|null} [code]       退出码（null = 没拿到，例如被取消）
+ * @property {string|null} [signal]     kill 信号
+ * @property {boolean} [timedOut]
+ * @property {boolean} [canceled]
+ * @property {string} [error]
+ * @property {{samples?:number}|null} [report] jtl.parseReportDir 的返回值
+ * @property {string} [parseError]
+ * @property {string} [message]         覆盖默认文案（不传就按 code / error 生成）
+ */
+
+/**
+ * 收尾时发给渲染进程的 `jmx:run-exit` 事件载荷。
+ *
+ * @typedef {object} RunExitEvent
+ * @property {string} runId
+ * @property {boolean} ok
+ * @property {number|null} code
+ * @property {string|null} signal
+ * @property {number} duration
+ * @property {boolean} timedOut
+ * @property {boolean} canceled
+ * @property {number} timeoutMs
+ * @property {string} phase
+ * @property {string} jmxFile
+ * @property {string} dir
+ * @property {RunOutPaths} paths
+ * @property {string|null} htmlIndex
+ * @property {number|null} samples
+ * @property {object|null} report
+ * @property {string} parseError
+ * @property {string} stderrTail
+ * @property {string} stdoutLog
+ * @property {string} message
+ */
+
+/**
+ * runner.run 的输出分块（runner 里 onData 的参数）。
+ *
+ * @typedef {object} RunChunk
+ * @property {string} [stream]
+ * @property {string} [text]
+ */
+
+/**
+ * createRunner 的依赖包（全部可注入，测试用假件跑完整流程）。
+ *
+ * @typedef {object} RunnerDeps
+ * @property {FsLike} [fs]
+ * @property {PathLike} [path]
+ * @property {(opts:object) => unknown} [spawnRun]
+ * @property {(id:unknown) => void} [cancelRun]
+ * @property {(dir:string) => ({samples?:number}|null)} [parseReportDir]
+ * @property {() => number} [now]
+ * @property {() => number} [rand]
+ * @property {(channel:string, payload:object) => void} [send]
+ * @property {typeof setInterval} [setInterval]
+ * @property {typeof clearInterval} [clearInterval]
+ */
+
+/**
+ * createRunner 的入参。
+ *
+ * @typedef {object} StartOpts
+ * @property {string} jmxFile
+ * @property {{jmeterPath?:string, reportDir?:string}} [settings]
+ * @property {number} [timeoutMs]
+ */
+
+/**
+ * 「没有在这次跑里定位到结果」用的失败对象。start 里有些步骤（前置检查）不产出 runId，
+ * 它们的失败对象不该被当成 start 成功回执的一部分。
+ *
+ * @typedef {object} StartFailure
+ * @property {boolean} ok
+ * @property {string} code
+ * @property {string} message
+ */
+
+/**
+ * start 的成功回执（只有真正起来之后才有 runId / dir / paths）。
+ *
+ * @typedef {object} StartOk
+ * @property {boolean} ok
+ * @property {string} runId
+ * @property {string} dir
+ * @property {RunOutPaths} paths
+ */
+
 /** 单次压测的硬上限：30 分钟。超时按取消处理（杀树 + 回执 timedOut） */
 const RUN_TIMEOUT_MS = 30 * 60 * 1000;
 /** 运行中「心跳」间隔：用来看 result.jtl 长了多少（顺便让面板知道还活着） */
@@ -128,7 +289,7 @@ function tailOf(rand) {
  *   - 空了就退回 `jmx`。
  *
  * @param {string} file jmx 文件名或完整路径
- * @param {object} [path] path 模块替身（测试注入）
+ * @param {PathLike} [path] path 模块替身（测试注入）
  * @returns {string}
  */
 function jmxBaseName(file, path) {
@@ -147,13 +308,14 @@ function jmxBaseName(file, path) {
  * 撞名（已经存在）就换一个随机尾巴重试；重试 MAX_DIR_ATTEMPTS 次还在
  * → 直接拒绝（宁可报错，也不往一个已有结果的目录里塞东西 —— `-o` 也要求目标不存在）。
  *
- * @param {object} opts
- * @param {string} opts.reportDir 报告根（settings.reportDir）
- * @param {string} opts.jmxFile   jmx 绝对路径
- * @param {number} [opts.now]     当前时间（测试注入）
- * @param {() => number} [opts.rand] 随机源（测试注入）
- * @param {object} [opts.fs]      fs 替身（测试注入）
- * @param {object} [opts.path]    path 替身（测试注入）
+ * @param {{
+ *   reportDir?: string,
+ *   jmxFile?: string,
+ *   now?: number,
+ *   rand?: () => number,
+ *   fs?: FsLike,
+ *   path?: PathLike
+ * }} opts
  * @returns {{ok:true, dir:string, name:string, stamp:string, tail:string, jtlPath:string, logPath:string, stdoutPath:string, htmlDir:string}
  *          |{ok:false, code:string, message:string}}
  */
@@ -203,11 +365,12 @@ function buildRunDir(opts) {
  * 只看这一个函数的返回值就能知道**跑的是哪条命令**（测试直接断言 args），
  * 真正的 spawn 交给 runner.run（.bat 的引号封装在 shared/shell-safety.js）。
  *
- * @param {object} opts
- * @param {string} opts.jmeterPath settings.jmeterPath（必须是 .bat）
- * @param {string} opts.jmxFile    jmx 绝对路径
- * @param {object} opts.paths      buildRunDir 的返回值
- * @param {object} [opts.path]     path 替身
+ * @param {{
+ *   jmeterPath?: string,
+ *   jmxFile?: string,
+ *   paths?: {jtlPath?: string, logPath?: string, htmlDir?: string},
+ *   path?: PathLike
+ * }} opts
  * @returns {{cmd:string, args:string[], cwd:string, paths:object}}
  */
 function buildRunCommand(opts) {
@@ -242,9 +405,7 @@ function previewInvocation(command) {
  * 命令行下它会 `start` 掉 java、立刻返回 0 —— 看起来「跑完了」，其实什么都没跑。
  * 这正是历史上犯过的「假成功」，必须在入口就挡住。
  *
- * @param {object} opts
- * @param {string} opts.jmeterPath 设置里的 jmeter 路径
- * @param {object} [opts.fs]
+ * @param {{jmeterPath?: string, fs?: FsLike}} opts
  * @returns {{ok:true, bat:string}|{ok:false, code:string, message:string}}
  */
 function checkEnvironment(opts) {
@@ -281,9 +442,7 @@ function checkEnvironment(opts) {
 /**
  * 报告根检查：必须有值；不存在就建（用户自己配的目录，创建是安全的）。
  *
- * @param {object} opts
- * @param {string} opts.reportDir
- * @param {object} [opts.fs]
+ * @param {{reportDir?: string, fs?: FsLike}} opts
  * @returns {{ok:true, root:string, created:boolean}|{ok:false, code:string, message:string}}
  */
 function checkReportRoot(opts) {
@@ -314,11 +473,8 @@ function checkReportRoot(opts) {
  * 面板上写「已记录 320 次请求」比「已写 41 KB」有用。
  * 为什么不用 readFileSync 整读：压测跑久了 jtl 能到几百 MB。
  *
- * @param {object} opts
- * @param {string} opts.jtlPath
- * @param {object} [opts.fs]
- * @param {number} [opts.maxBytesPerTick] 单次最多读多少（防止一 tick 卡住界面）
- * @returns {{tick: () => {lines:number, bytes:number}, lines: () => number, bytes: () => number}}
+ * @param {{jtlPath?: string, fs?: FsLike, maxBytesPerTick?: number}} opts
+ * @returns {JtlWatcher}
  */
 function createJtlWatcher(opts) {
   const o = opts || {};
@@ -392,12 +548,18 @@ function keepTail(prev, chunk, max) {
  *   now / rand       时间与随机源
  *   send             (channel, payload) => void，把事件发给渲染进程
  *
- * @param {object} deps
- * @returns {{start:Function, cancel:Function, active:()=>object|null, runId:()=>string}}
+ * @param {RunnerDeps} deps
+ * @returns {{start:(opts:StartOpts) => (StartOk|StartFailure),
+ *            cancel:(runId?:string) => ({ok:boolean, code?:string, message?:string}),
+ *            active:() => ({runId:string, dir:string, paths:RunOutPaths, jmxFile:string}|null),
+ *            runId:() => string}}
  */
 function createRunner(deps) {
+  /** @type {RunnerDeps} */
   const d = deps || {};
-  const fs = d.fs || fsDefault;
+  /** @type {FsLike} */
+  const fs = /** @type {FsLike} */ (d.fs || fsDefault);
+  /** @type {PathLike} */
   const path = d.path || pathDefault;
   const spawnRun = d.spawnRun || runner.run;
   const cancelRun = d.cancelRun || runner.cancel;
@@ -408,10 +570,15 @@ function createRunner(deps) {
   const setTimer = d.setInterval || setInterval;
   const clearTimer = d.clearInterval || clearInterval;
 
-  /** 当前这次跑的状态；null = 空闲 */
+  /** 当前这次跑的状态；null = 空闲
+   * @type {RunState|null} */
   let active = null;
   let seq = 0;
 
+  /**
+   * @param {string} channel
+   * @param {object} payload
+   */
   const emit = (channel, payload) => {
     try {
       send(channel, payload);
@@ -420,6 +587,12 @@ function createRunner(deps) {
     }
   };
 
+  /**
+   * @param {RunState} state
+   * @param {string} name
+   * @param {string} [message]
+   * @param {object} [extra] 附加字段（progress / samples / bytes…）
+   */
   const phase = (state, name, message, extra) => {
     if (PHASES.indexOf(name) < 0) return;
     emit(
@@ -440,8 +613,8 @@ function createRunner(deps) {
   /**
    * 收尾：只收一次。
    *
-   * @param {object} state
-   * @param {object} info { ok, code, signal, timedOut, canceled, error, report, parseError }
+   * @param {RunState} state
+   * @param {RunExitInfo} info { ok, code, signal, timedOut, canceled, error, report, parseError }
    */
   const finish = (state, info) => {
     if (state.finished) return;
@@ -475,7 +648,8 @@ function createRunner(deps) {
 
     phase(state, finalPhase, message, { progress: finalPhase === 'done' ? 100 : undefined });
 
-    emit('jmx:run-exit', {
+    /** @type {RunExitEvent} */
+    const exitEvent = {
       runId: state.runId,
       ok,
       code: exitCode,
@@ -490,27 +664,27 @@ function createRunner(deps) {
       paths: state.paths,
       /** HTML 报告入口（`-o` 目录下的 index.html）：前端「打开 HTML 报告」直接用它 */
       htmlIndex: state.paths && state.paths.html ? path.join(state.paths.html, 'index.html') : null,
-      samples: info.report ? info.report.samples : null,
+      samples: info.report && typeof info.report.samples === 'number' ? info.report.samples : null,
       report: info.report || null,
       parseError: String(info.parseError || ''),
       stderrTail: state.stderrTail,
-      stdoutLog: state.paths && state.paths.stdoutPath,
+      stdoutLog: state.paths ? state.paths.stdout : null,
       message
-    });
+    };
+
+    emit('jmx:run-exit', exitEvent);
   };
 
   return {
     /**
      * 开始一次压测。
      *
-     * @param {object} opts
-     * @param {string} opts.jmxFile  jmx 绝对路径（调用方已经过 assertPathIn）
-     * @param {object} opts.settings 设置（取 jmeterPath / reportDir）
-     * @param {number} [opts.timeoutMs] 覆盖超时（测试用）
-     * @returns {{ok:true, runId:string, dir:string, paths:object}|{ok:false, code:string, message:string}}
+     * @param {StartOpts} opts
+     * @returns {StartOk|StartFailure}
      */
     start(opts) {
-      const o = opts || {};
+      /** @type {StartOpts} */
+      const o = /** @type {StartOpts} */ (opts || {});
       const jmxFile = String(o.jmxFile == null ? '' : o.jmxFile);
       const settings = o.settings || {};
 
@@ -525,13 +699,13 @@ function createRunner(deps) {
       }
 
       const env = checkEnvironment({ jmeterPath: settings.jmeterPath, fs });
-      if (!env.ok) return env;
+      if (env.ok !== true) return { ok: false, code: env.code, message: env.message };
 
       const rootInfo = checkReportRoot({ reportDir: settings.reportDir, fs });
-      if (!rootInfo.ok) return rootInfo;
+      if (rootInfo.ok !== true) return { ok: false, code: rootInfo.code, message: rootInfo.message };
 
       const built = buildRunDir({ reportDir: rootInfo.root, jmxFile, now: now(), rand, fs, path });
-      if (!built.ok) return built;
+      if (built.ok !== true) return { ok: false, code: built.code, message: built.message };
 
       const command = buildRunCommand({ jmeterPath: env.bat, jmxFile, paths: built, path });
 
@@ -544,8 +718,10 @@ function createRunner(deps) {
       }
 
       seq += 1;
-      /** 对外回执用的路径集合（html 是目录，其余是文件）—— exit 事件和 start 回执共用同一份 */
+      /** 对外回执用的路径集合（html 是目录，其余是文件）—— exit 事件和 start 回执共用同一份
+       * @type {RunOutPaths} */
       const outPaths = { jtl: built.jtlPath, log: built.logPath, html: built.htmlDir, stdout: built.stdoutPath };
+      /** @type {RunState} */
       const state = {
         runId: 'jmx-run-' + seq + '-' + now(),
         jmxFile,
@@ -578,6 +754,7 @@ function createRunner(deps) {
         emit('jmx:run-output', { runId: state.runId, stream: chunk.stream || 'stdout', text: String(chunk.text || '') });
       };
 
+      /** @param {RunExitInfo} res */
       const onExit = (res) => {
         const r = res || {};
         if (state.finished) return;

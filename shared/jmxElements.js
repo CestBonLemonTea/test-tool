@@ -90,6 +90,16 @@ const ASSERT_TYPE = {
  *   { key, label, type, required, default, placeholder, help, options }
  *   type: text | number | bool | select
  */
+
+/**
+ * 已校验的参数值：键是 fields 里声明的 key，值一律按「字符串或布尔」看待
+ * （用户填的就是文本，xml() 里再自己转）。
+ *
+ * 为什么值类型写 `string|number|boolean` 而不是 any：这几类就是界面能产出的全部，
+ * 写清楚之后 xml() 里 `String(v.x)` / `toBool(v.x)` 的用法才有据可依。
+ *
+ * @typedef {Record<string, string|number|boolean|undefined|null>} ElementValues
+ */
 const ELEMENTS = {
   jsonExtractor: {
     key: 'jsonExtractor',
@@ -108,7 +118,7 @@ const ELEMENTS = {
     ],
     /**
      * 生成 XML 片段。
-     * @param {object} v 已校验的参数值
+     * @param {ElementValues} v 已校验的参数值
      * @param {number} depth 缩进层级
      */
     xml(v, depth) {
@@ -304,7 +314,7 @@ function getElement(key) {
  *
  * @param {string} key 元件 key
  * @param {object} raw 用户填的原始值
- * @returns {{ok: boolean, message?: string, values?: object}}
+ * @returns {{ok: boolean, message?: string, values?: ElementValues}}
  */
 function normalizeValues(key, raw) {
   const def = getElement(key);
@@ -348,7 +358,7 @@ function normalizeValues(key, raw) {
  *   这里只负责把选择原样带出去。
  *
  * @param {Array} list
- * @returns {{items: Array<{kind: string, values: object, summary: string, appliesTo: string}>, dropped: string[]}}
+ * @returns {{items: Array<{kind: string, values: ElementValues, summary: string, appliesTo: string}>, dropped: string[]}}
  */
 function normalizeNative(list) {
   const items = [];
@@ -375,7 +385,7 @@ function normalizeNative(list) {
 
 /**
  * 生成一个原生元件的 XML 片段。
- * @param {{kind: string, values: object}} item
+ * @param {{kind: string, values: ElementValues}} item
  * @param {number} depth
  */
 function elementXml(item, depth) {

@@ -9,6 +9,11 @@ const sharedHelpers = require('../shared-helpers');
 const workspaceDerive = require('../workspace-derive');
 const settingsSchema = require('../../shared/settings-schema');
 
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const {
     handle,
@@ -63,6 +68,15 @@ function register(deps) {
     const rejected = [];
     for (const key of execKeys) {
       if (!patch || patch[key] === undefined) continue;
+      /*
+       * checkExecSetting 的 @returns 本身是写对的判别联合
+       * （`{ok:true,value} | {ok:false,code,message}`），但 shared-helpers.js 自身
+       * 还有一批 checkJs 错误没清（不归本批次），导出类型在消费端被拓宽成两边都带 ok 的联合，
+       * 于是 `if (!res.ok)` 收窄不出 code / message（布尔字面量判别在这种 strict:false 配置下失效）。
+       * 下面按「成功带 value、失败带 code+message」的单一形状收口，
+       * 与上游 JSDoc 语义一致；上游修好后可以撤掉。
+       */
+      /** @type {{ok: boolean, value?: string, code?: string, message?: string}} */
       const res = sharedHelpers.checkExecSetting(key, patch[key]);
       if (!res.ok) {
         rejected.push({ key, code: res.code, message: res.message });

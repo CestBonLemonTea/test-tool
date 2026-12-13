@@ -24,13 +24,12 @@
     "isolatedModules": true,
     "forceConsistentCasingInFileNames": true,
     "types": [
-      "react",
-      "react-dom"
+      "node"
     ]
   },
   "include": [
-    "electron/ipc/ipc-errors.js",
-    "electron/ipc-guard.js"
+    "electron/**/*.js",
+    "shared/**/*.js"
   ],
   "exclude": [
     "node_modules",

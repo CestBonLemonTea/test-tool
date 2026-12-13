@@ -62,8 +62,8 @@ function fullValue(v) {
 
 /**
  * JSON → 表格行
- * @param {any} obj 解析后的 JSON
- * @returns {{key: string, value: string, title: string, complex: boolean}[]}
+ * @param {any} obj 解析后的 JSON（任意形状，所以是 any）
+ * @returns {Array<{key: string, value: string, title: string, complex: boolean, type: string}>}
  */
 function jsonToRows(obj) {
   const rows = [];
@@ -107,6 +107,7 @@ function jsonToRows(obj) {
  *   Content-Type: application/json
  *   Authorization: Bearer xxx
  * @param {string} text
+ * @returns {Array<{key: string, value: string, title: string, complex: boolean, type: string}>}
  */
 function headersToRows(text) {
   const rows = [];
@@ -149,7 +150,7 @@ function tryParseJson(text) {
  * @param {string} raw 字段原文
  * @returns {{
  *   canTable: boolean,
- *   rows: {key,value,title,complex}[],
+ *   rows: {key,value,title,complex,type}[],
  *   total: number,
  *   message?: string
  * }}
@@ -174,6 +175,8 @@ function looksLikeForm(text) {
  * form-urlencoded → 表格行
  * 输入：`name=Hello%20Kitty&status=sold`
  * 输出：[{key:'name', value:'Hello Kitty', type:'string', ...}]
+ * @param {string} text
+ * @returns {Array<{key: string, value: string, title: string, complex: boolean, type: string}>}
  */
 function formToRows(text) {
   const rows = [];

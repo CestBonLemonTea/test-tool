@@ -256,6 +256,7 @@ function makeParticle(kind, width, height, rand, layerIndex) {
  * @param {number} width     画布逻辑宽（CSS px，**不是** devicePixelRatio 后的物理宽）
  * @param {number} height    画布逻辑高
  * @param {function} [rand]  随机源，默认 Math.random；测试传固定序列
+ * @param {number} [density] 密度百分比（30~200，默认 100）；非数字按默认值走
  * @returns {Array}          粒子数组（可为空）
  */
 function createField(kind, width, height, rand, density) {

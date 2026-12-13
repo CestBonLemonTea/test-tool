@@ -47,7 +47,9 @@ const MIME = {
  *
  * @param {string} distDir dist 目录的绝对路径
  * @param {string} rawUrl  形如 app://bundle/index.html
- * @returns {{ ok: true, file: string, mime: string } | { ok: false, status: number, reason: string }}
+ * @returns {{ ok: boolean, file?: string, mime?: string, status?: number, reason?: string }}
+ *   全可选字段而不是判别联合：JSDoc 会把字面量 true 放宽成 boolean，
+ *   判别联合在 JSDoc 下收窄不了，反而到处报「属性不存在」。
  */
 function resolveAssetPath(distDir, rawUrl) {
   let u;
@@ -107,10 +109,14 @@ function resolveAssetPath(distDir, rawUrl) {
  */
 function createHandler(deps) {
   const { distDir, net } = deps || {};
-  const log = (deps && deps.logger) || (() => {});
+  /** @type {(msg: string) => void} */
+  /** @type {(msg: string) => void} */
+  /** @type {(msg: string) => void} */
+  const log = /** @type {(msg: string) => void} */ (deps && deps.logger) || (() => {});
   if (!distDir) throw new Error('createHandler 需要 distDir');
 
   return async function handle(req) {
+    /* v0.100.0：返回体是全可选字段的对象，所以 if (!ok) 之后读 status/reason 都合法 */
     const resolved = resolveAssetPath(distDir, req && req.url);
     if (!resolved.ok) {
       log('[app://] 拒绝 ' + String(req && req.url) + ' -> ' + resolved.status + ' ' + resolved.reason);
@@ -177,6 +183,12 @@ function registerPrivileged(protocolApi) {
 /**
  * 把协议挂到 Electron 上。
  * @param {{ protocol: any, net: any, distDir: string, logger?: Function }} deps
+ */
+/**
+ * 把协议挂到 Electron 上。
+ *
+ * @param {any} app electron 的 app 对象（当前未使用，保留是为了签名稳定）
+ * @param {{ protocol: any, net: any, distDir: string, logger?: (msg: string) => void }} deps
  */
 function install(app, deps) {
   const { protocol: protoApi, net: netApi, distDir, logger } = deps || {};

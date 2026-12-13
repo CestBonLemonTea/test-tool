@@ -4,6 +4,8 @@
  * 从 main.js 搬迁而来，通道名/参数/返回值与搬迁前完全一致。
  *
  * 关联是软键：接口/用例被删掉后关联由 links:prune 清理。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
  */
 function register(deps) {
   const { handle, store, assertUnlocked } = deps;

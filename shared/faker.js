@@ -402,8 +402,8 @@ function renameOnTypeChange(field, newType, namer, takenNames) {
  * 生成一条数据。
  *
  * @param {string} type   类型 key
- * @param {object} opts   { from, to }（date 类型用）
- * @param {number} index  第几条（从 0 开始）。
+ * @param {{from?: string, to?: string}} [opts] { from, to }（date 类型用；其它类型忽略）
+ * @param {number} [index] 第几条（从 0 开始）。
  *                        只有「边界值」这种有序类型会用到；其他类型忽略，
  *                        所以老代码 t.fn() 不传也不会坏。
  */
@@ -416,9 +416,9 @@ function genOne(type, opts = {}, index = 0) {
 /**
  * 生成多行多列（多字段组合）。
  *
- * @param {Array<{name, type, fixed}>} fields 字段定义
+ * @param {Array<{name?: string, type?: string, fixed?: string}>} fields 字段定义
  * @param {number} count 行数
- * @param {object} opts { from, to }
+ * @param {{from?: string, to?: string}} [opts] { from, to }（date 类型用）
  * @returns {string[][]} 每行一个数组
  */
 function genRows(fields, count, opts = {}) {

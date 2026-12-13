@@ -315,6 +315,8 @@ function pathMatches(codePath, apiPath) {
  *   uncovered: any[],
  *   coveredList: any[],
  *   codePaths: {path: string, file: string, line: number}[],
+ *   scannedFiles?: number,
+ *   ruleIds?: string[],
  *   message?: string
  * }}
  */

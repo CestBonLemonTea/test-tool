@@ -14,6 +14,44 @@ const jmxWriteback = require('../jmx-writeback');
 const { createRunner } = require('../jmeter-run');
 const { acceptScanRoot } = require('../shared-helpers');
 
+/**
+ * CSV 落盘计划（shared/jmxCsv.js 的 planCsvPath 返回形状）。
+ *
+ * 在这里复述一遍而不是 import：planCsvPath 的 `@returns` 是**单一对象类型 + kind 四值联合**，
+ * 没有写成判别联合，所以 `kind === 'copy'` 收窄不出 copyFrom / copyTo；
+ * 加上本文件的兜底分支 `{kind:'none'}` 还会并进另一个类型。
+ * 用这个 typedef 在本地收口，字段全是可选的 —— 与上游 JSDoc 完全一致。
+ *
+ * @typedef {object} CsvPlan
+ * @property {'none'|'relative'|'same-dir'|'copy'} kind 怎么把 CSV 交给 jmx
+ * @property {string} [fileName] 写进 jmx 的文件名
+ * @property {string} [copyFrom] kind=copy 时的源绝对路径
+ * @property {string} [copyTo] kind=copy 时的目标绝对路径
+ * @property {string} [warning] 非致命提示
+ */
+
+/**
+ * jmx 扫描结果。
+ *
+ * 字段与 electron/jmx.js 的 scanJmxAsync `@returns` 逐个对齐，
+ * **只多一个 `jmeter`** —— 那是本域扫完立刻挂上去的（检测到的 jmeter.bat 路径 / 版本），
+ * 上游 JSDoc 没写它，但渲染层一直在读，所以这里补上。
+ *
+ * @typedef {object} JmxScanResult
+ * @property {string} root
+ * @property {object[]} files
+ * @property {number} totalFiles
+ * @property {object[]} errors
+ * @property {string} jmeterVersion
+ * @property {string} [error]
+ * @property {{path: string, version: string, found: boolean}} [jmeter]
+ */
+
+/**
+ * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
+ *
+ * @param {import('./ipc-deps').IpcDeps} deps
+ */
 function register(deps) {
   const {
     handle,
@@ -275,6 +313,14 @@ function register(deps) {
      * 比直接失败更坑（跑起来才报错，还得回头查）。
      */
     const csvName = payload.csv && String(payload.csv.fileName || '').trim();
+    /*
+     * 这里的类型要单独说一句：planCsvPath 返回的是**一个**对象类型，
+     * `kind` 是四值联合，而不是判别联合（没有「kind:'copy' 才带 copyFrom」这层）。
+     * 于是 `csvPlan.kind === 'copy'` 收窄不到 copyFrom / copyTo。
+     * 兜底分支 `{ kind: 'none' }` 又会被并成另一个类型。
+     * 用 CsvPlan 在本地把两边的并集收口，语义不变（下面照样按 kind 判）。
+     */
+    /** @type {CsvPlan} */
     const csvPlan = csvName ? jmxCsv.planCsvPath(csvName, targetDir) : { kind: 'none' };
     if (csvPlan.kind === 'copy') {
       if (!fs.existsSync(csvPlan.copyFrom)) {
@@ -312,6 +358,12 @@ function register(deps) {
      * 目录大一点就把主进程钉住几百毫秒 —— 主进程一停，所有 IPC 和窗口一起停。
      * 返回结构和同步版逐字段一致，渲染层不用改。
      */
+    /*
+     * scanJmxAsync 的 @returns 里没有 `jmeter` 字段，但本域紧接着就要把它挂上去
+     * （渲染层靠它显示「检测到的 JMeter 路径/版本」）。上游 electron/jmx.js 不归本批次改，
+     * 所以在这里把返回值标成 JmxScanResult —— 与上游字段逐个对齐，只多一个可选 jmeter。
+     */
+    /** @type {JmxScanResult} */
     const res = await jmxIndex.scanJmxAsync(dir, { jmeterVersion: version });
     res.jmeter = { path: bat, version, found: !!bat };
     return res;
