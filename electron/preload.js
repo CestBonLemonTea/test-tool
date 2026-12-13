@@ -127,7 +127,9 @@ contextBridge.exposeInMainWorld('api', {
   clearData: (target) => invoke('data:clear', { target }),
   getOptions: () => invoke('options:get'),
   saveOptions: (key, items) => invoke('options:save', { key, items }),
-  exportData: (includeSecrets, collection) => invoke('data:export', { includeSecrets: !!includeSecrets, collection }),
+  // v0.100.2：第三个参数 ids 可选；不传 = 全量（设置页那种整库导出照旧）
+  exportData: (includeSecrets, collection, ids) =>
+    invoke('data:export', { includeSecrets: !!includeSecrets, collection, ids: Array.isArray(ids) ? ids : null }),
   importData: (collection) => invoke('data:import', { collection }),
   importTemplate: (collection) => invoke('data:importTemplate', { collection }),
   exportDb: () => invoke('data:exportDb'),

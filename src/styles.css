@@ -1377,6 +1377,19 @@ body {
   min-width: 0;
 }
 
+/*
+ * 两行名称格（接口记录那种「方法徽标 + 名称」）。
+ *
+ * v0.100.2：原来 React 里挂了 `title-cell-block` 这个类，但**CSS 里根本没有它** ——
+ * 于是退回 flex 默认的 align-items: stretch，徽标被拉到和名称同高、
+ * 视觉上不居中。这里补上定义：垂直居中 + 允许换行。
+ */
+.title-cell-block {
+  align-items: center;
+  flex-wrap: wrap;
+  row-gap: 2px;
+}
+
 .title-cell .t {
   /*
     名称这一格永远是「第一行剩下的宽度」（v0.82.0）。

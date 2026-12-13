@@ -271,7 +271,7 @@ function searchableText(data: any): string {
  * 后者在 shared/collections.js 的 capabilities.headerActions 里。
  */
 const HEADER_ACTION_META: Record<HeaderAction, { label: string; icon: React.ReactNode }> = {
-  importData: { label: '导入备份', icon: <UploadOutlined /> },
+  importData: { label: '导入 JSON', icon: <UploadOutlined /> },
   importTemplate: { label: '下载模板', icon: <FileTextOutlined /> },
   exportData: { label: '导出', icon: <DownloadOutlined /> },
   refresh: { label: '刷新', icon: <ReloadOutlined /> },
@@ -2525,6 +2525,15 @@ React.useEffect(() => {
           {picked.length ? (
             <Space size={6} className="pg-bulk-bar">
               <span className="pg-bulk-count">已选 {picked.length} 条</span>
+              {/*
+               * v0.100.2：批量条加「导出选中」。
+               * 用户勾了几条想导出，不该再回到页头去猜"导出的是选中还是全部"。
+               */}
+              {hasHeaderAction(caps, 'exportData') ? (
+                <Button size="small" icon={<DownloadOutlined />} loading={busyIO} onClick={doExport}>
+                  导出选中
+                </Button>
+              ) : null}
               <Button
                 size="small"
                 danger

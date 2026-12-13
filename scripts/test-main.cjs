@@ -309,6 +309,43 @@ const call = (channel, payload) =>
     onlySites.records.length
   );
 
+  /*
+   * v0.100.2：导出认选中项。
+   *
+   * 用户报的 bug：列表有多选，但导出永远走全量。
+   * 这几条钉住新契约，同时保住「不传 ids = 全量」这个向后兼容承诺 ——
+   * 设置页的整库导出、导出含密码那些老路径都依赖它。
+   */
+  {
+    const saved2 = await call('records:save', { collection: 'sites', data: { name: '第二个站', url: 'https://b.example.com' }, tags: [] });
+
+    const byIds = storeMod.exportAll(false, null, [saved.id]);
+    check('按 id 导出：只含指定的那一条',
+      byIds.records.length === 1 && byIds.records[0].id === saved.id,
+      byIds.records.map((r) => r.id));
+
+    const all = storeMod.exportAll(false, null);
+    check('不传 ids 时是全量（老调用方零改动）', all.records.length >= 2, all.records.length);
+
+    const nullIds = storeMod.exportAll(false, null, null);
+    check('ids 传 null 也是全量', nullIds.records.length === all.records.length, nullIds.records.length);
+
+    const emptyIds = storeMod.exportAll(false, null, []);
+    check('ids 传空数组也是全量', emptyIds.records.length === all.records.length, emptyIds.records.length);
+
+    const ghost = storeMod.exportAll(false, null, [saved.id, 'no-such-id']);
+    check('ids 里混进不存在的 id：不报错，只是少几条', ghost.records.length === 1, ghost.records.length);
+
+    /*
+     * 清理：这几条断言会往 sites 里多塞一条记录，
+     * 而下面「删除后列表为空」那条断言假设集合里只有 1 条 —— 不清理就会把别人弄红。
+     */
+    await call('records:remove', { id: saved2.id });
+
+    const both = storeMod.exportAll(false, 'sqls', [saved.id]);
+    check('ids 和 collection 同时给时两者都生效（不越过集合边界）', both.records.length === 0, both.records.length);
+  }
+
   const removed = await call('records:remove', { id: saved.id });
   check('删除成功', removed === true);
   const afterDel = (await call('records:list', { collection: 'sites' })).items;

@@ -353,7 +353,7 @@ function register(deps) {
     return fail('BAD_TARGET', '未知的清除目标：' + (what || '(空)'), { target: what });
   }));
 
-  handle('data:export', async (e, { includeSecrets, collection } = {}) => {
+  handle('data:export', async (e, { includeSecrets, collection, ids } = {}) => {
     const stamp = new Date().toISOString().slice(0, 10);
     const conf = collection ? COLLECTION_MAP[collection] : null;
     const base = conf ? `测试工作台-${conf.name}-${stamp}.json` : `测试工作台-备份-${stamp}.json`;
@@ -363,7 +363,8 @@ function register(deps) {
       filters: [{ name: 'JSON', extensions: ['json'] }]
     });
     if (result.canceled || !result.filePath) return { ok: false };
-    const payload = store.exportAll(!!includeSecrets, collection || null);
+    /* v0.100.2：ids 不传 = 全量（老调用方零改动） */
+    const payload = store.exportAll(!!includeSecrets, collection || null, Array.isArray(ids) ? ids : null);
     fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8');
     return { ok: true, file: result.filePath, count: payload.records.length };
   });

@@ -3662,12 +3662,32 @@ function restoreFrom(filePath) {
   };
 }
 
-function exportAll(includeSecrets, collection) {
+/**
+ * 导出记录。
+ *
+ * @param {boolean} includeSecrets 是否带密码明文（集合页永远传 false）
+ * @param {string|null} collection 只导某个集合；null = 全部集合
+ * @param {string[]|null} ids v0.100.2：只导这些 id。**不传 / 空数组 = 全量**（老调用方零改动）
+ */
+function exportAll(includeSecrets, collection, ids) {
   // 回收站里的不导出：导出的是「还在的东西」，恢复用的整库备份另走 .db
-  const where = collection ? ' WHERE collection = ? AND deleted_at = 0' : ' WHERE deleted_at = 0';
-  const rows = all(`SELECT * FROM records${where} ORDER BY collection, updated_at DESC`, collection ? [collection] : []).map(
-    hydrate
-  );
+  const whereParts = ['deleted_at = 0'];
+  const params = [];
+  if (collection) {
+    whereParts.push('collection = ?');
+    params.push(collection);
+  }
+  /*
+   * 只导选中项：用 IN (?,?,…) 而不是在 JS 里过滤 ——
+   * 在 JS 里过滤意味着"先全查出来再筛"，记录多了白读一遍库。
+   */
+  const wanted = Array.isArray(ids) ? ids.filter((x) => x) : [];
+  if (wanted.length) {
+    whereParts.push('id IN (' + wanted.map(() => '?').join(',') + ')');
+    params.push(...wanted);
+  }
+  const where = ' WHERE ' + whereParts.join(' AND ');
+  const rows = all(`SELECT * FROM records${where} ORDER BY collection, updated_at DESC`, params).map(hydrate);
   const records = rows.map((r) => {
     // 深拷贝，避免改到缓存里的对象
     const data = JSON.parse(JSON.stringify(r.data || {}));
