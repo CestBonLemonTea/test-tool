@@ -87,7 +87,13 @@ function listJs(dir) {
  *   后者是裸注册 —— 锁定态也能调，等于「锁屏不是安全边界」。
  *   下面有一条护栏断言：**白名单之外，一个裸注册都不许有**。
  */
-const re = /(?:ipcMain\.)?handle\('([^']+)'/g;
+/*
+ * v0.97.0：收紧到「裸 handle( 或 ipcMain.handle(」。
+ * 原来只写 `(?:ipcMain\.)?handle(`，会把 `protoApi.handle('app', …)` 这种**别的对象**的
+ * handle 也算成 IPC 通道（app:// 协议上线后立刻误报 +1）。
+ * 用负向后瞻排除「前面紧跟 . 但不是 ipcMain.」的成员调用。
+ */
+const re = /(?<![.\w])(?:ipcMain\.)?handle\('([^']+)'/g;
 const seen = new Map();
 const dups = [];
 /** 通道 → 注册方式：'guarded'（带守卫）/ 'raw'（裸 ipcMain.handle） */

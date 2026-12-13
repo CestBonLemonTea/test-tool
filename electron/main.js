@@ -1,6 +1,6 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, clipboard, shell, Tray, Menu, globalShortcut, dialog, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, Tray, Menu, globalShortcut, dialog, nativeImage, protocol, net } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const store = require('./store');
@@ -11,6 +11,28 @@ const navGuard = require('./nav-guard');
 const workspaceDerive = require('./workspace-derive');
 // 设置项的唯一事实源（v0.95.0）：默认值 / 归一 / 白名单 / 下发清单都在那张表上
 const settingsSchema = require('../shared/settings-schema');
+// app:// 协议（v0.97.0）：让页面有正常 origin，为将来的 ESM 拆包铺路；
+// 这一版只换加载方式，产物仍是单个 IIFE，功能零变化。
+const appProtocol = require('./app-protocol');
+
+/** 回退开关：万一 app:// 在某个环境白屏，用 TT_LEGACY_FILE_PROTOCOL=1 先跑起来 */
+const USE_APP_PROTOCOL = String(process.env.TT_LEGACY_FILE_PROTOCOL || '') !== '1';
+
+/*
+ * 必须在 app ready **之前**注册特权 —— 晚了 Electron 会忽略，
+ * 表现是 app:// 被当成普通未知协议，页面白屏且控制台只说 "Failed to load"。
+ *   standard     —— 有正常的 origin（app://bundle），CSP 的 self 才有意义
+ *   secure       —— 视为安全上下文（crypto.subtle / 剪贴板 API 等要用）
+ *   supportFetchAPI / corsEnabled —— 将来 ESM import() 必须靠这两项
+ */
+if (USE_APP_PROTOCOL) {
+  try {
+    // Electron 45 起特权注册在 protocol 上（app.registerSchemesAsPrivileged 已移除）
+    appProtocol.registerPrivileged(protocol);
+  } catch (e) {
+    console.error('[app://] 特权注册失败，将回退 file://', e);
+  }
+}
 
 const DEBUG = process.env.TT_DEBUG === '1';
 if (DEBUG) app.commandLine.appendSwitch('remote-debugging-port', '9222');
@@ -266,7 +288,21 @@ function createWindow() {
   }
 
   Menu.setApplicationMenu(null);
-  win.loadFile(path.join(__dirname, '..', 'dist', 'index.html'));
+  /*
+   * v0.97.0：默认走 app://（正常 origin）；回退开关打开时仍用 file://。
+   * 两条路径都保留是有意的 —— 白屏时用户能立刻自救，而不用等我发新版。
+   */
+  const distIndex = path.join(__dirname, '..', 'dist', 'index.html');
+  if (USE_APP_PROTOCOL) {
+    win.loadURL(appProtocol.entryUrl()).catch((e) => {
+      console.error('[app://] loadURL 失败，回退 file://', e);
+      logStartup('[app://] loadURL 失败，回退 file://: ' + ((e && e.message) || e));
+      win.loadFile(distIndex);
+    });
+  } else {
+    logStartup('[app://] 已按 TT_LEGACY_FILE_PROTOCOL=1 回退 file://');
+    win.loadFile(distIndex);
+  }
 
   /**
    * 窗口显示的三重保险。
@@ -290,6 +326,40 @@ function createWindow() {
     logStartup('did-fail-load code=' + code + ' desc=' + desc + ' url=' + url);
     showOnce('did-fail-load');
   });
+
+  /*
+   * 启动自检（v0.97.0，只在 TT_SELFCHECK=1 时生效）。
+   *
+   * app:// 换掉 file:// 之后，最坏的表现是白屏，而日志里只有一句 did-fail-load。
+   * 这个钩子把页面真实状态写进 json，用来区分：
+   *   协议没加载 / IPC 没起来 / React 挂载失败 —— 三种白屏原因，一眼分得清。
+   * 正常启动不写任何文件。
+   */
+  if (String(process.env.TT_SELFCHECK || '') === '1') {
+    const outFile = path.join(process.cwd(), '_selfcheck.json');
+    win.webContents.on('did-finish-load', async () => {
+      try {
+        const info = await win.webContents.executeJavaScript(
+          'JSON.stringify({' +
+            'href: location.href,' +
+            'origin: location.origin,' +
+            'title: document.title,' +
+            'hasApi: typeof window.api === "object",' +
+            'rootChildren: (document.getElementById("root")||{children:[]}).children.length,' +
+            'hasSidebar: !!document.querySelector(".sidebar"),' +
+            'hasNavItem: !!document.querySelector(".nav-item"),' +
+            'navCount: document.querySelectorAll(".nav-item").length,' +
+            'bootDone: !document.getElementById("boot") || document.getElementById("boot").className.indexOf("done")>=0,' +
+            'bodyHead: (document.body.innerText||"").slice(0,100)' +
+            '}'
+        );
+        fs.writeFileSync(outFile, JSON.stringify({ ok: true, info: JSON.parse(info) }, null, 2), 'utf8');
+        logStartup('[selfcheck] 页面状态已写入 ' + outFile);
+      } catch (e) {
+        try { fs.writeFileSync(outFile, JSON.stringify({ ok: false, error: String((e && e.message) || e) }, null, 2), 'utf8'); } catch (e2) { /* 忽略 */ }
+      }
+    });
+  }
 
   // 保险 2：渲染进程崩溃也要显示
   win.webContents.on('render-process-gone', (e, details) => {
@@ -602,6 +672,17 @@ function notifyStoreInit(info) {
 
 app.whenReady().then(async () => {
   logStartup('=== app ready, version=' + app.getVersion() + ' ===');
+
+  /* v0.97.0：把 app:// 挂到 dist 目录上（回退开关打开时跳过） */
+  if (USE_APP_PROTOCOL) {
+    try {
+      appProtocol.install(app, { protocol, net, distDir: path.join(__dirname, '..', 'dist'), logger: logStartup });
+      logStartup('[app://] 已启用，入口 ' + appProtocol.entryUrl());
+    } catch (e) {
+      console.error('[app://] 安装失败，回退 file://', e);
+      logStartup('[app://] 安装失败: ' + ((e && e.message) || e));
+    }
+  }
   let initInfo = null;
   try {
     initInfo = await store.init(DATA_DIR);

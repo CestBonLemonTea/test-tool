@@ -2,9 +2,15 @@
 <html lang="zh-CN">
   <head>
     <meta charset="utf-8" />
+    <!--
+      CSP（v0.97.0）：页面从 file:// 换到 app://bundle 之后，
+      `'self'` 指的就是 app://bundle —— 但为兼容回退开关（TT_LEGACY_FILE_PROTOCOL=1 走 file://），
+      这里同时列出 `app:`。两套加载方式共用同一份 CSP，不用维护两份。
+      注意不要加 'unsafe-eval'：antd/react 都不需要它。
+    -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; script-src 'self';"
+      content="default-src 'self' app:; style-src 'self' app: 'unsafe-inline'; img-src 'self' app: data: blob:; font-src 'self' app: data:; script-src 'self' app:; connect-src 'self' app:;"
     />
     <title>测试工作台</title>
     <link rel="icon" href="data:," />

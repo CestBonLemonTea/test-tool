@@ -4,6 +4,62 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v0.97.0 的行为变化（页面加载从 file:// 换成 app://，为将来的 ESM 拆包铺路）**：
+
+**一、为什么换**
+
+`file://` 有两个硬限制：① `import()` / `<script type="module">` 会被 CORS 挡；
+② origin 是 opaque，CSP 的 `'self'` 语义很别扭。`app://` 是标准协议（standard + secure + corsEnabled），
+页面有正常 origin（`app://bundle`）。
+
+**这一版只换加载方式，产物仍是单个 IIFE `app.js`，功能零变化。**
+风险隔离在"加载链路"这一层，将来拆包才有地基。
+
+**二、踩到并修掉的三个坑（都是真机验证才暴露的）**
+
+1. **`app.registerSchemesAsPrivileged` 在 Electron 45 已不存在** —— 实际是 `protocol.registerSchemesAsPrivileged`。
+   传错对象的后果：协议没注册成标准协议 → `app://` 变未知协议 → **白屏**，而控制台只说 "Failed to load"。
+   现在有回归断言钉住这条（传 app 会抛错并提示去 protocol）。
+2. **CSP 的 `'self'` 不覆盖 `app:`** —— 必须显式加 `app:`，否则第一个脚本就挂。
+   同时保留 `'self'` 是为了让回退开关（`TT_LEGACY_FILE_PROTOCOL=1` 走 file://）共用同一份 CSP。
+3. **`app://bundle/../../etc/passwd` 不是穿越** —— WHATWG 的 URL 解析器会**先归一化 `..` 段**，
+   到处理器这层已经是 `/etc/passwd`（落在 dist 内、文件不存在 → 404）。
+   真正要挡的是**编码变体**（`%2e%2e%2f`、`..%5c`），那些解码后才出现 `..`，必须 403。
+   守卫的判据也改成「解析后的绝对路径必须落在 dist 内」，而不是"字符串里有没有 .."。
+
+**三、回退开关**
+
+`TT_LEGACY_FILE_PROTOCOL=1` 时仍用 `win.loadFile()`（file://）。白屏时用户能立刻自救，不用等我发版。
+另外 `loadURL` 失败会自动 `loadFile` 兜底一次。
+
+**四、顺带加了启动自检（`TT_SELFCHECK=1`）**
+
+换协议之后最坏的表现是白屏，而日志里只有一句 `did-fail-load`。这个钩子把页面真实状态写进 json：
+`location` / `origin` / 有没有 `window.api` / `#root` 子节点数 / 有没有侧栏 / 导航项数。
+以后遇到"用户说打开是白屏"，让他带这个开关跑一次，就能区分是协议没加载、IPC 没起来、还是 React 挂了。
+正常启动零开销、不写文件。
+
+**五、真机验证（不是单测）**
+
+用与真实启动等价的路径（装协议 + 装 18 个 IPC 域 + preload + 真产物）跑 Electron：
+
+| 检查 | 结果 |
+|---|---|
+| URL | `app://bundle/index.html` |
+| origin | `app://bundle`（正常 origin） |
+| `window.api` | 存在 |
+| React 挂载 | `#root` 有子节点、骨架屏已隐藏 |
+| 侧栏 | 渲染出 **7 个导航项** + 设置按钮 |
+| IPC | 18 个域 / 145 个方法全注册 |
+
+页面正文是真实的「工作台 / 本地存储 / 资产 / 网站管理 0 条」。
+
+**六、测试**：unit 113 套件 / **10,398 项**（新增 `test-app-protocol` 45 项）；`check` 9 类 0 错 0 警。
+
+> 顺手修了一处扫描误报：`test-ipc-unique` 的通道正则会把 `protoApi.handle('app', …)` 也当成 IPC 通道
+> （app:// 上线后立刻 +1）。现在收紧到「裸 handle( 或 ipcMain.handle(」，用负向后瞻排除别的对象的成员调用。
+
+
 **v0.96.0 的行为变化（设置项收成一张表 + 修掉进程退出的 libuv 断言）**：
 
 **一、设置项单表化：新增设置从改 4~5 处降到 1 处**

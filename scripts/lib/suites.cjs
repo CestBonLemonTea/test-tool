@@ -74,6 +74,7 @@ const unit = [
   'test-ipc-errors.cjs',
   'test-rpc-router.cjs',
   'test-db-driver.cjs',
+  'test-app-protocol.cjs',
   'test-ipc-unique.cjs',
   'test-json-table.cjs',
   'test-jsx-text.cjs',
