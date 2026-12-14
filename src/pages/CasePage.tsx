@@ -517,6 +517,16 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   };
 
   /**
+   * 「全部」行的计数：去掉本维、另一维照旧。
+   *
+   * 别写 `k === 'risk' ? … : …`（上一版就是）：那是个二维假设的 else 分支，
+   * 加第三维时它不会报错，会安安静静去数一个错的组合 —— 数字看着挺合理，最难查。
+   * 这里按 dimKey 组参数，新维度只要在 filterDims 里登记就能接上。
+   */
+  const totalOf = (dimKey: string) =>
+    countCases(dimKey === 'risk' ? [] : riskFilters, dimKey === 'kind' ? [] : kindFilters);
+
+  /**
    * 筛选浮层（v1.3.0）：坐在工具行右端，点开盖在列表上，不占页面高度。
    * 计数口径：胶囊是单项计数；「全部」行按维度算（放开这一维、其它照旧）。
    */
@@ -524,7 +534,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
     <FilterPopover
       dims={filterDims}
       total={countCases([], [])}
-      totalOf={(k) => (k === 'risk' ? countCases([], kindFilters) : countCases(riskFilters, []))}
+      totalOf={totalOf}
       activeCount={activeDimCount}
       note={'按当前 ' + flat.length + ' 条统计（只统计已索引的用例，不是磁盘全部）'}
       onToggleValue={(k, v) => pickDim(k, v)}

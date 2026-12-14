@@ -449,18 +449,11 @@
 }
 
 /*
- * 工具行也要让位（v1.3.0）：.pg-head-side 是 absolute + z-index:2 且上下撑满整条
- * 页头，所以工具行最右端那几颗控件会被它**压在下面** —— 视觉上叠着、点也点不着
- * （点击被按钮组吃掉）。以前工具行右侧是空的才没暴露，筛选触发器放到最右就撞上了。
- * 预算照抄标题行：有动作按钮组留 230px，只有折叠钮留 44px。
+ * v1.3.2 删除：集合页不再往页头传 bar（`.collection-tools` 搬到了列表上方，
+ * 全仓已无 `.pg-bar` 的渲染入口），v1.3.0 那两条
+ * `.pg-head:has(.pg-head-side) .pg-bar { padding-right: 44px/230px }` 已无对象。
+ * 哪天有页面重新往 `.pg-head` 里塞工具行，记得把这份「给右侧按钮组让位」的预算带回来。
  */
-.pg-head:has(.pg-head-side) .pg-bar {
-  padding-right: 44px;
-}
-
-.pg-head:has(.pg-head-side .pg-actions) .pg-bar {
-  padding-right: 230px;
-}
 
 /* 条内第一行：标题（+ 计数 + 描述）→ 推到右边的是页头动作和折叠按钮 */
 .pg-head-row {

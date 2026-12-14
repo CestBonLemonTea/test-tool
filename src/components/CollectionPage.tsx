@@ -664,7 +664,6 @@ export default function CollectionPage({
     }
   }, [openRecordId, all]);
 
-  const favoriteCount = useMemo(() => all.filter((r) => r.favorite).length, [all]);
   const weekCount = useMemo(() => all.filter((r) => Date.now() - r.created_at < 7 * 86400000).length, [all]);
   /**
    * 上次同步时间：同步结果里的 at 优先；没有就看记录上的 syncedAt。
@@ -738,24 +737,73 @@ export default function CollectionPage({
   };
 
   /**
+   * 搜索索引：**每批数据（loadAll）算一次**，不是每次按键算一次。
+   *
+   * 为什么用 Map<id, hay> 而不是往 record 上挂 `_hay`：
+   *   record 会被 RecordDetail / RecordForm 当 payload / exportData 复用，
+   *   多一个字段就有混进导出文件的风险 —— 索引是派生数据，不该跟着数据走。
+   *   data 段的脱敏仍然走 searchableText（排除密码），这里只负责拼装 + 小写一次。
+   */
+  const hayIndex = useMemo(
+    () =>
+      buildHayIndex(
+        all,
+        (r: any) => String(r && r.id ? r.id : ''),
+        (r: any) => (r ? recordHay(r, searchableText(r.data || {})) : '')
+      ),
+    [all]
+  );
+
+  /**
+   * 关键词走 deferred：输入框立刻响应，列表晚一帧跟上。
+   * 几千条记录时同步过滤会让每次按键掉帧（useDeferredValue 把重活降级成低优先级渲染）。
+   *
+   * 位置放在计数之前：浮层里的计数也要吃关键词，先有索引和 kw 才谈得上「底表」。
+   */
+  const deferredKeyword = useDeferredValue(keyword);
+  const kw = normalizeKeyword(deferredKeyword);
+  const searching = keyword !== deferredKeyword;
+
+  /**
    * 每个选项旁边那个计数（v0.91.0）。
    *
-   * 口径：**只在「当前已载入的记录」上统计**（`all`），不是全库、也不是「叠加其它筛选之后」。
-   * 为什么不叠加：用户要的是「这一维里各有多少」，叠加了别的维度之后，
-   * 「异常 0」会因为他先点了某个标签而变成 0，看上去像「库里没有异常」——那才是撒谎。
-   * 界面上把口径写在标题行（「按当前 N 条统计」），因为 `records:list` 有 LIMIT，
-   * 载入的行数可能小于库里总数（U5 那条教训：静默截断不许含糊）。
+   * 口径（v1.3.1 改）：底表 = 「当前已载入的记录」再叠加**除本维之外的其它维度 + 关键词**，
+   * 本维自身不参与。也就是说这个数字回答的是「我接着点这一项，列表能剩几条」。
+   *
+   * 为什么改成这样：旧口径是纯 `all` 统计，实测搜「退款」列表 0 行、浮层还写着
+   * 「测试 2 / 预发 1」——用户一眼就认定计数是假的，比数字偏大更难解释。
+   * 而「本维不算」保证同一维里两项不互相抵消：勾了「测试」之后「预发」仍显示
+   * 只按预发算的条数，而不是被压成 0。
+   * 这套口径和案例索引页的 `countCases` 一致 —— 同一个浮层不能两个页面两套数。
+   *
+   * 底表仍然只覆盖**已载入**的行：`records:list` 有 LIMIT，载入数可能小于库里总数，
+   * 所以浮层底部要把这件事和「已叠加其它筛选」一起写明（U5：静默截断不许含糊）。
    */
+  const countBases = useMemo(() => {
+    const cache = new Map<string, any[]>();
+    return (key: string) => {
+      const hit = cache.get(key);
+      if (hit) return hit;
+      let rows = all;
+      for (const k of Object.keys(dimFilters)) {
+        if (k === key) continue;
+        const vals = dimFilters[k] || [];
+        if (!vals.length) continue;
+        rows = rows.filter((r: any) => vals.some((v) => matchDim(r, k, v)));
+      }
+      if (kw) rows = rows.filter((r: any) => matchHay(readHay(hayIndex, r.id), kw));
+      cache.set(key, rows);
+      return rows;
+    };
+  }, [all, dimFilters, kw, hayIndex]);
+
   const countOf = (key: string, val: string) => {
-    if (key === '__tag') {
-      const hit = tagList.find((t) => t.name === val);
-      return hit ? hit.count : 0;
-    }
-    if (key === '__fav') return favoriteCount;
-    let n = 0;
-    for (const r of all) if (matchDim(r, key, val)) n += 1;
-    return n;
+    // matchDim 已经认得 __tag / __fav 这两个虚拟维度，这里不用再各写一条分支
+    return countBases(key).filter((r: any) => matchDim(r, key, val)).length;
   };
+
+  /** 「全部」行：放开这一维、其它条件照旧时的条数（和上面同一张底表） */
+  const totalOf = (key: string) => countBases(key).length;
 
   /**
    * 维度表：按**集合自己的字段声明**长出来，不写死集合名。
@@ -804,47 +852,22 @@ export default function CollectionPage({
       dims.push({
         key: '__fav',
         title: '收藏',
-        rows: [{ value: '1', label: '仅看收藏', count: favoriteCount }]
+        rows: [{ value: '1', label: '仅看收藏', count: countOf('__fav', '1') }]
       });
     }
     if (tagList.length) {
       dims.push({
         key: '__tag',
         title: '标签',
-        rows: tagList.map((t) => ({ value: t.name, label: t.name, count: t.count }))
+        // 标签名从 tagList 来（全量出现过哪些标签），数字走 countOf —— 和别的维度同一张底表
+        rows: tagList.map((t) => ({ value: t.name, label: t.name, count: countOf('__tag', t.name) }))
       });
     }
     return dims;
-  }, [conf, opts, noFav, favoriteCount, all, tagList]);
+  }, [conf, opts, noFav, tagList, countBases]);
 
   /** 有几维正在生效（触发器上的角标；一维选 3 个仍算 1 维） */
   const activeDimCount = Object.keys(dimFilters).filter((k) => (dimFilters[k] || []).length).length;
-
-  /**
-   * 搜索索引：**每批数据（loadAll）算一次**，不是每次按键算一次。
-   *
-   * 为什么用 Map<id, hay> 而不是往 record 上挂 `_hay`：
-   *   record 会被 RecordDetail / RecordForm 当 payload / exportData 复用，
-   *   多一个字段就有混进导出文件的风险 —— 索引是派生数据，不该跟着数据走。
-   *   data 段的脱敏仍然走 searchableText（排除密码），这里只负责拼装 + 小写一次。
-   */
-  const hayIndex = useMemo(
-    () =>
-      buildHayIndex(
-        all,
-        (r: any) => String(r && r.id ? r.id : ''),
-        (r: any) => (r ? recordHay(r, searchableText(r.data || {})) : '')
-      ),
-    [all]
-  );
-
-  /**
-   * 关键词走 deferred：输入框立刻响应，列表晚一帧跟上。
-   * 几千条记录时同步过滤会让每次按键掉帧（useDeferredValue 把重活降级成低优先级渲染）。
-   */
-  const deferredKeyword = useDeferredValue(keyword);
-  const kw = normalizeKeyword(deferredKeyword);
-  const searching = keyword !== deferredKeyword;
 
   const filtered = useMemo(() => {
     let rows = all;
@@ -2387,8 +2410,9 @@ export default function CollectionPage({
     <FilterPopover
       dims={filterDims.map((d) => ({ ...d, values: dimVals(d.key) }))}
       total={all.length}
+      totalOf={totalOf}
       activeCount={activeDimCount}
-      note={'按当前 ' + all.length + ' 条统计（列表有载入上限，不是全库）'}
+      note={'已载入 ' + all.length + ' 条，叠加其它筛选与关键词（非全库）'}
       onToggleValue={(k, v) => pickDim(k, v)}
       onClearDim={(k) => clearDim(k)}
       onClear={clearAllFilters}

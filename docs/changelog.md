@@ -4,6 +4,54 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.3.2 的行为变化（筛选浮层收口 · 48px 契约钉死 · 计数口径改「其它维+关键词」· 详情滚动对齐整像素 · 文档纠偏）**：
+
+**一、筛选浮层：换掉 antd 已废弃的 `overlayClassName`**
+病：`FilterPopover` 还在用 `overlayClassName`（antd 5.25+ 标废弃，控制台会警告），且 `filter-pop` 这个类
+要靠「祖先里有 .ant-popover」才生效。
+做法：改 `classNames={{ root: 'filter-pop' }}`，选择器从 `.ant-popover.filter-pop` 收紧到 `.filter-pop`；
+`aria-haspopup="dialog"` 常驻（关着也不撤），`aria-controls` 只在展开时挂 —— 关着时浮层内容
+不在 DOM 里，指向空 id 比不给更糟。列表侧删掉已无对象的 `bar` 让位 CSS 两条（`.pg-head:has(.pg-head-side) .pg-bar`
+系列，全仓 `bar={` 命中 0 次），留痕注释写在原处。
+
+**二、48px 工具行高度：三处同源，用测试钉死**
+`.collection-tools` 的高度同时出现在三个地方：TS 常量 `COLLECTION_TOOLS_H`、`02-shell.css` 的 `height`、
+表头让位用的 `offsetHeader`（见 v1.3.1）。改一处不改另两处 = 表头钻到工具行底下。
+新增 `scripts/test-collection-tools-offset.cjs`（12 条）：三处取整数并断言相等；反向断言
+「规则体内不许出现 min-height/max-height」「其余片段不许有第二份高度声明」；
+还守了 `* { box-sizing: border-box }`（否则 1px 下边框会让实际高度变 49）。
+踩的坑：`CollectionPage.tsx:117` 的**注释**里就原样写着 `sticky={{ offsetHeader: COLLECTION_TOOLS_H }}`，
+只取第一个匹配会把注释当接线、测试永远绿 → 改成遍历所有匹配、只认落在 `<Table … </Table>` 之间的那处。
+
+**三、筛选计数口径：从「关键词之后」改成「其它维 + 关键词」**
+病：原来是先按关键词 + 所有已选维度过滤，再统计每维 —— 于是「搜了退款」时，每个维度的计数都变成
+「同时满足所有维度的记录数」，用户看到一排 0，以为筛不出东西。
+做法：每一维的分母 = 关键词 + **除本维以外**的已选维度；这样「点一项之后还剩多少」才是真的。
+预览实测：搜「退款」→ 环境 全部 1 / 测试 0 / 预发 1 / 生产 0 / 其他 0；标签 全部 1 / 退款 1 / 支付 0。
+同维多选仍是「或」、跨维仍是「且」，不变。
+
+**四、详情内容区滚动对齐整像素**
+病：行高来自「字号 × 倍数」（13px × 1.6 = 20.8），内容总高天生带小数；滚轮一格一格滚时
+`scrollTop` 长期停在 .8 / .4 上，重绘被四舍五入 —— 肉眼看到「偶尔蹦一下」，逐格滚最明显。
+做法：新建 `src/scrollSnap.ts`（`attachPixelScroll` / `usePixelScroll` / `attachNearestScroller`）：
+滚动后把 `scrollTop` 复位到最近整数，差值 < 0.05px 不写（不跟惯性滚动打架、也不会自己触发自己），
+一次滚动只排一个 rAF，监听 passive。三个容器都挂：弹窗正文、分栏内嵌正文、以及抽屉分支
+（抽屉的滚动容器是 antd 自己的 body，拿不到 ref → 用包层往上找最近的滚动祖先）。
+**明确没用** `scroll-behavior` / `scroll-snap` —— 那两个管「滚到哪」，改不了「停在 .8 上」，
+snap 还会把用户手动滚的位置吸到某些点。`scripts/test-scroll-snap.cjs`（21 条）用假元素 + 假 rAF 真跑，
+并有「不许拿 scroll-snap 冒充」的反向断言。
+
+**五、文档纠偏（这次不是加功能，是清账）**
+- `docs/接续指南.md` 状态表/命令块里 6 处数字过期：unit 116→119 套件、10517→10577 项、
+  `test:all` 113→124 套件、`test:env` 236→239 项、「两套口径」那段还停在 5253/5269/5396（v0.6x 的数量级）。
+- 结构与事实两手都错：`SCHEMA_VERSION` 一处写 7 一处写 10（实际 **11**）、`main.js` 655→**982** 行、
+  IPC 17→**23** 个域、preload 145→**149** 个方法、守卫「133 通道 / 40 个路径通道」→「白名单 6 + 前缀 1 / **41** 个」。
+- 防线表里的项数全部刷新：`test-sniff-highlight` 151→252、`test-sniff-browser` 85→107、
+  `test-guard-paths` 104→117、`test-data-safety` 74→234、`gui-smoke` 45→48、`jmeter-launcher` 52→53。
+- env 档的 `REPORT_ROOT` 原来写 `D:\AI_Workspace\jmx\压测结果`，照抄会直接报「缺少 1 个目录」→ 改 `jmx\TestResult`。
+- 基线命令那句「应该 64 套件 / 5490 项」→ 119 套件 / 10582 项。
+- **防复发**：状态表里加一句「具体数以日志 `套件 N/M 通过` 为准，别抄本文 —— 抄一次就旧一次」。
+
 **v1.3.1 的行为变化（工具行从页头搬回列表上方）**：
 
 **起因**：v1.3.0 把「搜索 + 排序 + 筛选」塞进了页头的 `bar` 槽，页头变两层、矮屏上很挤。

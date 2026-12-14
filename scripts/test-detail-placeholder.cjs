@@ -482,6 +482,16 @@ const detail = loadTsxModule(DETAIL, {
    */
   '../../shared/locatorModes': () => require('../shared/locatorModes.js'),
   '../caseIndex': () => ({ __esModule: true, caseKey: () => '', knownCaseKeys: () => new Set(), loadCaseIndex: async () => [] }),
+  /*
+   * v1.3.2：详情内容区滚动对齐整像素（src/scrollSnap.ts）。
+   * 这里桩掉即可 —— 它只调 useRef/useEffect 与真实浏览器 API，行为由
+   * scripts/test-scroll-snap.cjs 真跑验证；本套件关心的是字段渲染，不是滚动。
+   */
+  '../scrollSnap': () => ({
+    __esModule: true,
+    usePixelScroll: () => ({ current: null }),
+    attachNearestScroller: () => () => {}
+  }),
   '../../shared/runs': () => ({ __esModule: true, matchOnlyFor: () => true, recentForApi: () => [], resultTone: () => '', runLine: () => '' }),
   '../options': () => ({
     __esModule: true,

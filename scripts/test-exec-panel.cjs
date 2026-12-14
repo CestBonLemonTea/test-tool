@@ -602,11 +602,34 @@ check(
 );
 
 /* ---- B4：计数口径提示存在（对着「已载入记录」而不是全库） ---- */
+/* v1.3.1：口径从「按当前 N 条统计」改成「已载入 N 条，叠加其它筛选与关键词（非全库）」，
+ * 因为计数底表现在真的吃别的维度和关键词了，提示得跟实际口径一致。 */
 check(
-  '筛选卡写明计数口径「按当前 N 条统计」',
-  /'按当前 ' \+ all\.length \+ ' 条统计（列表有载入上限，不是全库）'/.test(pageSrc) &&
+  '筛选卡写明计数口径（已载入 N 条 + 叠加其它筛选 + 非全库）',
+  /'已载入 ' \+ all\.length \+ ' 条，叠加其它筛选与关键词（非全库）'/.test(pageSrc) &&
     /\{note\}/.test(filterCardSrc),
   'missing count-scope hint'
+);
+
+/* ---- B4b：计数底表 = 「其它维度 + 关键词」，本维自身不算 ----
+ * 实测 bug：搜「退款」列表 0 行，浮层还写「测试 2 / 预发 1」——计数和列表两套口径，
+ * 用户会直接认定这个数是假的。下面三条钉住新口径，别让 countOf 退回只遍历 all。 */
+const countBaseSrc = (pageSrc.match(/const countBases = useMemo\([\s\S]*?\n  \}, \[all, dimFilters, kw, hayIndex\]\);/) || [''])[0];
+check(
+  '计数底表吃关键词（浮层计数跟着搜索走）',
+  /matchHay\(readHay\(hayIndex, r\.id\), kw\)/.test(countBaseSrc),
+  'count ignores keyword'
+);
+check(
+  '计数底表吃其它维度，本维自身跳过（同维多选不互相抵消）',
+  /if \(k === key\) continue;/.test(countBaseSrc) && /vals\.some\(/.test(countBaseSrc),
+  'count ignores other dims'
+);
+check(
+  '「全部」行按维度单独算（CollectionPage 传 totalOf，不再拿 all.length 兜底）',
+  /totalOf=\{totalOf\}/.test(pageSrc) &&
+    /const totalOf = \(key: string\) => countBases\(key\)\.length/.test(pageSrc),
+  'totalOf missing'
 );
 
 /* ---- B5：顶部 chip 行已移除 ---- */

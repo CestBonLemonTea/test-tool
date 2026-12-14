@@ -19,6 +19,17 @@ import { CheckOutlined, DownOutlined } from '@ant-design/icons';
  * 自己再来一遍只会多一份会发霉的代码。
  *
  * 计数为什么 0 也渲染：0 是一条结论（「这一批里没有异常」），滤掉它等于把这条信息一起藏了。
+ *
+ * 为什么用语义化 `classNames={{ root }}` 而不是 `overlayClassName`：antd 5.25 起把
+ * overlayClassName 标成废弃（dev 环境会打 warning），antd 6 会直接删；语义化的 root
+ * 落的是**同一个弹层根节点**，所以 05-features.css 里 `.filter-pop .ant-popover-inner`
+ * 这种后代选择器不用跟着改。
+ *
+ * 为什么触发器的 aria 属性是「二选一」：浮层关着时 antd 根本不渲染内容，#collection-filter-pop
+ * 那个节点不存在，此时挂 aria-controls 等于把读屏指到一个不存在的 id 上。所以关着时只报
+ * aria-haspopup（先说「点了会弹出东西」），展开后才补 aria-controls（此时目标真的在了）。
+ * aria-haspopup 选 dialog 不选 true：true 等价于 menu，会被读成「一组 menuitem」，而这里
+ * 是一堆各自独立的开关按钮（aria-pressed），语义上更接近一个非菜单的弹出面板。
  */
 export type FilterDimRow = { value: string; label: string; count: number };
 export type FilterDim = {
@@ -132,15 +143,21 @@ export default function FilterPopover({
       trigger="click"
       placement="bottomRight"
       arrow={{ pointAtCenter: true }}
-      overlayClassName="filter-pop"
+      classNames={{ root: 'filter-pop' }}
       content={body}
-      destroyTooltipOnHide
+      destroyOnHidden
     >
       <button
         type="button"
         className={'filter-trigger' + (activeCount ? ' is-active' : '') + (triggerClassName ? ' ' + triggerClassName : '')}
         aria-expanded={open}
-        aria-controls={bodyId}
+        /* aria-haspopup 常驻：这个按钮的身份不随展开收起变，读屏才不会在开关瞬间换一套期待。 */
+        aria-haspopup="dialog"
+        /*
+         * aria-controls 只在展开时给：关着时浮层内容不进 DOM（destroyOnHidden + antd 默认不预渲染），
+         * 指向一个不存在的 id 比不给更糟。
+         */
+        {...(open ? { 'aria-controls': bodyId } : null)}
         title={activeCount ? activeCount + ' 个筛选维度正在生效' : '筛选'}
       >
         <span>筛选</span>

@@ -36,6 +36,7 @@ import { matchOnlyFor, recentForApi, resultTone, runLine } from '../../shared/ru
  * 两套实现必然分叉（合成物 / 配置 / 列表页都得用同一个）。
  */
 import { siteBaseUrlOf, siteBaseUrlSourceOf } from '../../shared/envResolve';
+import { usePixelScroll, attachNearestScroller } from '../scrollSnap';
 import { RUN_KIND_OPTIONS } from '../../shared/collections';
 /*
  * 上线结论的三态（可上线 / 有条件上线 / 不能上线）只认 shared/verdict.js 一份口径：
@@ -552,6 +553,15 @@ export default function RecordDetail({
     await copy(recordToText(record, conf, links), true, '整条已复制');
   };
   const recordId = record ? record.id : '';
+
+  /*
+   * v1.3.2：详情内容区的滚动位置对齐整像素。
+   * 行高是「字号 × 倍数」算出来的（13 × 1.6 = 20.8），逐格滚时 scrollTop 会长期停在
+   * 小数上、重绘时被四舍五入 —— 肉眼看到的就是偶尔「蹦一下」。见 src/scrollSnap.ts。
+   */
+  const scrollRef = usePixelScroll<HTMLDivElement>();
+  const drawerBodyRef = useRef<HTMLDivElement | null>(null);
+  useEffect(() => attachNearestScroller(drawerBodyRef.current), [recordId]);
 
   /** 换成另一条记录（点别的行）＝ 上一轮校验结束：清目标 + 关浏览器，绝不自动开始下一条 */
   useEffect(() => {
@@ -1449,7 +1459,7 @@ export default function RecordDetail({
       >
         <div className="record-detail-window">
           <div className="record-detail-window-toolbar">{headExtra}</div>
-          <div className="record-detail-window-body">{children}</div>
+          <div className="record-detail-window-body" ref={scrollRef}>{children}</div>
         </div>
       </Modal>
     ) : inline ? (
@@ -1459,7 +1469,7 @@ export default function RecordDetail({
           <span className="spacer" />
           {headExtra}
         </div>
-        <div className="detail-inline-body">{children}</div>
+        <div className="detail-inline-body" ref={scrollRef}>{children}</div>
       </div>
     ) : (
       <Drawer
@@ -1473,7 +1483,8 @@ export default function RecordDetail({
         title={headTitle}
         extra={headExtra}
       >
-        {children}
+        {/* 抽屉的滚动容器是 antd 自己的 body，拿不到 ref —— 用一个包层往上找最近的滚动祖先 */}
+        <div ref={drawerBodyRef}>{children}</div>
       </Drawer>
     );
 
