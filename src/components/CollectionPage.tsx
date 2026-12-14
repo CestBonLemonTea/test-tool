@@ -111,6 +111,16 @@ const NARROW_SPLIT_W = 1360;
 const WIDE_SPLIT_W = 1640;
 
 /**
+ * 列表上方工具行的高度（v1.3.0.1）。
+ *
+ * 它和表头 sticky 是一对：工具行贴在 `.pg-body` 顶部，表头要停在它下面，
+ * 所以 `sticky={{ offsetHeader: COLLECTION_TOOLS_H }}` 必须等于 CSS 里
+ * `.collection-tools` 的 `height`（02-shell.css，同一段注释里写着这个数）。
+ * 只改一处就会出现「表头钻到工具行底下」或者「工具行下面空一截」。
+ */
+const COLLECTION_TOOLS_H = 48;
+
+/**
  * 三态槽位（抄 CasePage / CodeScanPage 那套 `{data, error, detail, at}`）。
  *
  *   data  = **上一次成功**读到的记录；读取失败时坚决不清（见 loadAll 的 catch）
@@ -2414,77 +2424,6 @@ export default function CollectionPage({
           </Dropdown>
         </>
       }
-      bar={
-        <>
-          {/*
-            批量操作条（v0.74.9）：只在有选中时出现。
-
-            为什么不常驻：没选中时它是一排灰按钮，白占位置还把筛选条挤下去；
-            而「删」这种不可逆操作，藏起来比摆着更容易看清「我现在在删什么」。
-          */}
-          {picked.length ? (
-            <Space size={6} className="pg-bulk-bar">
-              <span className="pg-bulk-count">已选 {picked.length} 条</span>
-              {/*
-               * v0.100.2：批量条加「导出选中」。
-               * 用户勾了几条想导出，不该再回到页头去猜"导出的是选中还是全部"。
-               */}
-              {hasHeaderAction(caps, 'exportData') ? (
-                <Button size="small" icon={<DownloadOutlined />} loading={busyIO} onClick={doExport}>
-                  导出选中
-                </Button>
-              ) : null}
-              <Button
-                size="small"
-                danger
-                icon={<DeleteOutlined />}
-                loading={bulkBusy}
-                onClick={removePicked}
-              >
-                移入回收站
-              </Button>
-              <Button size="small" type="text" onClick={() => setPicked([])} disabled={bulkBusy}>
-                取消选择
-              </Button>
-              <span className="pg-status-sep">·</span>
-            </Space>
-          ) : null}
-
-          {/*
-            顶部工具行（v0.91.0 精简）：只剩「搜索 + 排序」。
-            
-            原来这一排是 全部 / 收藏 / 环境分段 / 标签下拉 四组控件，加上页头计数和状态栏，
-            同屏出现过 4 次「共 N 条」。现在所有筛选维度都搬进右栏的筛选卡
-            （见下面的 collectionFilter），这里只留「找东西」和「排顺序」两件事 ——
-            一行控件说一件事，谁也不会再把「收藏」当成一个入口。
-          */}
-          <Input
-            ref={searchRef}
-            allowClear
-            className="pg-search"
-            prefix={<SearchOutlined style={{ color: 'var(--text-3)' }} />}
-            placeholder="搜索标题、内容、标签"
-            value={keyword}
-            onChange={(e) => setKeyword(e.target.value)}
-          />
-          {searching ? <span className="pg-searching">筛选中…</span> : null}
-          {/* 工具行右端：搜索 → 排序 → 筛选（v1.3.0，浮层触发器，不占额外一行） */}
-          <span className="pg-bar-spacer" />
-          <Select
-            size="small"
-            className="pg-sort"
-            value={sortKey}
-            onChange={setSortKey}
-            options={[
-              { value: 'updated_desc', label: '最近修改' },
-              { value: 'updated_asc', label: '最早修改' },
-              { value: 'title_asc', label: '名称 A→Z' },
-              { value: 'title_desc', label: '名称 Z→A' }
-            ]}
-          />
-          {filterTrigger}
-        </>
-      }
       status={
         <>
           {/*
@@ -2540,6 +2479,67 @@ export default function CollectionPage({
         单栏（v1.3.0）：右栏没了 —— 详情早在 v1.1.0 就搬进居中窗口，右栏最后只剩
         一张筛选卡，现在它也变成工具行右端的浮层触发器。表格因此拿回整幅宽度。
       */}
+      {/*
+        工具行（v1.3.0.1 用户批注）：搜索 / 排序 / 筛选从页头搬回列表上方一行。
+        页头恢复「标题 + 计数 + 动作按钮」的原样，不再被一排控件撑成两层带子。
+        这里 sticky 在 .pg-body 顶部 —— 滚长表时搜索框和筛选始终在手边；
+        表头 sticky 的 offsetHeader 让出 COLLECTION_TOOLS_H，两者不叠在一起。
+      */}
+      <div className="collection-tools">
+        <Input
+          ref={searchRef}
+          allowClear
+          className="pg-search"
+          prefix={<SearchOutlined style={{ color: 'var(--text-3)' }} />}
+          placeholder="搜索标题、内容、标签"
+          value={keyword}
+          onChange={(e) => setKeyword(e.target.value)}
+        />
+        {/* 输入框已变、筛选还没跟上时给个即时反馈（useDeferredValue 的代价要可见） */}
+        {searching ? <span className="pg-searching">筛选中…</span> : null}
+        <span className="pg-bar-spacer" />
+        <Select
+          size="small"
+          className="pg-sort"
+          value={sortKey}
+          onChange={setSortKey}
+          options={[
+            { value: 'updated_desc', label: '最近修改' },
+            { value: 'updated_asc', label: '最早修改' },
+            { value: 'title_asc', label: '名称 A→Z' },
+            { value: 'title_desc', label: '名称 Z→A' }
+          ]}
+        />
+        {filterTrigger}
+      </div>
+      {/*
+        批量操作条：只在有选中时出现，跟在工具行下面单独一行。
+        不塞进工具行 —— 一排按钮挤进去会把搜索框压到 140px 以下（窄窗口会折行）。
+      */}
+      {picked.length ? (
+        <div className="collection-bulk">
+          <Space size={6} className="pg-bulk-bar">
+            <span className="pg-bulk-count">已选 {picked.length} 条</span>
+            {hasHeaderAction(caps, 'exportData') ? (
+              <Button size="small" icon={<DownloadOutlined />} loading={busyIO} onClick={doExport}>
+                导出选中
+              </Button>
+            ) : null}
+            <Button
+              size="small"
+              danger
+              icon={<DeleteOutlined />}
+              loading={bulkBusy}
+              onClick={removePicked}
+            >
+              移入回收站
+            </Button>
+            <Button size="small" type="text" onClick={() => setPicked([])} disabled={bulkBusy}>
+              取消选择
+            </Button>
+          </Space>
+        </div>
+      ) : null}
       <div className="collection-body">
         <div className="collection-main">
           {/*
@@ -2634,12 +2634,16 @@ export default function CollectionPage({
             </div>
           ) : null}
           {/*
-            固定表头的实测结论：
-              `.pg-body` 是唯一滚动容器，antd 的 `sticky={{ offsetHeader: 0 }}`
-              会把手势列（而不是整张表）钉在滚动区顶部，正好覆盖在 .pg-bar 下方；
-              而 `scroll={{ y }}` 会给表格再套一层内部滚动，表头是保住了，
-              但筛选条 / 状态栏又会被拆成第二个滚动上下文——正是这次要消灭的。
-              所以这里用 sticky 属性 + 作用域 CSS（.pg-body .ant-table-thead th）兜底背景。
+            固定表头的实测结论（v1.3.0.1 更新）：
+              `.pg-body` 是唯一滚动容器。antd 的 sticky 不是纯 CSS —— 它会把表头
+              抽进 `.ant-table-sticky-holder`（position: sticky，top 由内联 style 写死），
+              所以 `offsetHeader` 必须由这里传，光改 CSS 的 th top 是无效的：
+              传 0 时实测滚到 48px 表头就整个盖住工具行。
+              传 COLLECTION_TOOLS_H 后表头停在工具行下沿，CSS 里那条
+              `.pg-body:has(.collection-tools) .ant-table-thead > tr > th { top: 48px }`
+              只是给 th 兜底（背景 / 分隔线），两者数字必须一致。
+              不用 `scroll={{ y }}`：那会给表格再套一层内部滚动，
+              工具行 / 状态栏就被拆进第二个滚动上下文了。
           */}
           {/* v1.3.0：这里原来压着一条筛选条 / 右栏筛选卡，两者都已搬进工具行的浮层触发器 */}
           <Table
@@ -2655,7 +2659,7 @@ export default function CollectionPage({
             tableLayout="fixed"
             /* 有数据时用遮罩（不闪、不清屏）；没数据时用骨架行，避免「转圈 → 空白 → 行突然出现」 */
             loading={loading && filtered.length > 0}
-            sticky={{ offsetHeader: 0 }}
+            sticky={{ offsetHeader: COLLECTION_TOOLS_H }}
             /*
              * 多选（v0.74.9）。
              *

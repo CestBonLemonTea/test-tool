@@ -736,6 +736,53 @@
   padding: var(--sp-3);
 }
 
+/**
+ * 列表上方工具行（v1.3.0.1 用户批注）。
+ *
+ * 从 `.pg-head` 里的 `.pg-bar` 搬出来：页头回到「标题 + 计数 + 动作按钮」，
+ * 搜索 / 排序 / 筛选贴着列表上方单独一行 —— 和「测试用例」页是同一种摆法。
+ *
+ * 两个细节：
+ *   · `height` 必须和 CollectionPage.tsx 的 COLLECTION_TOOLS_H 相等，
+ *     表头 sticky 用那个数让位，写歪了表头会钻到这条带子底下。
+ *   · sticky 的 z-index 要比表头（antd 给到 2）高一点，滚动时工具行在上层；
+ *     背景必须是不透明的 --panel，否则行会从底下透出来。
+ */
+.collection-tools {
+  position: sticky;
+  top: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 48px;
+  padding: 0 var(--sp-3);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+
+.collection-tools .ant-input-affix-wrapper {
+  height: 30px;
+}
+
+.collection-tools .pg-search {
+  /* 工具行里搜索框吃剩余空间，但别拉成整条 —— 右边还有排序和筛选 */
+  flex: 0 1 320px;
+  width: 320px;
+  min-width: 160px;
+}
+
+/* 批量操作条：只在有选中时出现，单独一行跟在工具行下面 */
+.collection-bulk {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  padding: 6px var(--sp-3);
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--fill);
+}
+
 /* 左栅下线后这条类名已经没有任何调用方（CollectionPage 不再拼 collection-body--folded），
    规则一并删掉：留着一条「永远不生效」的规则，下一个人会以为折叠能力还在。 */
 
@@ -786,6 +833,21 @@
 .pg-body .ant-table-thead > tr > th::before,
 .panel .ant-table-thead > tr > th::before {
   display: none;
+}
+
+/**
+ * 集合页工具行压在 .pg-body 顶上时，表头必须让位（v1.3.0.1）。
+ *
+ * 上面那条 sticky 的 `top` 是写死的 0，而 antd 的 `sticky.offsetHeader`
+ * 只对它自己生成的固定表头生效 —— 对我们这种纯 CSS sticky 无效。
+ * 实测：把 .pg-body 的 scrollTop 设到 48，表头直接盖住整条工具行
+ * （截图 _scratch/2026-12-14/tools-row-02-scrolled.png）。
+ *
+ * 这个 48px 必须等于 CollectionPage.tsx 的 COLLECTION_TOOLS_H。
+ * 用 :has() 限定范围，别的页面（没有工具行）仍旧贴在顶部。
+ */
+.pg-body:has(.collection-tools) .ant-table-thead > tr > th {
+  top: 48px;
 }
 
 .panel .ant-table-wrapper {
