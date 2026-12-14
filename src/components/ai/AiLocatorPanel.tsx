@@ -400,7 +400,7 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
       destroyOnClose
     >
       <div style={BODY}>
-        <div style={{ marginBottom: 8 }}>
+        <div className="ai-locator-intro">
           粘一段 <b>HTML 片段</b>（不是整页 DOM）：DevTools 里对着目标元素右键 → <b>Copy</b> → <b>Copy element</b>，
           把复制到的内容粘进下面。候选出来后会<b>逐个跑一次实时校验</b>，只有<b>命中唯一一个</b>的才能采纳。
         </div>
@@ -414,10 +414,10 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
         value={html}
         onChange={(e) => setHtml(e.target.value)}
         placeholder={'<div class="login-form">\n  <input id="username" name="username" type="text" />\n  <button type="submit">登录</button>\n</div>'}
-        style={Object.assign({}, MONO, { marginTop: 10 })}
+          className="ai-locator-input mono"
       />
 
-      <Space size={8} style={{ marginTop: 10, width: '100%' }} wrap>
+        <Space size={8} className="ai-locator-actions" wrap>
         <Input
           size="small"
           value={elementName}
@@ -437,7 +437,7 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
       </Space>
 
       {error ? (
-        <div style={{ marginTop: 10 }} role="alert">
+        <div className="ai-locator-alert" role="alert">
           <Tag color="red" style={{ fontSize: 11 }}>
             没拿到
           </Tag>
@@ -446,11 +446,11 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
       ) : null}
 
       {notice ? (
-        <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-2)' }}>{notice}</div>
+        <div className="ai-locator-notice">{notice}</div>
       ) : null}
 
       {warnings.length ? (
-        <div style={{ marginTop: 10, padding: '8px 10px', background: 'var(--warn-bg, #fffbe6)', border: '1px solid var(--warn-line, #ffe58f)', borderRadius: 6 }}>
+        <div className="ai-locator-warn">
           {warnings.map((w, i) => (
             <div key={i} style={{ fontSize: 11.5, lineHeight: 1.7, color: 'var(--warning)' }}>
               ⚠ {w}
@@ -460,7 +460,7 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
       ) : null}
 
       {meta ? (
-        <div style={{ marginTop: 10 }}>
+        <div className="ai-locator-block">
           <AiSourceMark
             source="定位建议"
             model={String(meta.model || '')}
@@ -475,7 +475,7 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
       ) : null}
 
       {verifying ? (
-        <div style={{ marginTop: 10, fontSize: 12, color: 'var(--text-2)' }}>正在用实时校验逐个核对（第一个会拉起浏览器，后面复用这个会话）…</div>
+        <div className="ai-locator-notice">正在用实时校验逐个核对（第一个会拉起浏览器，后面复用这个会话）…</div>
       ) : null}
 
       {cands.map((c) => {
@@ -521,7 +521,7 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
               {verdict.why ? '：' + verdict.why : ''}
             </div>
 
-            <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+        <div className="ai-locator-row">
               {/*
                 按钮只在「校验通过」时可用；不通过时按钮**保留在界面上**但disabled，
                 旁边那句红字说明原因 —— 直接隐藏按钮会让人以为「这条还没校验完」。
@@ -541,7 +541,7 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
         );
       })}
 
-      <div style={{ marginTop: 12, textAlign: 'right' }}>
+        <div className="ai-locator-foot">
         <Button size="small" onClick={close}>
           关闭
         </Button>

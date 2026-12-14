@@ -33,16 +33,31 @@ export type AiSourceMarkProps = {
 
 export default function AiSourceMark({ source, model, at, refLabel, refId, ms, note }: AiSourceMarkProps) {
   const took = typeof ms === 'number' && ms > 0 ? '耗时 ' + (ms / 1000).toFixed(1) + ' 秒' : '';
-  const parts = [source, model || '模型名没回', fmtTime(at, true), took, refLabel + ' ' + refId].filter(Boolean);
-  const text = parts.join(' · ');
+  /*
+   * v1.3.5：拆成两行。
+   *
+   * 原来 5 段全塞一行（来源 · 模型 · 时间 · 耗时 · 记录 id），侧栏宽度下必然折行，
+   * 而且「模型生成」标签会被 flex 挤成竖排。现在：
+   *   第一行 —— 标签 + 来源 + 模型（这是"谁说的"，一眼要看到）
+   *   第二行 —— 时间 · 耗时 · 记录（这是"什么时候、对谁说的"，次要信息）
+   */
+  const head = [source, model || '模型名没回'].filter(Boolean).join(' · ');
+  const sub = [fmtTime(at, true), took, refId ? refLabel + ' ' + refId : ''].filter(Boolean).join(' · ');
 
   return (
     <div className="ai-source" role="note" aria-label="来源：模型生成">
       <span className="ai-source-tag">模型生成</span>
-      <span className="ai-source-meta" title={text}>
-        {text}
-      </span>
-      <span className="ai-source-note">{note || '只当线索用：以人判断为准'}</span>
+      <div className="ai-source-text">
+        <div className="ai-source-line1" title={head}>
+          {head}
+        </div>
+        {sub ? (
+          <div className="ai-source-line2" title={sub}>
+            {sub}
+          </div>
+        ) : null}
+      </div>
+      {note ? <span className="ai-source-note">{note}</span> : null}
     </div>
   );
 }

@@ -270,7 +270,17 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle }: 
         <Button size="small" loading={loading} onClick={run}>
           {result ? '再生成一次' : '生成断言建议'}
         </Button>
-        <span className="ai-assert-hint">看这条记录的响应体给候选断言 · 勾了才进积木 · 只读，不改记录</span>
+        {/*
+         * v1.3.5：提示按状态变。
+         *
+         * 原来无条件写「勾了才进积木」，但失败态下 candidates 为空、列表根本不渲染，
+         * 用户照着提示找勾选框，一个都找不到 —— 提示在说一件当前做不到的事。
+         */}
+        <span className="ai-assert-hint">
+          {candidates.length
+            ? '看这条记录的响应体给候选断言 · 勾了才进积木 · 只读，不改记录'
+            : '看这条记录的响应体给候选断言 · 只读，不改记录'}
+        </span>
         {candidates.length ? (
           <Button className="ai-assert-join" type="primary" size="small" onClick={join}>
             {'加入积木（' + sel.length + ' 条）'}
