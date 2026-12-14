@@ -238,6 +238,47 @@ check('没有用 scroll-snap-type（会把用户手动滚的位置吸到某些�
 check('对齐用的是 Math.round + 容差，不是硬写 0', /Math\.round/.test(snapCode) && /EPS/.test(snapCode));
 check('监听是 passive 的（不挡滚动线程）', /passive:\s*true/.test(snapCode));
 
+/* ---------------- 5. v1.3.3：详情里只留一条滚动条 ---------------- */
+/*
+ * 病：详情正文自己滚，里面的代码块（请求 Schema / 参数 JSON）又各带
+ * `max-height:260px; overflow:auto`，窗口窄时右侧同时站着两三条滚动条。
+ *
+ * 契约：三种外壳里的代码块一律 maxHeight='none'，高度交给外层正文统一滚；
+ * 超长内容由 CodeBlock 自己的 400 行折叠兜底。任何一处又写回固定高度就算回归。
+ */
+const jsonToggleSrc = code(read(path.join(ROOT, 'src', 'components', 'JsonTableToggle.tsx')));
+const detailCssSrc = read(path.join(ROOT, 'src', 'styles', '03-pages.css'));
+
+check(
+  'JsonTableToggle 收 maxHeight 属性（默认 260，详情页可覆盖）',
+  /maxHeight\?: number \| string/.test(jsonToggleSrc) && /DEFAULT_MAX_HEIGHT = 260/.test(jsonToggleSrc)
+);
+check(
+  'JsonTableToggle 内部不再写死 260（三处 CodeBlock 都走属性）',
+  !/maxHeight=\{260\}/.test(jsonToggleSrc)
+);
+check(
+  '详情把 JsonTableToggle 的 maxHeight 传成 none',
+  /<JsonTableToggle[^>]*maxHeight="none"/.test(detailCode),
+  'detail still caps inner json block'
+);
+check(
+  '详情的代码字段改用 CodeBlock + maxHeight="none"（顺手拿到复制/折叠）',
+  /return <CodeBlock code=\{String\(raw\)\} maxHeight="none" \/>/.test(detailCode),
+  'code field still uses raw .code-block'
+);
+check(
+  'CSS 兜住仍用裸 .code-block 的分支（三种外壳全覆盖）',
+  /\.record-detail-window-body \.code-block,[\s\S]{0,200}\.detail-inline-body \.code-block,[\s\S]{0,200}\.record-detail-drawer \.code-block \{[\s\S]{0,120}max-height: none;[\s\S]{0,80}overflow: visible;/.test(
+    detailCssSrc
+  ),
+  'no drawer-scoped .code-block override'
+);
+check(
+  '抽屉包层带 record-detail-drawer 类（否则那条作用域没有对象）',
+  /className="record-detail-drawer"/.test(detailCode)
+);
+
 console.log('');
 console.log(pass + '/' + (pass + fail) + ' passed');
 process.exitCode = fail ? 1 : 0;

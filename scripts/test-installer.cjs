@@ -34,7 +34,20 @@ check('有 customInstall', /!macro customInstall/.test(nsh), 'no customInstall')
 check('有 customFinishPage', /!macro customFinishPage/.test(nsh), 'no customFinishPage');
 
 /* ---------- 5. 覆盖提示还在 ---------- */
-check('有覆盖安装提示', /检测到「\$\{PRODUCT_NAME\}」已安装/.test(nsh), 'no overwrite prompt');
+/*
+ * v1.3.3：文案从三段压成一句。断言改成「认语义不认整句」：
+ * 有产品名 + 有「已安装」+ 提到覆盖 / 数据保留，改动措辞不会立刻假红。
+ */
+check(
+  '有覆盖安装提示（一句说清：已安装在哪、继续会覆盖、数据保留）',
+  /「\$\{PRODUCT_NAME\}」已安装在/.test(nsh) && /覆盖旧版/.test(nsh) && /数据保留/.test(nsh),
+  'no overwrite prompt'
+);
+check(
+  '运行中提示也是一句（点确定自动关、点取消是出口）',
+  /「\$\{PRODUCT_NAME\}」正在运行/.test(nsh) && /点「确定」我关掉它/.test(nsh) && /点「取消」中止/.test(nsh),
+  'running prompt too long or missing'
+);
 
 /* ---------- 6. 图标版本号用 VERSION 不是 APP_VERSION ---------- */
 check('图标版本号用 VERSION', /!ifdef VERSION/.test(nsh), 'no VERSION ifdef');

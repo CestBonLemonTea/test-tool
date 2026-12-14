@@ -161,15 +161,13 @@
     ; 没人能点，安装永远不结束（用户看到的是「点了安装没反应」）。
     ; snow-shot 的做法一样：silent setup 授权自动关闭，silent uninstall 要求先退出。
     IfSilent doKillApp
-    ; 文案要点（踩坑 #93 之后改的）：
-    ;   1. 说清楚「缩在托盘里也算在运行」——这是最常见的困惑
-    ;   2. 强调「点确定我自动关，不用你去找托盘」——降低操作成本
-    ;   3. 给一条「确实没开就点取消」的出口——万一真是误判，用户不会盲目点确定
+    ; v1.3.3：文案压成两句（原来四段，用户反馈「字太多」）。
+    ; 保留的三层信息：①缩在托盘也算在运行 ②点确定我帮你关 ③点取消是出口。
     ;
     ; /SD IDCANCEL：万一某个非交互环境没走 IfSilent 还是到了这里，
     ; 默认选「取消」（保守：宁可不装，也不在不该杀进程的时候杀掉）。
     MessageBox MB_OKCANCEL|MB_ICONEXCLAMATION \
-      "检测到「${PRODUCT_NAME}」还在运行。$\r$\n$\r$\n最常见的情况：关窗口时它缩到了右下角托盘（点 X 默认不退出，这是正常行为，不是没关掉）。$\r$\n$\r$\n点「确定」我会自动关闭它并继续安装，你不需要手动去托盘里找。$\r$\n如果确定完全没有打开过，请点「取消」并告诉我，这是误报。" \
+      "「${PRODUCT_NAME}」正在运行（关窗口后它可能缩在托盘里）。$\r$\n点「确定」我关掉它并继续安装，点「取消」中止。" \
       /SD IDCANCEL IDOK doKillApp
     Quit
   doKillApp:
@@ -197,8 +195,9 @@
     ${If} ${FileExists} "$R0\${APP_EXECUTABLE_FILENAME}"
       ; v0.73.6：静默安装不弹这个确认 —— 更新本来就是「覆盖安装」，没人可问。
       IfSilent skipOverwritePrompt
+      ; v1.3.3：同样压成一句 —— 覆盖安装的语义（旧版被替换、数据保留）一句话说得完。
       MessageBox MB_OKCANCEL|MB_ICONQUESTION \
-        "检测到「${PRODUCT_NAME}」已安装在：$\r$\n$R0$\r$\n$\r$\n继续安装将覆盖现有程序（旧版会被卸载）。$\r$\n你的数据（密码库、用例索引、笔记等）会保留。$\r$\n$\r$\n继续安装吗？" \
+        "「${PRODUCT_NAME}」已安装在 $R0，继续会覆盖旧版（你的数据保留）。" \
         /SD IDOK IDOK skipOverwritePrompt
       Quit
     ${EndIf}

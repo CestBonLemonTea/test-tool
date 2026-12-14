@@ -448,6 +448,8 @@ const detail = loadTsxModule(DETAIL, {
    */
   './Markdown': () => ({ __esModule: true, default: (props) => ({ __comp: 'Markdown', props: props || {} }) }),
   './JsonTableToggle': () => ({ __esModule: true, default: noopComp }),
+  /* v1.3.3：详情里的代码字段改用 CodeBlock（maxHeight='none'），本套件只需要它不报错 */
+  './CodeBlock': () => ({ __esModule: true, default: noopComp }),
   './VarsEditor': () => ({ __esModule: true, default: noopComp }),
   './MetricsTable': () => ({ __esModule: true, default: noopComp }),
   './ScenePicker': () => ({ __esModule: true, default: noopComp }),

@@ -4,6 +4,44 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.3.3 的行为变化（详情里只留一条滚动条 · 安装器两个弹窗压成一句）**：
+
+**一、详情正文只保留一条滚动条**
+病：三层嵌套滚动 —— ① `.ant-modal-body`（v0.82.1 给所有弹窗加的
+`max-height: calc(100vh - 220px); overflow-y: auto`）抖 20px；② `.record-detail-window-body`
+滚 2000px；③ 里面的代码块（请求 Schema、参数 JSON）各带 `max-height: 260px; overflow: auto`
+又各滚各的。窗口窄的时候右侧同时站着两三条滚动条，还分不清滚的是哪一层。
+做法：
+- `JsonTableToggle` 收一个 `maxHeight` 属性（默认仍 260，表单里行为一点没变），详情页传 `'none'`；
+- 详情里请求 / 响应 Schema 这类纯代码字段从裸 `<div className="code-block"><pre>` 改成
+  `CodeBlock` + `maxHeight="none"`，顺带白拿复制按钮、语言徽标和 400 行折叠
+  （超长 schema 由它自己折，不会把详情页拉成几万像素）；
+- `03-pages.css` 加一段「详情三种外壳（弹窗 / 分栏 / 抽屉）里代码块不限高、不内滚」，
+  并把 `.record-detail-modal .ant-modal-body` 的限高关掉；抽屉包层加 `record-detail-drawer`
+  类当作用域（否则那条规则没有对象）。
+横轴同理：代码块默认 `white-space: pre` 不折行，靠横向滚动看长行 —— 长 JSON 一多，
+每个块底下又多一条横向条。详情页不是编辑器，改行看更顺手，所以一起改成折行。
+踩的坑（改了三轮才对）：光写 `white-space: pre-wrap` 没用 ——
+`.code-block-inner` 是 `min-width: max-content`（为横向滚动而生）、
+`.code-block-code` 是 `flex: 0 0 auto`，三处一起改才真收住；
+只改前两处的那一轮，配合 `overflow-x: hidden` 会变成「右边被切掉」。
+验收：1920×889 下全页只剩 1 条垂直滚动条，三个代码块 `scrollWidth === clientWidth`、
+`scrollHeight === clientHeight`。
+
+**二、安装器两个弹窗各压成一句**
+病：运行中提示四段、已安装提示三段，用户反馈「字太多太冗余」。
+做法：`build/installer.nsh` 压成各一句，信息一条不少 ——
+「正在运行（关窗口后它可能缩在托盘里）。点「确定」我关掉它并继续安装，点「取消」中止。」
+「已安装在 <路径>，继续会覆盖旧版（你的数据保留）。」
+`/SD` 默认值（静默安装不弹窗）原样保留。
+连带把钉旧句式的断言改成认语义：`test-installer.cjs`（覆盖提示 + 新增运行中提示一条）、
+`test-fixes-361.cjs`（自动关 / 缩托盘 / 取消出口三条）。
+
+**三、测试**
+`test-scroll-snap.cjs` 加 6 条契约：`maxHeight` 属性存在、组件内不许再写死 `260`、详情传 `none`、
+CSS 三段作用域齐全、抽屉类名在，另留反向断言「谁写回固定高度就红」。
+`test-detail-placeholder.cjs` 补 `./CodeBlock` 桩（详情新增依赖，漏登记会让整套 SKIP）。
+
 **v1.3.2 的行为变化（筛选浮层收口 · 48px 契约钉死 · 计数口径改「其它维+关键词」· 详情滚动对齐整像素 · 文档纠偏）**：
 
 **一、筛选浮层：换掉 antd 已废弃的 `overlayClassName`**

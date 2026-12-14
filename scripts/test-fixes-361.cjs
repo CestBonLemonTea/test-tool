@@ -23,7 +23,11 @@ const settingsSchema = require(path.join(__dirname, '..', 'shared', 'settings-sc
  * #1 安装提示：说清楚「可能在托盘里」
  * ============================================================ */
 check('安装提示提到托盘', /托盘/.test(nsisSrc), 'no tray hint');
-check('安装提示说会自动关', /点「确定」我会自动关闭它/.test(nsisSrc), 'no auto-close hint');
+/*
+ * v1.3.3：文案从四段压成两句（用户反馈字太多），断言跟着改成「语义还在」：
+ * 自动关、点取消是出口、托盘这个词——不再钉具体句式。
+ */
+check('安装提示说会自动关', /点「确定」我关掉它/.test(nsisSrc), 'no auto-close hint');
 check('进程检测仍用 find 退出码', /find \/I/.test(nsisSrc), 'no find');
 check('进程检测用 StrCmp \$R2', /StrCmp \$R2 "0"/.test(nsisSrc), 'no strcmp');
 check('托盘菜单有退出', /label: '退出'/.test(mainSrc), 'no quit menu');
@@ -32,8 +36,8 @@ check('托盘菜单有退出', /label: '退出'/.test(mainSrc), 'no quit menu');
 check('默认 closeAction 是 tray', settingsSchema.DEFAULTS.closeAction === 'tray', settingsSchema.DEFAULTS.closeAction);
 check('读取逻辑 quit 优先判断', /closeAction === 'quit' \? 'quit' : 'tray'/.test(mainSrc), 'wrong fallback');
 check('设置里还能选两种行为', /value: 'tray'/.test(settingsSrc) && /value: 'quit'/.test(settingsSrc), 'options missing');
-check('安装提示说清是正常行为', /这是正常行为，不是没关掉/.test(nsisSrc), 'no clarification');
-check('安装提示给出误报出口', /误报/.test(nsisSrc), 'no false-positive exit');
+check('安装提示说清缩在托盘也算在运行', /可能缩在托盘里/.test(nsisSrc), 'no clarification');
+check('安装提示给出取消出口', /点「取消」中止/.test(nsisSrc), 'no cancel exit');
 check('设置页显示逻辑同步', /closeAction === 'quit' \? 'quit' : 'tray'/.test(settingsSrc), 'ui not synced');
 check('设置页说明提到后台进程', /会在后台留进程/.test(settingsSrc), 'no hint');
 /*

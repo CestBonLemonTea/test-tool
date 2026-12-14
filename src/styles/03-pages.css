@@ -193,7 +193,17 @@
 .record-detail-modal .ant-modal-header {
   padding: var(--sp-4) var(--sp-4) var(--sp-3);
 }
+/*
+ * 详情窗口的 modal-body 不再自己滚（v1.3.3）。
+ *
+ * v0.82.1 给所有弹窗加了 `max-height: calc(100vh - 220px); overflow-y: auto`，
+ * 详情窗口自带 `.record-detail-window` + `.record-detail-window-body` 两层高度约束，
+ * 于是同一个内容区上叠了**两条**滚动条（外层 modal-body 抖 20px，内层滚 2000px）。
+ * 这里把外层关掉，滚动只留给 `.record-detail-window-body`。
+ */
 .record-detail-modal .ant-modal-body {
+  max-height: none;
+  overflow: visible;
   padding: 0 var(--sp-4) var(--sp-4);
 }
 
@@ -217,6 +227,58 @@
 .record-detail-window-body {
   overflow: auto;
   padding-top: var(--sp-3);
+}
+
+/*
+ * v1.3.3：详情里只留一条滚动条。
+ *
+ * 病：详情正文自己滚，里面的代码块（请求 Schema、参数 JSON）又各带一个
+ * `max-height:260px; overflow:auto`，窗口窄的时候右侧能同时站着三条滚动条，
+ * 还分不清滚的是哪一层。
+ *
+ * 治法：三种外壳（弹窗 / 分栏内嵌 / 抽屉）里的代码块一律不设上限、不内滚，
+ * 高度交给外层正文统一滚。真正的超长内容由 CodeBlock 自己的 400 行折叠兜底，
+ * 所以不会出现「一个 schema 把页面拉到几万像素」。
+ *
+ * 组件侧的接线见 RecordDetail（CodeBlock / JsonTableToggle 传 maxHeight="none"）；
+ * 这里兜的是那些仍用裸 `.code-block` 的渲染分支。
+ */
+.record-detail-window-body .code-block,
+.detail-inline-body .code-block,
+.record-detail-drawer .code-block {
+  max-height: none;
+  overflow: visible;
+}
+
+/*
+ * 横轴同理：代码块默认 `white-space: pre`（不折行，靠横向滚动看长行）。
+ * 详情页里长 JSON 一多，每个块底下就多一条横向滚动条 —— 和竖轴是同一个病。
+ * 详情页不是编辑器，改行看比左右拖更顺手：这里让它折行，横向就不再有滚动。
+ */
+.record-detail-window-body .code-block-body,
+.detail-inline-body .code-block-body,
+.record-detail-drawer .code-block-body {
+  overflow-x: hidden;
+}
+/*
+ * 只改 white-space 还不够。组件那套排版是「为横向滚动而生」的：
+ *   `.code-block-inner { min-width: max-content }`  ← 让长行撑开容器
+ *   `.code-block-code  { flex: 0 0 auto; white-space: pre }` ← 代码列不参与收缩
+ * 三处都得改，否则折行之后容器仍然比父级宽，配 overflow-x:hidden 就成了「右边被切掉」。
+ */
+.record-detail-window-body .code-block-inner,
+.detail-inline-body .code-block-inner,
+.record-detail-drawer .code-block-inner {
+  min-width: 0;
+}
+.record-detail-window-body .code-block-code,
+.detail-inline-body .code-block-code,
+.record-detail-drawer .code-block-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* 一个分区：带标题的字段组。标题区是「信息层级」的关键 —— 一眼知道这块讲什么 */

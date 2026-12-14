@@ -8,16 +8,25 @@ type Props = {
   fieldKey: string;
   /** 字段原文 */
   raw: string;
+  /**
+   * JSON 视图里代码块的最大高度（默认 260）。
+   *
+   * 详情页传 `'none'`：那里外层已经有一个滚动条了，内部再套一个是「右侧两条滚动条」的
+   * 直接来源（v1.3.3）。超长内容由 CodeBlock 自己的 400 行折叠兜底，不会失控。
+   */
+  maxHeight?: number | string;
 };
 
 /** 折叠阈值：超过这么多行就折叠 */
 const COLLAPSE_AT = 5;
+/** 代码块的默认最大高度（表单里按这个截，详情页会覆盖成 none） */
+const DEFAULT_MAX_HEIGHT = 260;
 
 /**
  * 参数表格：paramTable 是 [{in,name,required,type,example,desc}] 的 JSON 数组，
  * 渲染成 4 列表格（参数名 / 位置 / 类型 / 说明），比 JSON 好读。
  */
-function ParamTable({ raw }: { raw: string }) {
+function ParamTable({ raw, maxHeight = DEFAULT_MAX_HEIGHT }: { raw: string; maxHeight?: number | string }) {
   const [expanded, setExpanded] = useState(false);
 
   const rows = useMemo(() => {
@@ -31,7 +40,7 @@ function ParamTable({ raw }: { raw: string }) {
 
   if (!rows.length) {
     // 表化失败（不是合法 JSON 数组）：原样展示，语言自动识别（能当 JSON 就按 JSON 染）
-    return <CodeBlock code={String(raw)} maxHeight={260} />;
+    return <CodeBlock code={String(raw)} maxHeight={maxHeight} />;
   }
 
   const shown = expanded ? rows : rows.slice(0, COLLAPSE_AT);
@@ -94,10 +103,10 @@ function ParamTable({ raw }: { raw: string }) {
  * - 表格只读，编辑还是切回 JSON
  * - 超过 5 行折叠，可展开
  */
-export default function JsonTableToggle({ fieldKey, raw }: Props) {
+export default function JsonTableToggle({ fieldKey, raw, maxHeight = DEFAULT_MAX_HEIGHT }: Props) {
   // paramTable 用专门的表格
   if (fieldKey === 'paramTable') {
-    return <ParamTable raw={raw} />;
+    return <ParamTable raw={raw} maxHeight={maxHeight} />;
   }
 
   const table = useMemo(() => toTable(fieldKey, raw), [fieldKey, raw]);
@@ -106,7 +115,7 @@ export default function JsonTableToggle({ fieldKey, raw }: Props) {
 
   // 不能表格化：直接显示原文（自动识别 json / 纯文本）
   if (!table.canTable) {
-    return <CodeBlock code={String(raw)} maxHeight={260} />;
+    return <CodeBlock code={String(raw)} maxHeight={maxHeight} />;
   }
 
   const rows = expanded ? table.rows : table.rows.slice(0, COLLAPSE_AT);
@@ -170,7 +179,7 @@ export default function JsonTableToggle({ fieldKey, raw }: Props) {
          * 语言交给自动识别而不是写死 json —— 这个组件也用在 headers 上
          * （`Key: Value` 每行一条，不是 JSON），写死会让徽标和染色都在说谎。
          */
-        <CodeBlock code={String(raw)} maxHeight={260} />
+        <CodeBlock code={String(raw)} maxHeight={maxHeight} />
       )}
     </div>
   );

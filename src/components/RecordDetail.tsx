@@ -20,6 +20,7 @@ import { dialogWidthOf } from '../dialogWidth';
 import { toast } from '../msg';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import JsonTableToggle from './JsonTableToggle';
+import CodeBlock from './CodeBlock';
 import Markdown from './Markdown';
 import VarsEditor from './VarsEditor';
 import { EnvVarsView, ENV_VARS_FIELD } from '../features/env/siteFields';
@@ -1035,13 +1036,15 @@ export default function RecordDetail({
       case 'code':
         // headers / body / paramTable / respExample 提供「表格 / JSON」切换
         if (['headers', 'body', 'paramTable', 'respExample'].includes(f.key)) {
-          return <JsonTableToggle fieldKey={f.key} raw={String(raw)} />;
+          // maxHeight='none'：详情外层已经有一个滚动条，内部再截一刀就是「右侧两条滚动条」
+          return <JsonTableToggle fieldKey={f.key} raw={String(raw)} maxHeight="none" />;
         }
-        return (
-          <div className="code-block">
-            <pre className="mono">{String(raw)}</pre>
-          </div>
-        );
+        /*
+         * 请求 / 响应 Schema 这类纯代码字段：同样不内部滚动，交给详情外层。
+         * 用 CodeBlock 而不是裸 <pre>，是为了顺带拿到「复制 + 语言徽标 + 400 行折叠」——
+         * 超长 schema 由它自己折叠，不会把详情页拉成几千行。
+         */
+        return <CodeBlock code={String(raw)} maxHeight="none" />;
       case 'accounts':
         /**
          * v0.73.4 修 bug：详情页的账号列表永远显示「—」。
@@ -1484,7 +1487,8 @@ export default function RecordDetail({
         extra={headExtra}
       >
         {/* 抽屉的滚动容器是 antd 自己的 body，拿不到 ref —— 用一个包层往上找最近的滚动祖先 */}
-        <div ref={drawerBodyRef}>{children}</div>
+        {/* record-detail-drawer：给「详情里别再出第二条滚动条」的样式规则一个作用域 */}
+        <div className="record-detail-drawer" ref={drawerBodyRef}>{children}</div>
       </Drawer>
     );
 
