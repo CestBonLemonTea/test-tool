@@ -4,6 +4,27 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.3.1 的行为变化（工具行从页头搬回列表上方）**：
+
+**起因**：v1.3.0 把「搜索 + 排序 + 筛选」塞进了页头的 `bar` 槽，页头变两层、矮屏上很挤。
+
+**做法**：
+- `CollectionPage.tsx` 不再给 `PageShell` 传 `bar`，改用新的 `.collection-tools` 行（sticky 在 `.pg-body` 顶部，
+  `height: 48px` 对应常量 `COLLECTION_TOOLS_H`）；批量操作条搬成独立的 `.collection-bulk`。
+- 表头让位靠 `<Table sticky={{ offsetHeader: COLLECTION_TOOLS_H }}>`，**不是 CSS**：antd 会把表头抽进
+  `.ant-table-sticky-holder` 并用内联 `top` 定位，传 0 时滚到 48px 表头整条盖住工具行（实测踩过）。
+  CSS 里 `.pg-body:has(.collection-tools) .ant-table-thead > tr > th { top: 48px }` 只做兜底。
+- 两处 48 必须一致，TSX 与 CSS 的注释里互相点名——改一处就会出现「表头钻到工具行底下」。
+
+**v1.3.0 的行为变化（筛选改浮层 + 同维多选）**：
+
+详细说明见 GitHub Release `v1.3.0`。要点：
+
+- 筛选从「通栏折叠卡」换成绝对定位浮层：展开不推走列表，点空白处收起。
+- 同维度可多选（维度内是「或」、维度间是「且」），触发器上挂「几维在筛」的小数字。
+- 顺带修掉页头右侧按钮组 `position: absolute` 压住工具行最右端控件的真 bug（点不着）。
+- 清掉右栏常驻详情留下的一整层死 CSS（`.collection-rail` / `.collection-body--split` 等）与 14 条钉在上面的断言。
+
 **v1.2.0 的行为变化（筛选条统一到表格上方 · 编辑与详情同宽 · 编辑器行号 · 名称格标签整格居中 · 修一个数据安全的错误码丢失）**：
 
 **一、筛选从右栏搬到表格上方（四类索引页共用一个组件）**
