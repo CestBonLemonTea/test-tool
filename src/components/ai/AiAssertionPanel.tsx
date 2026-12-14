@@ -297,7 +297,7 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle }: 
             refLabel="接口记录"
             refId={recordId}
             ms={meta.ms}
-            note="勾了才进积木：以人判断为准"
+note={candidates.length ? "勾了才进积木：以人判断为准" : "只做参考：以人判断为准"}
           />
 
           {/* 失败态：按 code 分层说「哪一类 + 先干嘛」，主进程那句原文单独一行照显 */}

@@ -54,9 +54,32 @@ function ParamTable({
     }
   }, [raw]);
 
+  /**
+   * v1.3.6：表化失败时的展示文本 —— **是合法 JSON 就格式化**。
+   *
+   * 原来直接 `String(raw)`，于是「响应示例」这种**对象**（不是数组）永远是一整行：
+   *   {"code":0,"message":"ok","data":{},"traceId":"...","timestamp":"..."}
+   * CodeBlock 只做染色不做排版，所以看着像没格式化。
+   *
+   * 规则：
+   *   · 能 JSON.parse 出来 → 按 2 空格美化（对象/数组都行）
+   *   · parse 不了（纯文本 / 半截 JSON）→ 原样展示，不硬改（否则会把用户原文搞坏）
+   */
+  const displayCode = useMemo(() => {
+    const text = String(raw ?? '');
+    try {
+      const v = JSON.parse(text);
+      /* 数字/字符串/布尔这类标量也 parse 得出来，但它们本来就该原样显示 */
+      if (v === null || typeof v !== 'object') return text;
+      return JSON.stringify(v, null, 2);
+    } catch (e) {
+      return text;
+    }
+  }, [raw]);
+
   if (!rows.length) {
-    // 表化失败（不是合法 JSON 数组）：原样展示，语言自动识别（能当 JSON 就按 JSON 染）
-    return <CodeBlock code={String(raw)} maxHeight={maxHeight} collapseAt={collapseAt} />;
+    // 表化失败（不是合法 JSON 数组）：是 JSON 就格式化，否则原样
+    return <CodeBlock code={displayCode} maxHeight={maxHeight} collapseAt={collapseAt} />;
   }
 
   const shown = expanded ? rows : rows.slice(0, COLLAPSE_AT);
@@ -131,12 +154,35 @@ export default function JsonTableToggle({
   }
 
   const table = useMemo(() => toTable(fieldKey, raw), [fieldKey, raw]);
+
+  /**
+   * v1.3.6：JSON 视图要**格式化后再渲染**。
+   *
+   * 原来直接 `String(raw)` —— 「响应示例」这种一行存的 JSON（
+   * `{"code":0,"message":"ok",…}`）在 JSON 视图里就是一整行，
+   * CodeBlock 只染色不排版，看着像没格式化（用户报「每条接口记录都是」）。
+   *
+   * 规则：
+   *   · 能 JSON.parse 出来 → 2 空格美化（对象 / 数组都行）
+   *   · parse 不了（纯文本 / 半截 JSON）→ 原样，不硬改（否则会把用户原文搞坏）
+   *   · 标量（数字 / 字符串 / 布尔 / null）→ 原样，它们本来就没有缩进可言
+   */
+  const prettyRaw = useMemo(() => {
+    const text = String(raw ?? '');
+    try {
+      const v = JSON.parse(text);
+      if (v === null || typeof v !== 'object') return text;
+      return JSON.stringify(v, null, 2);
+    } catch (e) {
+      return text;
+    }
+  }, [raw]);
   const [view, setView] = useState<'table' | 'json'>(table.canTable ? 'table' : 'json');
   const [expanded, setExpanded] = useState(false);
 
   // 不能表格化：直接显示原文（自动识别 json / 纯文本）
   if (!table.canTable) {
-    return <CodeBlock code={String(raw)} maxHeight={maxHeight} collapseAt={collapseAt} />;
+    return <CodeBlock code={prettyRaw} maxHeight={maxHeight} collapseAt={collapseAt} />;
   }
 
   const rows = expanded ? table.rows : table.rows.slice(0, COLLAPSE_AT);
@@ -200,7 +246,7 @@ export default function JsonTableToggle({
          * 语言交给自动识别而不是写死 json —— 这个组件也用在 headers 上
          * （`Key: Value` 每行一条，不是 JSON），写死会让徽标和染色都在说谎。
          */
-        <CodeBlock code={String(raw)} maxHeight={maxHeight} collapseAt={collapseAt} />
+        <CodeBlock code={prettyRaw} maxHeight={maxHeight} collapseAt={collapseAt} />
       )}
     </div>
   );
