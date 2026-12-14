@@ -9,7 +9,7 @@ import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 
 /**
- * 「压测报告解读」—— 失败聚类注脚的前端落点（`docs/AI接入规划.md` §4 阶段 5）。
+ * 「压测报告解读」—— 失败聚类注脚的前端落点（`docs/AI功能说明.md` §4 压测报告解读）。
  *
  * 落点：报告页「失败聚类」那一块的**正下方**。用户在看着聚类结果点它，
  * 放到页头就等于让他先相信一份自己还没看的东西。

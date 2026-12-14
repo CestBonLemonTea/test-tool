@@ -266,7 +266,7 @@ function register(deps) {
    * 这不只是为了省事 —— 界面传内容就等于「界面能决定发出去什么」，
    * 而外发闸门（forRecord）在主进程这一侧，口径只有一个。
    *
-   * 返回形状见 docs/AI接入规划.md §4 阶段 2 与本仓 scripts/test-ai-explain.cjs：
+   * 返回形状见 docs/AI功能说明.md 与本仓 scripts/test-ai-explain.cjs：
    *   { ok, code, message, sections:{causes,next,unsure}, meta:{model,ms,hits,warnings} }
    * `sections` 的填法（**唯一两处非空**）：
    *   · `code:'ok'` —— 解析出的三段；

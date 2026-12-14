@@ -396,7 +396,7 @@ function checkStylesAggregate() {
 /**
  * 文档相对链接可达性（P2 · 文档拆分，v0.92.2）。
  *
- * 拆分把内容挪到了 docs/changelog.md 与 docs/pitfalls/README.md，
+ * 拆分把内容挪到了 docs/changelog.md 与 docs/接续指南.md §12，
  * 而 docs/ 之间互相引用很多（「见 §8」「见 §12」）。以后谁再挪文件，
  * 链接就会指向不存在的路径 —— 接手的人点进去 404，比没文档更糟。
  */

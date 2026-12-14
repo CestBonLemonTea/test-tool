@@ -9,7 +9,7 @@ import { buildExplainText, filledSections, normalizeExplain, type ExplainResult 
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 
 /**
- * 「让模型解释一下」—— 失败原因解释的前端落点（`docs/AI接入规划.md` §4 阶段 2）。
+ * 「让模型解释一下」—— 失败原因解释的前端落点（`docs/AI功能说明.md` §1）。
  *
  * 五条不能破的规矩：
  *   1. **没配就整个消失**：`canCall` 为假时这一块一个字都不渲染（不是灰按钮、不是 disabled）。

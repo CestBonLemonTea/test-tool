@@ -102,7 +102,7 @@ type FlakyItem = {
 };
 
 /**
- * 失败聚类 → 交给主进程的**聚合摘要**（`docs/AI接入规划.md` §4 阶段 5）。
+ * 失败聚类 → 交给主进程的**聚合摘要**（`docs/AI功能说明.md` §4 压测报告解读）。
  *
  * 只挑三样：每个类的 key、命中用例数、几条错误样本。
  * **整份报告不进这个结构**：没用例列表、没附件、没 jtl —— 阶段 5 的原话是
@@ -381,7 +381,7 @@ const [jmxAiNotes, setJmxAiNotes] = useState<Record<string, any>>({});
   const clusters: Cluster[] = data ? data.clusters : [];
 
   /**
-   * 失败聚类注脚（`docs/AI接入规划.md` §4 阶段 5）。
+   * 失败聚类注脚（`docs/AI功能说明.md` §4 压测报告解读）。
    *
    * 分工：`AiClusterNotesPanel` 负责「问模型 + 错误分层 + 复制」，注脚通过 onNotes
    * 交回这里；这里只负责把每条注脚按 key 贴到**对应那张聚类卡下面**。

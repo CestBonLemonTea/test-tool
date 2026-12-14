@@ -82,7 +82,7 @@
 > 行号不参与复制——复制出去的是纯代码。
 > 列表里看不全的内容，鼠标放上去出气泡；标题格另有摘要（SQL 前 12 行、元素前 6 条定位器等）。
 
-各页面的详细玩法在 [完整手册](docs/手册-完整版-v1.3.0.md)，这里只留地图。
+每个页面的详细操作在应用内都有就地说明（字段旁提示 + 页面里的口径文字），这里只留地图。
 
 ---
 
@@ -155,7 +155,7 @@
 | 点「▶ 校验」提示「没找到浏览器」 | 本机要有 Microsoft Edge 或 Chrome（先 Edge 后 Chrome），两个都没装就没法起浏览器；不需要额外装 Playwright |
 | 检查到新版本但下载失败 | 多半是网络：`latest.yml` 会 302 到 GitHub 资源域，需要代理 |
 
-这张表是 21 条里的 8 条，剩下 13 条（含「备份留几份」「数据库坏了怎么办」「无效目标发行版」等）在 [FAQ](docs/FAQ.md)。
+这张表只列最高频的；长尾问题（备份留几份、数据库坏了怎么办、无效目标发行版……）按同样思路排查，或翻 [变更历史](docs/changelog.md) 看某个行为的来龙去脉。
 
 ---
 
@@ -167,7 +167,7 @@ cd Project\test-tool
 npm install                                  # 依赖（lock 已可复现：npm ci 亦可）
 node scripts/build.mjs                       # 生产构建
 node scripts/build.mjs -- --preview          # 预览构建（含 mock，浏览器可开）
-npm test                                     # unit 档 111 套件（自检先跑）
+npm test                                     # unit 档 116 套件（自检先跑）
 npm run test:env                             # env 档 5 套件（需设 4 个目录变量，含 GUI 冒烟）
 npm run check                                # 提交前自检（148 个脚本 / 10 类检查）
 ```
@@ -189,8 +189,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_Workspace\Project\test
 它跑 `build → preview → npm test → electron-builder → verify:asar`，约 3 分钟，失败即非 0。
 **发版是另一步**：`npm run package:docs` → `node scripts/release.cjs --note` → `--check` → 真发 → `--verify`。
 
-发版细节、目录结构、加集合/工具的方法、踩过的坑：
-[接续指南](docs/接续指南.md) · [踩坑笔记](docs/pitfalls/README.md) · [变更历史](docs/changelog.md)。
+发版细节、代码结构、加集合/工具的方法、踩过的坑：[接续指南](docs/接续指南.md)。
 
 ---
 
@@ -198,12 +197,10 @@ powershell -NoProfile -ExecutionPolicy Bypass -File D:\AI_Workspace\Project\test
 
 | 文件 | 讲什么 |
 |---|---|
-| [完整手册（v1.3.0 归档）](docs/手册-完整版-v1.3.0.md) | 每个功能页的详细说明、设置速查、主题色等（冻结，不再更新） |
-| [FAQ](docs/FAQ.md) | 21 条常见问题全量 |
-| [接续指南](docs/接续指南.md) | 给下一个接手的人 / AI 的说明书：状态、结构、命令、硬规矩 |
-| [踩坑笔记](docs/pitfalls/README.md) | 已知的活坑，别踩 |
-| [变更历史](docs/changelog.md) | 逐版本改了什么 |
-| [ADR](docs/decisions/ADR-001-sqljs-vs-better-sqlite3.md) | 架构决策记录 |
+| [接续指南](docs/接续指南.md) | 给下一个接手的人 / AI 的说明书：现状、代码结构、命令、硬规矩、踩过的坑 |
+| [AI 功能说明](docs/AI功能说明.md) | AI 接入这一块怎么用、边界在哪 |
+| [MCP 说明](docs/mcp-test-tool.md) | 平台的 MCP 接口怎么接 |
+| [变更历史](docs/changelog.md) | 逐版本改了什么、为什么这么改 |
 
 ---
 

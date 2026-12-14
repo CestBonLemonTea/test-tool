@@ -1,4 +1,4 @@
-﻿# 打包便携 zip：release\win-unpacked + README.md + docs\screens
+﻿# 打包便携 zip：release\win-unpacked + README.md + docs 下的 md
 # 用法：powershell -NoProfile -ExecutionPolicy Bypass -File scripts\package-zip.ps1 [-Version 0.4.1]
 param([string]$Version = '')
 
@@ -44,7 +44,7 @@ if (-not $sevenZip) {
 }
 
 Write-Host "[pack] 版本 $Version"
-Write-Host "[pack] 压缩：release\win-unpacked\* + README.md + docs\screens + 交接文档"
+Write-Host "[pack] 压缩：release\win-unpacked\* + README.md + docs 下的 md"
 # 分两步加：带通配符时 7za 以当前目录为基准，混着传会把 exe 塞进 release\win-unpacked\ 子目录
 Push-Location $unpacked
 & $sevenZip a -tzip -mx=5 $zip '*' | Select-Object -Last 1
@@ -52,15 +52,13 @@ $code = $LASTEXITCODE
 Pop-Location
 if ($code -ne 0) { throw "7za 退出码 $code" }
 
-# README 里引用了 docs/screens 的图，一起打进去，解压后直接能看
-# 交接文档（含完整踩坑笔记）也带上：换机器/交接时最需要它
-$extra = @('README.md', 'docs\screens')
-$handoff = Get-ChildItem (Join-Path $root 'docs') -Filter '平台规划与进度-*.md' -ErrorAction SilentlyContinue |
-  Sort-Object Name -Descending | Select-Object -First 1
-if ($handoff) {
-  $extra += ('docs\' + $handoff.Name)
-  Write-Host "[pack] 交接文档：$($handoff.Name)"
-}
+# v1.3.0：docs 只剩四份（接续指南 / changelog / AI功能说明 / mcp-test-tool），
+# 全部随包带上——换机器交接时最需要它们。不写死文件名，缺哪个都不会报错。
+$extra = @('README.md')
+$docMd = Get-ChildItem (Join-Path $root 'docs') -Filter '*.md' -File -ErrorAction SilentlyContinue |
+  Sort-Object Name
+foreach ($d in $docMd) { $extra += ('docs\' + $d.Name) }
+Write-Host "[pack] 文档：$($docMd.Count) 份 md"
 & $sevenZip a -tzip -mx=5 $zip $extra | Select-Object -Last 1
 $code = $LASTEXITCODE
 if ($code -ne 0) { throw "7za 退出码 $code" }
