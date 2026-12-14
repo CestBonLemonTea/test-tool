@@ -26,7 +26,7 @@ import { toast } from '../msg';
 import { allocateWidths } from '../../shared/columnWidths';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import RecordForm from './RecordForm';
-import FilterCard from './FilterCard';
+import FilterPopover from './FilterPopover';
 import RecordDetail from './RecordDetail';
 import OptionEditor from './OptionEditor';
 import VarFillModal from './VarFillModal';
@@ -360,18 +360,7 @@ export default function CollectionPage({
    * 漏一处就是「切了集合筛选还留着」那种界面撒谎（v0.86 就踩过 tagFilter 漏重置）。
    * 现在清空、判空、记依赖全走这一个对象。
    */
-  const [dimFilters, setDimFilters] = useState<Record<string, string>>({});
-  /**
-   * 筛选卡折叠状态：**默认折叠**，只存组件内存（不落设置库）。
-   *
-   * 为什么默认折叠：详情卡是右栏的主角（用户点行就是为了看它），
-   * 筛选卡一展开就吃掉一半高度，等于每次进门先把详情挤小。
-   * 为什么不持久化：这是「我这一下要不要看筛选项」，跟折叠标签栏同一个性质，
-   * 记到设置库里只会变成「上次关掉了，这次怎么还是关的」。
-   */
-  const [filterOpen, setFilterOpen] = useState(false);
-  /** 筛选卡本体（点外面要收起，所以得知道「里面」是哪块区域） */
-  const filterCardRef = useRef<HTMLDivElement | null>(null);
+  const [dimFilters, setDimFilters] = useState<Record<string, string[]>>({});
   const [openCopy, setOpenCopy] = useState(true);
   const [sortKey, setSortKey] = useState('updated_desc');
   const [busyIO, setBusyIO] = useState(false);
@@ -694,18 +683,33 @@ export default function CollectionPage({
 
   /* ---------------- 筛选维度（v0.91.0：右栏筛选卡的四组） ---------------- */
 
-  /** 取某个维度的当前选中值（'' = 全部） */
-  const dimVal = (key: string) => String(dimFilters[key] || '');
+  /** 取某个维度的当前选中值（空数组 = 全部） */
+  const dimVals = (key: string) => (dimFilters[key] || []) as string[];
 
   /**
-   * 点一行：再点一次同一个值 = 取消（回到「全部」）。
-   * 单选语义（一个维度同时只能有一个值），和原来那排 chip 的行为一致。
+   * 点一行 = 切换这一项的选中状态（v1.3.0 改多选）。
+   *
+   * 单选时代点第二项会替换第一项；现在同一维可以同时选「冒烟」和「高风险」，
+   * 命中逻辑变成「同维取或、跨维取与」。选空之后把这个键整个删掉，
+   * 免得留下一堆空数组让 activeDimCount 和依赖数组反复变引用。
    */
   const pickDim = (key: string, value: string) =>
     setDimFilters((prev) => {
       const next = { ...prev };
-      if (!value || prev[key] === value) delete next[key];
-      else next[key] = value;
+      const cur = next[key] || [];
+      const at = cur.indexOf(value);
+      const after = at >= 0 ? cur.filter((v) => v !== value) : cur.concat(value);
+      if (after.length) next[key] = after;
+      else delete next[key];
+      return next;
+    });
+
+  /** 清掉整维（浮层里的「全部」行） */
+  const clearDim = (key: string) =>
+    setDimFilters((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
       return next;
     });
 
@@ -803,8 +807,8 @@ export default function CollectionPage({
     return dims;
   }, [conf, opts, noFav, favoriteCount, all, tagList]);
 
-  /** 有几维正在生效（折叠状态下也要看得出「现在不是全部」） */
-  const activeDimCount = Object.keys(dimFilters).filter((k) => dimFilters[k]).length;
+  /** 有几维正在生效（触发器上的角标；一维选 3 个仍算 1 维） */
+  const activeDimCount = Object.keys(dimFilters).filter((k) => (dimFilters[k] || []).length).length;
 
   /**
    * 搜索索引：**每批数据（loadAll）算一次**，不是每次按键算一次。
@@ -841,9 +845,10 @@ export default function CollectionPage({
      * 而且总有人忘了把新维度写进下面那个「回第 1 页」的依赖数组。
      */
     for (const key of Object.keys(dimFilters)) {
-      const val = dimFilters[key];
-      if (!val) continue;
-      rows = rows.filter((r) => matchDim(r, key, val));
+      const vals = dimFilters[key] || [];
+      if (!vals.length) continue;
+      // 同维多选取「或」：选了冒烟 + 高风险，两类都留下
+      rows = rows.filter((r) => vals.some((v) => matchDim(r, key, v)));
     }
     if (kw) {
       // 搜索范围：标题 + 标签 + data（**排除密码字段**，脱敏在 searchableText 里做完）
@@ -1619,27 +1624,12 @@ export default function CollectionPage({
 }, []);
 
   /**
- * 点空白处收起筛选（v0.91.5 用户批注）。
- *
- * 三个细节，少一个就会「关不掉」或「一开就关」：
- *   1. 用 **mousedown** 而不是 click：click 在拖拽选完文字后也会触发，容易误收；
- *   2. 判定用 contains(target) —— 点卡片内部（挑筛选项、滚动、点箭头）都不算外面；
- *   3. 只在 filterOpen 为真时挂监听、收起立刻拆，不留常驻监听。
- *
- * 为什么不用 antd 的 Popover/Dropdown 那套「点外面关闭」：筛选卡不是浮层，
- * 它是右栏里的一列内容（分栏时还在详情下面），套浮层会多出定位与 z-index 两套麻烦。
- */
-React.useEffect(() => {
-  if (!filterOpen) return;
-  const onDown = (e: MouseEvent) => {
-    const el = filterCardRef.current;
-    if (!el) return;
-    if (e.target instanceof Node && el.contains(e.target)) return;
-    setFilterOpen(false);
-  };
-  document.addEventListener('mousedown', onDown, true);
-  return () => document.removeEventListener('mousedown', onDown, true);
-}, [filterOpen]);
+   * v1.3.0：原来那套「mousedown + contains 判外部」的手写监听删掉了。
+   *
+   * 筛选已经变成浮层（FilterPopover），点外部关闭由 antd Popover 负责 ——
+   * 它要处理的细节（滚动容器坐标、iframe、触摸设备、z-index）比我们那版多得多，
+   * 自己再挂一份只会出现「两套逻辑抢着关」。
+   */
 /**
    * 表格实际宽度（像素）。分栏时必须量出来才能算像素列宽 —— 见下面 shareWidth 的注释。
    * 用 ResizeObserver 而不是只靠 window.resize：右栏筛选卡展开/折叠也会改变表格宽度，
@@ -2376,56 +2366,26 @@ React.useEffect(() => {
    */
 
   /**
-   * 筛选卡（v0.91.0，右栏下半）。
+   * 筛选触发器（v1.3.0）：从「页面流里的折叠卡」搬进工具行右端。
    *
-   * 形态：默认折叠成一行标题 —— 「筛选」+「N 项生效」+ 展开箭头，
-   * 标题行下面再挂一句口径提示（折叠时也看得见，这是重点，见 countOf 的注释）。
-   * 展开后是各维度：一行一个选项，右边挂计数胶囊，选中态是软底 + 主色文字
-   * （和侧栏 .nav-item.active 同一套语言）。
-   *
-   * 为什么不用 antd 的 Collapse：它自带一层内边距和 16px 的字号节奏，
-   * 塞进 320~360px 的窄栏会把每一行都顶到两行高；这里只有一个折叠开关，
-   * 一个 button + 条件渲染就够了，不引组件（也就不引入新的样式依赖）。
+   * 搬家的理由：折叠卡不管是放右栏还是通栏，展开时都会改变页面高度 ——
+   * 右栏那版把表格挤窄（1264 窗口下只剩 611px），通栏那版把表格往下推。
+   * 换成浮层后两者都不发生：工具行高度固定，浮层盖在列表上方。
+   * 右栏随之取消（`split` 只剩「详情开在窗口还是抽屉」的语义，不再是布局开关）。
    */
-  const collectionFilter = (
-    /*
-     * v1.2.0：卡体抽去 `./FilterCard.tsx`，四个索引页共用同一份（用户要「索引页
-     * 也做成这个样式」）。这里只剩把集合页自己的状态灌进去：
-     * 维度值和「全部」计数、口径提示（**当前已载入**记录数，不是全库——
-     * `records:list` 有 LIMIT，不写清楚用户会把「异常 0」当成库里有零条异常，U5）。
-     */
-    <FilterCard
-      dims={filterDims.map((d) => ({ ...d, value: dimVal(d.key) }))}
+  const filterTrigger = (
+    <FilterPopover
+      dims={filterDims.map((d) => ({ ...d, values: dimVals(d.key) }))}
       total={all.length}
       activeCount={activeDimCount}
       note={'按当前 ' + all.length + ' 条统计（列表有载入上限，不是全库）'}
-      open={filterOpen}
-      onToggle={() => setFilterOpen((v) => !v)}
-      onPick={(k, v) => pickDim(k, v)}
+      onToggleValue={(k, v) => pickDim(k, v)}
+      onClearDim={(k) => clearDim(k)}
       onClear={clearAllFilters}
       showClear={!!(activeDimCount || keyword)}
       idPrefix="collection"
-      cardRef={filterCardRef}
     />
   );
-
-  /**
-   * 右栏一列（v0.91.0）：详情在上（flex:1，占主要高度）→ 筛选在下（默认折叠）。
-   *
-   * **只有分栏集合才有这根右栏**。非分栏集合的详情还在抽屉里，右栏就只剩筛选卡一张，
-   * 而它会白占 340px：实测（1264 窗口）左列只剩 611px，表格却按 760px 排 ——
-   * 表格从筛选卡底下穿过去，被盖住的那几列既看不见也点不到。
-   * 所以非分栏页把筛选做成「表格上方一条通栏折叠条」（见下面的 filterBar）：
-   * 折叠时只占一行高，展开时才往下长，不跟表格抢宽度。
-   */
-  const sideRail = split ? (
-    <aside className="collection-rail">
-      {collectionFilter}
-    </aside>
-  ) : null;
-
-  /** 非分栏：筛选卡压在表格上方，通栏、默认折叠 */
-  const filterBar = split ? null : <div className="collection-filter-bar">{collectionFilter}</div>;
 
   /*
     页头计数用 `total`（同过滤条件下的全量条数），不是 `all.length`（本次载入的行数）：
@@ -2508,6 +2468,8 @@ React.useEffect(() => {
             onChange={(e) => setKeyword(e.target.value)}
           />
           {searching ? <span className="pg-searching">筛选中…</span> : null}
+          {/* 工具行右端：搜索 → 排序 → 筛选（v1.3.0，浮层触发器，不占额外一行） */}
+          <span className="pg-bar-spacer" />
           <Select
             size="small"
             className="pg-sort"
@@ -2520,6 +2482,7 @@ React.useEffect(() => {
               { value: 'title_desc', label: '名称 Z→A' }
             ]}
           />
+          {filterTrigger}
         </>
       }
       status={
@@ -2574,11 +2537,10 @@ React.useEffect(() => {
       }
     >
       {/*
-        两栏：左边表格，右边一列筛选卡（split 集合）。
-        v1.1.0 起详情从右栏移到居中窗口，右栏只剩筛选卡；
-        非 split 集合的筛选是表格上方一条通栏折叠条（见 filterBar）。
+        单栏（v1.3.0）：右栏没了 —— 详情早在 v1.1.0 就搬进居中窗口，右栏最后只剩
+        一张筛选卡，现在它也变成工具行右端的浮层触发器。表格因此拿回整幅宽度。
       */}
-      <div className={'collection-body' + (split ? ' collection-body--split' : ' collection-body--rail')}>
+      <div className="collection-body">
         <div className="collection-main">
           {/*
             顶部聚合条（只对配了 statsBar 的集合出现）。
@@ -2679,8 +2641,7 @@ React.useEffect(() => {
               但筛选条 / 状态栏又会被拆成第二个滚动上下文——正是这次要消灭的。
               所以这里用 sticky 属性 + 作用域 CSS（.pg-body .ant-table-thead th）兜底背景。
           */}
-          {/* 非分栏页：筛选条在表格上方（分栏页这里是 null，筛选在下方的右栏里） */}
-          {filterBar}
+          {/* v1.3.0：这里原来压着一条筛选条 / 右栏筛选卡，两者都已搬进工具行的浮层触发器 */}
           <Table
             ref={tableRef}
             className="collection-table"
@@ -2790,8 +2751,6 @@ React.useEffect(() => {
             })}
           />
         </div>
-        {/* 右栏：只剩筛选卡（v1.1.0 起详情移到居中窗口，不再常驻这里） */}
-        {sideRail}
       </div>
       </PageShell>
 

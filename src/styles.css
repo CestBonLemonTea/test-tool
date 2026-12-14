@@ -835,6 +835,20 @@ body {
   padding-right: 230px;
 }
 
+/*
+ * 工具行也要让位（v1.3.0）：.pg-head-side 是 absolute + z-index:2 且上下撑满整条
+ * 页头，所以工具行最右端那几颗控件会被它**压在下面** —— 视觉上叠着、点也点不着
+ * （点击被按钮组吃掉）。以前工具行右侧是空的才没暴露，筛选触发器放到最右就撞上了。
+ * 预算照抄标题行：有动作按钮组留 230px，只有折叠钮留 44px。
+ */
+.pg-head:has(.pg-head-side) .pg-bar {
+  padding-right: 44px;
+}
+
+.pg-head:has(.pg-head-side .pg-actions) .pg-bar {
+  padding-right: 230px;
+}
+
 /* 条内第一行：标题（+ 计数 + 描述）→ 推到右边的是页头动作和折叠按钮 */
 .pg-head-row {
   display: flex;
@@ -1094,16 +1108,12 @@ body {
 
 /* 集合页：左标签栏 + 表格，都在唯一滚动区 .pg-body 里 */
 /**
- * 集合页两栏骨架（v0.91.0）。
+ * 集合页骨架（v1.3.0 起只剩一栏）。
  *
- * 改造前是「左栅标签栏 176px + 表格 + 右栏详情 420px」三栏。标签栏下线之后：
- *   左 = 表格（.collection-main，拿回那 176px）
- *   右 = 一列（.collection-rail）= 详情在上（flex:1）+ 筛选卡在下（默认折叠）
- * 右栏只剩一列，所以宽度从 420 收到 340：320~360 之间正好，
- * 再宽就是白白从表格身上割肉（≥1280 窗口要保证表格不砍列）。
- *
- * 非分栏集合（layout 不是 split）没有常驻详情，右栏就只有筛选卡 ——
- * 所以这条栅栏对**所有**集合页生效（.collection-body--rail 只是标一下「这一页无详情」）。
+ * 演进：v0.91 「左标签栏 + 表格 + 右栏详情/筛选」三栏 → 标签栏下线 →
+ * 右栏只剩一列 340px → **v1.3.0 右栏整列删除**：详情回到抽屉，筛选变成
+ * 工具行右端的浮层，表格因此拿回整宽（原来被 340px 一直割着）。
+ * 所以这里只剩「唯一滚动区 .pg-body 里一张贴满宽的表格」这一种形态。
  */
 .collection-body {
   display: flex;
@@ -6819,60 +6829,9 @@ body {
 }
 
 /*
- * 测试执行记录：分栏布局（v0.80）。
- *
- * 为什么是分栏：用户原话「抽屉切换记录要点 2 次」——点行弹抽屉、看完再关，
- * 同一个动作做两遍。左边列表右边常驻详情，点一行只换右边。
- * 只有配了 layout:'split' 的集合会带上 .collection-body--split，
- * 其它集合的 .collection-body 一行没改，仍是老样子。
+ * 详情抽屉开着时高亮「正在看的那一行」：从列表滚两屏回来要能一眼认出在看哪条。
+ * （v1.3.0 右栏删掉后详情回到抽屉，这条高亮仍然有用，保留。）
  */
-.collection-body--split .collection-main {
-  /* 分栏时表格不能抢满整宽：右边要给详情留出稳定的位置 */
-  flex: 1 1 auto;
-  min-width: 0;
-}
-
-/*
- * 分栏时表格不再要 760px 的地板（v0.80 修）。
- *
- * 1366 的屏上，标签栏一开左栏只剩约 496px —— 760 的 min-width 会把整表撑出
- * 约 76px 的横向滚动，看得见的永远是左边那截。列宽改成了「百分比扣固定像素」
- * 的算法（见 CollectionPage 的 shareWidth），窄到 496 时各列会等比收，
- * 这里必须放开地板，否则算法再对也白搭。
- */
-.collection-body--split .collection-table {
-  min-width: 0;
-}
-
-/*
- * 右栏（v0.91.0）= 详情卡（上，flex:1）+ 筛选卡（下，默认折叠）。
- *
- * 这条链的高度契约原封不动搬过来，只是承担者从 .collection-detail 换成了 .collection-rail：
- *   .collection-body 是 align-items:flex-start，右栏不给确定高度的话，
- *   详情正文的 overflow:auto 永远不触发，真正滚动的是整页 —— 一滚，详情头就没了。
- *   sticky + max-height 给一个确定高度：右栏钉在视口里，正文自己滚。
- * 「页头 + 工具条 + 状态栏」的合计仍在 --pg-chrome-h（:root 的 H 尺寸段），
- * 改页头高度只改那一个变量。
- *
- * 宽度 340px（v0.90 及以前是 420）：右栏从「只有详情」变成「详情 + 筛选」一列之后，
- * 420 就是白白从表格身上割肉。340 落在需求给的 320~360 中间，
- * ≥1280 窗口下表格拿到的宽度比改造前还多 80px（也就是砍列的阈值能整体下移 80px，
- * 见 CollectionPage 的 NARROW_SPLIT_W）。
- */
-.collection-rail {
-  position: sticky;
-  top: var(--sp-3);
-  max-height: calc(100vh - var(--pg-chrome-h));
-  flex: 0 0 340px;
-  width: 340px;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  align-self: stretch;
-  min-width: 0;
-}
-
-/* 分栏时高亮「右边正开着的那一条」：从左列表滚两屏回来要能一眼认出在看哪行 */
 .ant-table-row-active > td {
   background: var(--fill) !important;
 }
@@ -6882,8 +6841,8 @@ body {
 
 /*
  * .jmx-report 以前是个「空气钩子」：组件上挂了类名，样式表里一条规则都没有。
- * 既然压测报告要在窄右栏（340px）里活，就把窄栏适配挂在这儿：
- * antd 的横向滚动需要整条 flex 链 min-width:0，否则滚动条根本不出、内容被裁。
+ * 压测报告摘要里套着 antd 表格，可能被塞进任何窄容器（抽屉、卡片、浮层）：
+ * 横向滚动需要整条 flex 链 min-width:0，否则滚动条根本不出、内容被裁。
  */
 .jmx-report,
 .jmx-report .ant-table-wrapper,
@@ -6892,209 +6851,89 @@ body {
   min-width: 0;
 }
 
-.collection-detail {
-  /* 右栏里的第一块：吃掉剩余高度（筛选卡按自身高度，默认折叠时只有一行） */
-  flex: 1 1 auto;
-  min-height: 0;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  /*
-   * 和左边列表用同一套卡片语言（v0.89.2）。
-   *
-   * 以前这里是「贴边 + 一条 border-left + 直角」：全屏时因为左右都很宽看不出来，
-   * 小屏分栏时左边是圆角卡片、右边是一块直边板子，两块材料不一样，看着割裂。
-   * 现在右栏补上圆角 + 整圈淡边，并用 align-self: stretch 横向撑满右栏 ——
-   * 等高这件事 v0.91.0 起由外层 .collection-rail 负责（它自己 align-self: stretch），
-   * 详情卡跟着拉伸到同样的宽度，两块材料仍然是一套。
-   * 间距交给 .collection-rail 的 gap，这里**不再加 margin**，否则就是双倍留白。
-   */
-  align-self: stretch;
-  border: 1px solid var(--line-card);
-  border-radius: var(--radius-card);
-  background: var(--panel);
-  overflow: hidden;
-}
-
-/*
- * 详情内容切换时的过渡（v0.89.2 首版 → v0.89.3 两轮调慢）。
+/* ---------------- 筛选触发器 + 浮层（v1.3.0） ----------------
  *
- * 演进：0.18s/4px（用户：肉眼没感觉）→ 0.32s/8px（用户：还要再慢）→ **0.45s/10px**。
- * 曲线仍是缓出（起手快、收尾慢）：慢的如果配线性，会觉得「卡」而不是「顺」。
- * 位移跟着放大到 10px —— 时间拉长而距离不变，观感会更像「淡入」而不是「推上来」。
- */
-.collection-detail-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  animation: detail-in 0.45s cubic-bezier(0.22, 0.61, 0.36, 1) both;
-}
-
-@keyframes detail-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-
-/*
- * 系统开了「减少动态效果」时：**不再彻底不动，而是只保留淡入**。
+ * 形态变迁：v0.91 折叠卡（长在页面流里）→ v1.2 抽成 FilterCard（仍是页面流）
+ * → v1.3 浮层（触发器坐在工具行右端，点开是盖在列表上的层）。
  *
- * 原先是 animation: none —— 结果这类用户点哪一行都像瞬间替换，和「没做过渡」一样。
- * 淡入不产生位移（不会引起前庭不适），但足以让人感觉到内容换了。
+ * 为什么要换成浮层：折叠卡展开时会往下长，下面的表格跟着被推走 —— 用户一边挑
+ * 筛选条件一边丢视野，这是「挤走列表」的原话来源。改成绝对定位的浮层后，
+ * 页面高度一个像素都不动。
  */
-@media (prefers-reduced-motion: reduce) {
-  .collection-detail-body {
-    animation: detail-fade 0.24s ease both;
-  }
-}
 
-@keyframes detail-fade {
-  from {
-    opacity: 0;
-  }
-  to {
-    opacity: 1;
-  }
-}
-
-/* 窄窗口下右栏不能把列表挤没：让右栏先收窄（详情 + 筛选一起收） */
-@media (max-width: 1200px) {
-  .collection-rail {
-    flex-basis: 300px;
-    width: 300px;
-  }
-}
-
-/* ---------------- 右栏筛选卡（v0.91.0） ----------------
- *
- * 折叠态：一行标题 + 一句口径提示；展开态：各维度一行一个选项。
- * 折叠状态只存组件内存（CollectionPage 的 filterOpen），不落设置库。
- */
-.collection-filter {
+/* 触发器：跟工具行里的搜索框、排序下拉同一档高度（28px），不另起一行 */
+.filter-trigger {
   flex: 0 0 auto;
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-  border: 1px solid var(--line-card);
-  border-radius: var(--radius-card);
-  background: var(--panel);
-  overflow: hidden;
-}
-
-/*
- * 非分栏页的筛选条（v0.91.0）：通栏压在表格上方，折叠时只占一行高。
- *
- * 为什么非分栏页不放进右栏：那里没有常驻详情，右栏就只剩这一张卡，
- * 白占 340px 宽度（实测 1264 窗口下表格只剩 611px，内容却按 760px 排，
- * 直接从卡底下穿过去）。改成通栏后既不吃宽度，也不跟表格抢空间。
- */
-.collection-filter-bar {
-  flex: 0 0 auto;
-  margin: 0 0 var(--sp-2);
-}
-
-/* 通栏时标题行不需要「卡片式」的上下留白，压扁一档，免得每页先看到一个大白条 */
-.collection-filter-bar .collection-filter-head {
-  padding: 7px 12px;
-}
-
-/* 标题行本身就是折叠开关（button，键盘可达；焦点环走全局 :focus-visible） */
-.collection-filter-head {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-  width: 100%;
-  padding: 8px 10px;
-  border: 0;
-  background: transparent;
-  color: var(--text);
-  font-size: var(--fs-base);
-  font-weight: 600;
-  text-align: left;
-  cursor: pointer;
-}
-
-.collection-filter-title {
-  flex: 0 0 auto;
-}
-
-/* 「2 项生效」：折叠时唯一能看出「现在不是全部」的线索 */
-.collection-filter-badge {
-  flex: 0 0 auto;
-  padding: 0 6px;
-  border-radius: var(--radius-pill);
-  background: var(--primary-soft);
-  color: var(--primary-text);
-  font-size: var(--fs-xs);
-  font-weight: 600;
-  line-height: 18px;
-}
-
-/*
- * 「展开 / 收起」药丸（v0.91.2 用户批注：原来那个 12px 的小箭头太不起眼）。
- *
- * 它坐在整行按钮的最右边（margin-left: auto），自己在内部再排「文案 + 箭头」。
- * 有边框、有底色、有按下反馈 —— 让人一眼看出这里能点开，而不是靠猜。
- * 注意：整行仍是那个 <button>，所以点标题、点空白也都能展开，这颗药丸只是「看得见的把手」。
- */
-.collection-filter-toggle {
-  flex: 0 0 auto;
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
-  gap: 4px;
-  padding: 0 9px;
-  height: 24px;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
   border: 1px solid var(--line-strong);
-  border-radius: var(--radius-pill);
+  border-radius: var(--radius-md);
   background: var(--surface);
   color: var(--text-2);
-  font-size: var(--fs-xs);
+  font-size: var(--fs-sm);
   font-weight: 600;
-  line-height: 22px;
+  line-height: 26px;
+  cursor: pointer;
   transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
 }
 
-/* 悬停整行时药丸跟着亮：整行都是热区，反馈要落在看得见的那个东西上 */
-.collection-filter-head:hover .collection-filter-toggle {
+.filter-trigger:hover {
   border-color: var(--primary);
   color: var(--primary-text);
   background: var(--primary-soft);
 }
 
-.collection-filter-caret {
-  font-size: var(--fs-sm);
-  line-height: 1;
+/* 有筛选生效时触发器自己亮起来：浮层收起后，这是「现在不是全部」的唯一线索 */
+.filter-trigger.is-active {
+  border-color: var(--primary-line);
+  background: var(--primary-soft);
+  color: var(--primary-text);
 }
 
-/*
- * 计数口径提示：**折叠时也必须在**。
- * 这是「按当前已载入的 N 条统计」的唯一出口 —— 列表有载入上限，
- * 不写清楚就会被当成全库结论（仓库里对静默截断有过明确教训）。
- */
-.collection-filter-note {
-  flex: 1 1 100%;
-  color: var(--text-3);
+.filter-trigger-badge {
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-pill);
+  background: var(--primary);
+  color: #fff;
   font-size: var(--fs-xs);
-  font-weight: 400;
-  line-height: 1.5;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
 }
 
-.collection-filter-body {
+.filter-trigger-caret {
+  font-size: 10px;
+  line-height: 1;
+  opacity: 0.7;
+}
+
+/* 浮层本体：antd 默认内边距（12px）+ 默认宽度都太松，压掉，交给内部自己排 */
+.filter-pop .ant-popover-inner {
+  padding: 0;
+}
+
+.filter-pop-body {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 0 8px 10px;
-  /* 展开后自己滚：右栏总高被 sticky 的 max-height 卡住，不能让它把详情挤没 */
+  width: 248px;
+  max-height: 380px;
+  padding: 10px;
   overflow-y: auto;
-  min-height: 0;
+}
+
+/* 口径提示落在浮层底部：工具行上没地方放，可它又是「这些数不是全库结论」的唯一出口 */
+.filter-pop-note {
+  border-top: 1px solid var(--line-soft);
+  padding-top: 7px;
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.5;
 }
 
 .filter-dim {
@@ -7140,6 +6979,32 @@ body {
   background: var(--primary-soft);
   color: var(--primary-text);
   font-weight: 600;
+}
+
+/*
+ * 多选勾选框（v1.3.0）：14px 方块，选中填主色 + 白勾。
+ *
+ * 自绘而不是引 antd Checkbox：那一套 16px 起、自带竖向对齐与内边距，
+ * 塞进 26px 的行里会把文字顶高一档，还要再写一组覆盖规则。
+ */
+.filter-tick {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 3px;
+  background: var(--surface);
+  color: #fff;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.filter-tick.is-on {
+  border-color: var(--primary);
+  background: var(--primary);
 }
 
 .filter-row-name {
@@ -7192,27 +7057,6 @@ body {
 .filter-clear:hover {
   border-color: var(--primary-line);
   color: var(--primary-text);
-}
-
-.collection-detail-empty {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 6px;
-  padding: 24px;
-  text-align: center;
-}
-.collection-detail-empty-icon {
-  font-size: 28px;
-  color: var(--text-3);
-  margin-bottom: 4px;
-}
-.collection-detail-empty-title {
-  font-size: var(--fs-sm);
-  color: var(--text-2);
-  font-weight: 600;
 }
 
 /* 常驻详情：头部固定、正文自己滚，跟抽屉里那套观感保持一致 */

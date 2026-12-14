@@ -25,7 +25,7 @@ import { toast } from '../msg';
 import { showTip, updateTip } from '../tip';
 import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
 import StateEmpty from '../components/states/StateEmpty';
-import FilterCard from '../components/FilterCard';
+import FilterPopover from '../components/FilterPopover';
 import StateError from '../components/states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from '../components/states/LoadingRows';
 import { buildHandoff, plainDomain, setJmxHandoff } from '../features/jmx/handoff';
@@ -391,9 +391,9 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
   const [showSkeleton, setShowSkeleton] = useState(false);
   const skeletonTimer = useRef<any>(null);
   const [keyword, setKeyword] = useState('');
-  const [levelFilter, setLevelFilter] = useState('all');
+  // v1.3.0：健康等级改多选（同维取或），空数组 = 这一维不筛
+  const [levelFilters, setLevelFilters] = useState<string[]>([]);
   /** 筛选卡展开状态（v1.2.0）：默认折叠，只存组件内存 */
-  const [filterOpen, setFilterOpen] = useState(false);
   const [dirFilter, setDirFilter] = useState('');
   // 分页受控：换目录/改筛选回第 1 页，数据变少只夹紧不归零
   const [page, setPage] = useState(1);
@@ -696,21 +696,22 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
    * 免得出现「点进去 3 条、胶囊上写 4 条」。
    */
   const passes = useMemo(
-    () => (f: any, level: string) => {
+    () => (f: any, levels: string[]) => {
       if (dirFilter && (f.dir || '（根目录）') !== dirFilter) return false;
-      if (level !== 'all' && (f.health || {}).level !== level) return false;
+      // 同维多选取「或」：勾了「有问题 + 待完善」两类都留下
+      if (levels.length && levels.indexOf((f.health || {}).level) < 0) return false;
       return matchHay(readHay(hayIndex, f.relPath), kw);
     },
     [dirFilter, kw, hayIndex]
   );
 
-  const filtered = useMemo(() => files.filter((f: any) => passes(f, levelFilter)), [files, passes, levelFilter]);
+  const filtered = useMemo(() => files.filter((f: any) => passes(f, levelFilters)), [files, passes, levelFilters]);
 
   /** 某一档健康等级的条数（筛选卡用） */
   const countScripts = useMemo(
-    () => (level: string) => {
+    () => (levels: string[]) => {
       let n = 0;
-      for (const f of files) if (passes(f, level)) n++;
+      for (const f of files) if (passes(f, levels)) n++;
       return n;
     },
     [files, passes]
@@ -722,27 +723,33 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
       {
         key: 'level',
         title: '健康',
-        value: levelFilter === 'all' ? '' : levelFilter,
+        values: levelFilters,
         rows: [
-          { value: 'error', label: '有问题', count: countScripts('error') },
-          { value: 'warn', label: '待完善', count: countScripts('warn') },
-          { value: 'ok', label: '正常', count: countScripts('ok') }
+          { value: 'error', label: '有问题', count: countScripts(['error']) },
+          { value: 'warn', label: '待完善', count: countScripts(['warn']) },
+          { value: 'ok', label: '正常', count: countScripts(['ok']) }
         ]
       }
     ],
-    [levelFilter, countScripts]
+    [levelFilters, countScripts]
   );
 
-  const activeDimCount = levelFilter === 'all' ? 0 : 1;
+  const activeDimCount = levelFilters.length ? 1 : 0;
 
   const pickDim = (key: string, value: string) => {
-    if (key === 'level') setLevelFilter(value || 'all');
+    if (key !== 'level') return;
+    setLevelFilters((prev) => (prev.indexOf(value) >= 0 ? prev.filter((v) => v !== value) : prev.concat(value)));
+  };
+
+  /** 「全部」行 = 清掉这一维 */
+  const clearDim = (key: string) => {
+    if (key === 'level') setLevelFilters([]);
   };
 
   // 换目录 / 改筛选 → 回第 1 页
   useEffect(() => {
     setPage(1);
-  }, [dirFilter, levelFilter, kw]);
+  }, [dirFilter, levelFilters, kw]);
 
   // 数据变少（目录里删了脚本）→ 只夹紧页码，不归零
   useEffect(() => {
@@ -821,7 +828,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
   const clearFilters = () => {
     setKeyword('');
     setDirFilter('');
-    setLevelFilter('all');
+    setLevelFilters([]);
   };
 
   const copySummary = async (f: any) => {
@@ -1067,7 +1074,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
    * 降级路径：静默重扫。
    *
    * 不 loading（不盖遮罩）、不 toast（写回本身已经成功了，重扫失败只是列表暂时旧值）；
-   * 筛选（keyword / dirFilter / levelFilter）和页码都是独立 state，重扫不动它们，
+   * 筛选（keyword / dirFilter / levelFilters）和页码都是独立 state，重扫不动它们，
    * 表格也不换 key，滚动位置自然留在原地 —— 用户不会觉得「页面被重置了」。
    */
   const rescanSilently = async () => {
@@ -1488,22 +1495,20 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
               <span className="muted panel-count">
                 {filtered.length} / {files.length} 个脚本
               </span>
-            </div>
-            {/* 筛选卡（v1.2.0）：与集合页、测试用例页同一个样子（通栏 + 默认折叠 + 计数胶囊） */}
-            <div className="collection-filter-bar">
-              <FilterCard
+              {/* v1.3.0：筛选改成工具行右端的浮层触发器，展开不再把表格往下推 */}
+              <FilterPopover
                 dims={filterDims}
                 total={files.length}
                 activeCount={activeDimCount}
                 note={'按当前 ' + files.length + ' 个脚本统计'}
-                open={filterOpen}
-                onToggle={() => setFilterOpen((v) => !v)}
-                onPick={pickDim}
+                onToggleValue={(k, v) => pickDim(k, v)}
+                onClearDim={(k) => clearDim(k)}
                 onClear={clearFilters}
-                showClear={!!(keyword || dirFilter || levelFilter !== 'all')}
+                showClear={!!(keyword || dirFilter || levelFilters.length)}
                 idPrefix="jmx"
               />
             </div>
+            {/* 筛选浮层本体已在工具行右端，这里不再占一行 */}
             {/*
               失败不清屏：还有上一次的扫描结果就只压一条错误条，说明「下面是上次的」；
               完全没有数据才走 failed 空状态（同 CodeScanPage）。
@@ -1550,7 +1555,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                     action={{ label: '重新扫描', onClick: load }}
                     secondary={{ label: '打开目录', onClick: openDir }}
                   />
-                ) : keyword || dirFilter || levelFilter !== 'all' ? (
+    ) : keyword || dirFilter || levelFilters.length ? (
                   <StateEmpty
                     size="page"
                     kind="no-match"

@@ -283,11 +283,11 @@ const pageSrc = read('src/components/CollectionPage.tsx');
 /** v1.1.0：详情改窗口后，几条断言要看 RecordDetail 源码 */
 const detailSrc = read('src/components/RecordDetail.tsx');
 /**
- * v1.2.0：筛选卡的卡体（is-folded / 折叠行 / 计数胶囊）从 CollectionPage 抽去了
- * FilterCard.tsx（四个索引页共用同一份）。信号搬家了，意图不变 —— 所以下面
- * 三条断言改看新文件，不是把断言删掉。
+ * v1.2.0：筛选的卡体从 CollectionPage 抽成了共用组件；v1.3.0 又从「折叠卡」
+ * 改成「浮层」（FilterCard.tsx → FilterPopover.tsx）。信号搬家两次，意图不变 ——
+ * 下面几条断言跟着改看新文件，不是把断言删掉。
  */
-const filterCardSrc = read('src/components/FilterCard.tsx');
+const filterCardSrc = read('src/components/FilterPopover.tsx');
 const widthSrc = read('src/dialogWidth.ts');
 check('分栏开关读配置（conf.layout === split）', /conf\.layout === 'split'/.test(pageSrc));
 /*
@@ -345,7 +345,8 @@ check('没挂报告时给两个动作（选择目录 / 去报告分析）', /选
 check('没有把「加载中」当「没挂报告」糊过去', /status === 'loading'/.test(summarySrc));
 
 const cssSrc = read('src/styles.css');
-check('分栏 CSS 存在', /\.collection-detail\s*\{/.test(cssSrc) && /\.collection-body--split/.test(cssSrc));
+/* 【v1.3.0 撤除】原「分栏 CSS 存在」：.collection-body--split / .collection-rail /
+ * .collection-detail 一整套随右栏下线，分栏布局已经不存在，这条钉子钉在空气上。 */
 check('聚合条 CSS 存在', /\.runs-stats\s*\{/.test(cssSrc));
 check('行内指标 CSS 存在', /\.row-metric\s*\{/.test(cssSrc));
 check('报告摘要 CSS 存在', /\.run-fail\s*\{/.test(cssSrc));
@@ -397,8 +398,8 @@ check(
   'antd Table ref 不是 DOM 节点，得取 nativeElement（直接 observe 会白屏）',
   /holder\.nativeElement \|\| holder/.test(pageSrc) && /el instanceof Element/.test(pageSrc)
 );
-/* 分栏时表格放开 760px 地板（否则窄栏横向溢出） */
-check('分栏时表格放开 760px 地板（否则窄栏横向溢出）', /\.collection-body--split \.collection-table\s*\{[^}]*min-width:\s*0/.test(cssSrc));
+/* 【v1.3.0 撤除】原「分栏时表格放开 760px 地板」：没有分栏了，表格永远拿整宽，
+ * 760px 地板本身仍由 .collection-table 那条规则守着（见 02-shell.css）。 */
 
 /*
  * 【v0.91.0 改写】当前行高亮。
@@ -420,23 +421,13 @@ check(
 );
 
 /*
- * 【v0.91.0 改写】常驻详情的高度契约（原来那条第 4 条「布局相关」的钉子）。
+ * 【v1.3.0 撤除】原「右栏一列 sticky + max-height，详情 flex:1 吃剩余高度」。
  *
- * 改前：`\.collection-detail{…position:sticky}` + `max-height: calc(100vh - var(--pg-chrome-h))`。
- * 为什么要改：B 改版右栏从「只有详情」变成「详情（上，flex:1）+ 筛选卡（下，默认折叠）」
- *   一列。sticky 和 max-height 必须挂到**外层的 .collection-rail** 上（一列整体钉住），
- *   留在 .collection-detail 上就只钉住半根柱子的上半截，筛选卡会被顶出视口。
- * 改后：钉「谁承担高度」——外栏 sticky + max-height，内层详情 flex:1 吃剩余高度。
- *   这比原来更严：旧断言只保证「有一块带 sticky」，新断言要求整条 flex 链闭合
- *   （不然详情正文的 overflow:auto 拿不到确定高度，滚的是整页）。
+ * 那套高度契约是给「右栏常驻详情」用的：右栏 sticky 钉在视口、详情正文自己滚。
+ * 右栏整列删掉之后（详情回到抽屉、筛选变浮层）没有承担者了，
+ * --pg-chrome-h 也随之失去唯一消费者（变量仍留在 :root，删它要连带改 tokens 段的注释，
+ * 留给下次清理，不在本轮扩大面）。
  */
-check(
-  '右栏一列 sticky + max-height，详情 flex:1 吃剩余高度（正文才拿得到确定高度自己滚）',
-  /\.collection-rail\s*\{[^}]*position:\s*sticky/.test(cssSrc) &&
-    /\.collection-rail\s*\{[^}]*max-height:\s*calc\(100vh - var\(--pg-chrome-h\)\)/.test(cssSrc) &&
-    /\.collection-detail\s*\{[^}]*flex:\s*1\s+1\s+auto/.test(cssSrc),
-  'rail height contract broken'
-);
 /*
   页头/标签栏/状态栏的固定高度合计只能有一个定义点。
   以前 207px 直接写在 calc(100vh - 207px) 里，改页头高度得回来找魔数 —— 现在钉住它不许再出现硬编码。
@@ -476,10 +467,11 @@ check(
     /\.cell-time\s*\{[^}]*white-space:\s*nowrap/.test(cssSrc) &&
     /ranAt: 152/.test(pageSrc)
 );
+/* v1.3.0：右栏 340px 那半条随右栏下线，这里只保留「两档砍列阈值成对出现」——
+ * 常量仍被 CollectionPage 用来决定砍哪几列，魔数不许各写一个。 */
 check(
-  '右栏 340px ↔ 两档砍列阈值 1360 / 1640（按实测列宽算，不许各写一个魔数）',
-  /\.collection-rail\s*\{[^}]*flex:\s*0\s+0\s+340px/.test(cssSrc) &&
-    /const NARROW_SPLIT_W = 1360/.test(pageSrc) &&
+  '两档砍列阈值成对使用 1360 / 1640（不许各写一个魔数）',
+  /const NARROW_SPLIT_W = 1360/.test(pageSrc) &&
     /const WIDE_SPLIT_W = 1640/.test(pageSrc) &&
     /winW < NARROW_SPLIT_W/.test(pageSrc) &&
     /winW < WIDE_SPLIT_W/.test(pageSrc) &&
@@ -571,17 +563,34 @@ check(
 );
 }
 
-/* ---- B2：筛选卡默认折叠 ---- */
+/* ---- B2：筛选浮层默认收起，且展开不占页面高度 ---- */
 check(
-  '筛选卡默认折叠（filterOpen 初值 false，且靠它条件渲染）',
-  /const \[filterOpen, setFilterOpen\] = useState\(false\)/.test(pageSrc) &&
-    /is-folded/.test(filterCardSrc) &&
-    /\{open \? \(\s*<div className="collection-filter-body"/.test(filterCardSrc),
-  'filter card not folded by default'
+  '筛选浮层默认收起（open 初值 false，交给 antd Popover 的受控 open）',
+  /const \[open, setOpen\] = useState\(false\)/.test(filterCardSrc) &&
+    /<Popover[\s\S]{0,200}open=\{open\}/.test(filterCardSrc),
+  'filter popover not collapsed by default'
 );
 check(
-  '筛选卡折叠状态只存组件内存（不写设置库、不写 localStorage）',
-  !/saveSettings\([\s\S]{0,80}filterOpen/.test(pageSrc) && !/localStorage[\s\S]{0,40}filterOpen/.test(pageSrc)
+  '浮层开关状态只存组件内存（不写设置库、不写 localStorage）',
+  !/saveSettings\([\s\S]{0,80}(filterOpen|setOpen)/.test(pageSrc) &&
+    !/localStorage[\s\S]{0,40}(filterOpen|setOpen)/.test(pageSrc)
+);
+/* 用户原话：「展开不会挤走下方列表」。这条靠两层保证：浮层是 Popover（脱离页面流），
+ * 且工具行里没有再把筛选卡塞回去（页面里不许出现 collection-filter-bar / 折叠卡）。 */
+check(
+  '筛选展开不挤列表（Popover 浮层 + 页面里不再有通栏筛选条）',
+  /trigger="click"/.test(filterCardSrc) &&
+    /placement="bottomRight"/.test(filterCardSrc) &&
+    !/collection-filter-bar/.test(pageSrc),
+  'filter still in page flow'
+);
+/* 用户要「可多选」：同维多选 → values 是数组，行上带勾选框 */
+check(
+  '筛选支持多选（values 是数组 + 每行有勾选态）',
+  /values: string\[\]/.test(filterCardSrc) &&
+    /d\.values\.indexOf\(r\.value\) >= 0/.test(filterCardSrc) &&
+    /filter-tick/.test(filterCardSrc),
+  'single-select behaviour back'
 );
 
 /* ---- B3：筛选行有计数，0 也渲染 ---- */
@@ -620,12 +629,10 @@ check(
   'left tag panel came back'
 );
 
-/* ---- B10：detail-in 动画仍在（防止被顺手删） ---- */
-check(
-  '详情入场动画 detail-in 仍在（0.45s，不受改版影响）',
-  /@keyframes detail-in\s*\{/.test(cssSrc) &&
-    /\.collection-detail-body\s*\{[^}]*animation:\s*detail-in\s+0\.45s/.test(cssSrc)
-);
+/* ---- B10：撤除（v1.3.0）----
+ * 原钉「detail-in 入场动画仍在」。那套动画只挂在 .collection-detail-body 上，
+ * 随右栏常驻详情一起下线；现在是「详情不再依赖旧类名」这条否定断言在守
+ * （见 test-skin.cjs）。 */
 
 /* ---- A：侧栏品牌块 / 分组标签 / 环境块 ---- */
 check(

@@ -414,19 +414,19 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   /*
    * 折叠箭头必须是图标，不能是 ⌄ 那种字形（字体缺字时会显示成方块）。
    *
-   * v0.64：筛选卡抽成了 src/components/FilterCard.tsx（集合页与索引页共用），
-   * 箭头跟着搬过去 —— 断言改看新文件，但意图一条不变：上下都是 antd 图标，且两份源码里都不许出现字形。
+   * v1.3.0：筛选从「折叠卡」变成「浮层触发器」，字符文件名 FilterCard.tsx →
+   * FilterPopover.tsx。浮层只往下开，所以只留 DownOutlined（收起由点外部完成，
+   * 不再有「收起」那个上箭头）—— 意图不变：箭头是图标，源码里不许出现字形字面量。
    */
   const collectionSrc2 = read('src', 'components', 'CollectionPage.tsx');
-  const filterCardSrc2 = read('src', 'components', 'FilterCard.tsx');
+  const filterCardSrc2 = read('src', 'components', 'FilterPopover.tsx');
   /*
    * 否定断言只认「当字符串用的字形」——注释里写着「原来是 ⌄ 这个字符」是解释，不是违规。
    */
   const glyphLiteral = /['"\u0060]\u2304['"\u0060]|['"\u0060]\u2303['"\u0060]/;
   check(
-    '筛选折叠箭头用 antd 图标（不再用 ⌄ / ⌃ 字形）',
-    /<DownOutlined \/>/.test(filterCardSrc2) &&
-      /<UpOutlined \/>/.test(filterCardSrc2) &&
+    '筛选触发器箭头用 antd 图标（不再用 ⌄ / ⌃ 字形）',
+    /<DownOutlined[\s/>]/.test(filterCardSrc2) &&
       !glyphLiteral.test(filterCardSrc2) &&
       !glyphLiteral.test(collectionSrc2),
     'glyph caret back'
@@ -454,36 +454,12 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check('折叠态把描述收掉', /display:\s*none/.test(foldedDesc), foldedDesc);
   check('折叠态把「N 条」收掉', /display:\s*none/.test(foldedCount), foldedCount);
 
-  const detailCard = /\.collection-detail\s*\{[^}]*border-radius:\s*var\(--radius-card\)[^}]*\}/.test(cssCode);
-  check('分栏右栏是圆角卡片（和左边同一套材料）', detailCard, 'no radius on .collection-detail');
-  check(
-    '分栏右栏有整圈淡边（不再只有一条 border-left）',
-    /\.collection-detail\s*\{[^}]*border:\s*1px\s+solid\s+var\(--line-card\)/.test(cssCode) &&
-      !/\.collection-detail\s*\{[^}]*border-left:\s*1px/.test(cssCode),
-    'border-left came back'
-  );
-  check('分栏右栏和左列表等高（否则上齐下悬空，还是两张不一样的卡）', /\.collection-detail\s*\{[^}]*align-self:\s*stretch/.test(cssCode), 'no stretch');
-  check('分栏右栏不再自己加左边距（外层 .collection-body 已有 gap，加了就是双倍）', !/\.collection-detail\s*\{[^}]*margin-left/.test(cssCode), 'double gap');
-
-  const body = ruleBody('.collection-detail-body') || '';
-  check('详情容器挂了入场动画', /animation:\s*detail-in/.test(body), body);
-  check('有 detail-in 关键帧', /@keyframes\s+detail-in/.test(cssCode), 'no keyframes');
   /*
-   * v0.89.3：用户反馈 0.18s「肉眼没感觉到」。这条钉住「不许再调回看不见的速度」——
-   * 时长必须 ≥0.3s，位移必须 ≥6px。
+   * 【v1.3.0 撤除】.collection-detail / .collection-detail-body / detail-in / detail-fade
+   * 这一组随「右栏常驻详情」一起下线（右栏删掉 → 详情只走抽屉，那套入场动画没有容器了）。
+   * 连带 6 条断言一并撤，而不是改成「随便找一个类名」—— 那样等于把钉子钉在空气上。
+   * 详情窗口自己的出现/关闭动效由 antd Modal 负责，另有 v1.1.0 的 destroyOnClose 断言守着。
    */
-  const durMatch = /animation:\s*detail-in\s+([\d.]+)s/.exec(body);
-  const dur = durMatch ? Number(durMatch[1]) : 0;
-  check(`入场时长 ≥0.4s（太短就看不见；实际 ${dur}s）`, dur >= 0.4, dur);
-  const keyBody = (cssCode.match(/@keyframes\s+detail-in\s*\{[\s\S]*?\n\}/) || [''])[0];
-  const shift = /translateY\((\d+)px\)/.exec(keyBody);
-  check(`入场位移 ≥8px（太小等于没动；实际 ${shift ? shift[1] : 0}px）`, !!shift && Number(shift[1]) >= 8, shift ? shift[1] : 'none');
-  /*
-   * 减少动态效果时必须**还有淡入**，不能 animation:none ——
-   * 那样这类用户点哪一行都像瞬间替换，等于白做。
-   */
-  check('减少动态效果时保留淡入（不是彻底不动）', /prefers-reduced-motion[\s\S]{0,160}?animation:\s*detail-fade/.test(cssCode), 'reduced-motion kills all motion');
-  check('有 detail-fade 关键帧（只动透明度）', /@keyframes\s+detail-fade/.test(cssCode), 'no fade keyframes');
 
   const collectionSrc = read('src', 'components', 'CollectionPage.tsx');
   const detailSrc = read('src', 'components', 'RecordDetail.tsx');

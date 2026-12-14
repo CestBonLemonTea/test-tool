@@ -18,7 +18,7 @@ import { loadCaseIndex } from '../caseIndex';
 import { buildCaseTree, inScope } from '../../shared/caseTree';
 import { methodOf, riskTone } from '../utils';
 import StateEmpty from '../components/states/StateEmpty';
-import FilterCard from '../components/FilterCard';
+import FilterPopover from '../components/FilterPopover';
 import StateError from '../components/states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from '../components/states/LoadingRows';
 import { caseHay, matchHay, normalizeKeyword } from '../utils/searchIndex';
@@ -137,10 +137,9 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   // 二级目录 = 单个用例文件（值存 relPath，唯一）；点了文件就只看这个文件
   const [fileFilter, setFileFilter] = useState('');
   const [expanded, setExpanded] = useState<string[]>([]);
-  const [riskFilter, setRiskFilter] = useState('all');
-  const [kindFilter, setKindFilter] = useState('all');
-  /** 筛选卡展开状态：默认折叠（和集合页一个口径），只存组件内存、不写设置库 */
-  const [filterOpen, setFilterOpen] = useState(false);
+  // v1.3.0：两维都改多选（同维取或、跨维取与），空数组 = 这一维不筛
+  const [riskFilters, setRiskFilters] = useState<string[]>([]);
+  const [kindFilters, setKindFilters] = useState<string[]>([]);
   const [detail, setDetail] = useState<{ file: CaseFile; item: CaseItem } | null>(null);
   const [caseLinks, setCaseLinks] = useState<any[]>([]);
   const [apiMap, setApiMap] = useState<Record<string, any>>({});
@@ -224,7 +223,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   // 换目录 / 改筛选 / 重新扫描 → 回第 1 页（分页受控，不靠 antd 自己记）
   useEffect(() => {
     setPage(1);
-  }, [dirFilter, fileFilter, riskFilter, kindFilter, keyword, data]);
+  }, [dirFilter, fileFilter, riskFilters, kindFilters, keyword, data]);
 
   // 选中的目录自动展开（不然点了目录看不到它下面的文件）
   useEffect(() => {
@@ -308,70 +307,93 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
    * 都要用，两份规则迟早对不上（点进去 3 条、胶囊上写 4 条，这种 bug 最难查）。
    */
   const passes = useMemo(
-    () => (row: any, risk: string, kind: string) => {
+    () => (row: any, risks: string[], kinds: string[]) => {
       const { item, file, _hay } = row;
       if (!inScope(file, dirFilter, fileFilter)) return false;
-      if (kind !== 'all' && item.kind !== kind) return false;
-      if (risk === 'smoke' && item.tags.indexOf('冒烟') < 0) return false;
-      if (risk === 'core' && !item.corePath) return false;
-      if (risk === 'high' && riskTone(item.risk) !== 'red') return false;
+      if (kinds.length && kinds.indexOf(item.kind) < 0) return false;
+      /*
+       * 风险是同维多选：选了「冒烟 + 高风险」= 满足任一就算命中。
+       * 三种值的判定各自独立（标签 / 核心路径标记 / 风险等级），
+       * 所以这里逐个判、用 some 合并，而不是把三个条件串成一条 if。
+       */
+      if (risks.length) {
+        const hit = risks.some((risk: string) =>
+          risk === 'smoke'
+            ? item.tags.indexOf('冒烟') >= 0
+            : risk === 'core'
+              ? !!item.corePath
+              : risk === 'high'
+                ? riskTone(item.risk) === 'red'
+                : false
+        );
+        if (!hit) return false;
+      }
       return matchHay(_hay, kw);
     },
     [dirFilter, fileFilter, kw]
   );
 
   const filtered = useMemo(
-    () => flat.filter((row) => passes(row, riskFilter, kindFilter)),
-    [flat, passes, riskFilter, kindFilter]
+    () => flat.filter((row) => passes(row, riskFilters, kindFilters)),
+    [flat, passes, riskFilters, kindFilters]
   );
 
   /** 按「风险 × 格式」两个自由参数数条数：筛选卡的胶囊和「全部」行都靠它 */
   const countCases = useMemo(
-    () => (risk: string, kind: string) => {
+    () => (risks: string[], kinds: string[]) => {
       let n = 0;
-      for (const row of flat) if (passes(row, risk, kind)) n++;
+      for (const row of flat) if (passes(row, risks, kinds)) n++;
       return n;
     },
     [flat, passes]
   );
 
   /**
-   * 筛选卡的两维（v1.2.0）。
+   * 筛选浮层的两维（v1.3.0）。
    *
-   * 原先是工具条上的 Segmented（风险）+ Select（格式）—— 换成卡之后跟集合页
-   * 一个样子，也顺便把「每一档各有多少条」显出来（原来得挨个点一遍才知道）。
-   * 值域上有个小翻译：本页用 'all' 表示不筛，组件用 '' 表示未选中。
+   * 每行右边的胶囊口径不变：**单项计数**，且不叠加本维其它已选项 ——
+   * 「冒烟 12、高风险 3」说的是各自有多少条，不是「一起选还剩几条」。
+   * 空数组 = 这一维不筛（原来的 'all'）。
    */
   const filterDims = useMemo(
     () => [
       {
         key: 'risk',
         title: '风险',
-        value: riskFilter === 'all' ? '' : riskFilter,
+        values: riskFilters,
         rows: [
-          { value: 'smoke', label: '冒烟', count: countCases('smoke', kindFilter) },
-          { value: 'core', label: '核心路径', count: countCases('core', kindFilter) },
-          { value: 'high', label: '高风险', count: countCases('high', kindFilter) }
+          { value: 'smoke', label: '冒烟', count: countCases(['smoke'], kindFilters) },
+          { value: 'core', label: '核心路径', count: countCases(['core'], kindFilters) },
+          { value: 'high', label: '高风险', count: countCases(['high'], kindFilters) }
         ]
       },
       {
         key: 'kind',
         title: '格式',
-        value: kindFilter === 'all' ? '' : kindFilter,
+        values: kindFilters,
         rows: [
-          { value: 'standard', label: '标准 TC', count: countCases(riskFilter, 'standard') },
-          { value: 'chain', label: '回归链路', count: countCases(riskFilter, 'chain') }
+          { value: 'standard', label: '标准 TC', count: countCases(riskFilters, ['standard']) },
+          { value: 'chain', label: '回归链路', count: countCases(riskFilters, ['chain']) }
         ]
       }
     ],
-    [riskFilter, kindFilter, countCases]
+    [riskFilters, kindFilters, countCases]
   );
 
-  const activeDimCount = (riskFilter !== 'all' ? 1 : 0) + (kindFilter !== 'all' ? 1 : 0);
+  const activeDimCount = (riskFilters.length ? 1 : 0) + (kindFilters.length ? 1 : 0);
 
   const pickDim = (key: string, value: string) => {
-    if (key === 'risk') setRiskFilter(value || 'all');
-    else if (key === 'kind') setKindFilter(value || 'all');
+    // 点一项 = 切换它（不再替换整维）：和集合页同一套多选语义
+    const toggle = (prev: string[], v: string) =>
+      prev.indexOf(v) >= 0 ? prev.filter((x) => x !== v) : prev.concat(v);
+    if (key === 'risk') setRiskFilters((prev) => toggle(prev, value));
+    else if (key === 'kind') setKindFilters((prev) => toggle(prev, value));
+  };
+
+  /** 「全部」行 = 清掉这一维 */
+  const clearDim = (key: string) => {
+    if (key === 'risk') setRiskFilters([]);
+    else if (key === 'kind') setKindFilters([]);
   };
 
   const columns: any[] = [
@@ -483,16 +505,35 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   };
 
   /** 任何筛选生效中（空状态据此区分「没数据」和「筛不出来」） */
-  const hasAnyFilter = !!(keyword || dirFilter || fileFilter || riskFilter !== 'all' || kindFilter !== 'all');
+  const hasAnyFilter = !!(keyword || dirFilter || fileFilter || riskFilters.length || kindFilters.length);
 
   /** 空状态里的下一步：清空筛选（数据其实在，别引导用户去重新扫描） */
   const clearFilters = () => {
     setKeyword('');
     setDirFilter('');
     setFileFilter('');
-    setRiskFilter('all');
-    setKindFilter('all');
+    setRiskFilters([]);
+    setKindFilters([]);
   };
+
+  /**
+   * 筛选浮层（v1.3.0）：坐在工具行右端，点开盖在列表上，不占页面高度。
+   * 计数口径：胶囊是单项计数；「全部」行按维度算（放开这一维、其它照旧）。
+   */
+  const filterTrigger = (
+    <FilterPopover
+      dims={filterDims}
+      total={countCases([], [])}
+      totalOf={(k) => (k === 'risk' ? countCases([], kindFilters) : countCases(riskFilters, []))}
+      activeCount={activeDimCount}
+      note={'按当前 ' + flat.length + ' 条统计（只统计已索引的用例，不是磁盘全部）'}
+      onToggleValue={(k, v) => pickDim(k, v)}
+      onClearDim={(k) => clearDim(k)}
+      onClear={clearFilters}
+      showClear={hasAnyFilter}
+      idPrefix="case"
+    />
+  );
 
   return (
     <div>
@@ -639,28 +680,14 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
               <span className="muted panel-count">
                 {filtered.length} / {data ? data.totalCases : 0} 条
               </span>
+              {/*
+                v1.3.0：筛选从「通栏折叠卡」变成工具行右端的浮层触发器。
+                用户要的是「点开不挤走列表」—— 原来的卡展开时会把表格整体下推，
+                现在浮层盖在上面，页面高度不变。
+              */}
+              {filterTrigger}
             </div>
-            {/*
-              筛选卡（v1.2.0）：和集合页同一个样子 —— 通栏压在表格上方、默认折叠、
-              展开后一维一行带计数胶囊。原来风险/格式是两个控件横在工具栏里，
-              既挤搜索框，也看不出各档有多少条。
-              左栏的目录树保持原样：那是层级导航，不是筛选维度。
-            */}
-            <div className="collection-filter-bar">
-              <FilterCard
-                dims={filterDims}
-                total={countCases('all', 'all')}
-                totalOf={(k) => (k === 'risk' ? countCases('all', kindFilter) : countCases(riskFilter, 'all'))}
-                activeCount={activeDimCount}
-                note={'按当前 ' + flat.length + ' 条统计（只统计已索引的用例，不是磁盘全部）'}
-                open={filterOpen}
-                onToggle={() => setFilterOpen((v) => !v)}
-                onPick={pickDim}
-                onClear={clearFilters}
-                showClear={hasAnyFilter}
-                idPrefix="case"
-              />
-            </div>
+            {/* 筛选浮层本体挂在工具行右端（filterTrigger），这里不再占一行 */}
             {/*
               截断必须如实说（和集合页「显示 X / 共 N 条，没搜到不代表库里没有」一个语气）：
               扫描有深度 / 文件数 / 单文件大小上限，没读进来的文件里可能还有用例 ——
