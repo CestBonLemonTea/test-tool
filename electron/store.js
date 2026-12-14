@@ -3228,7 +3228,7 @@ function mergeTags(tags) {
  * lib 是 ES2020（tsconfig 不能改），TS 会报「要不要把 target 升到 es2022」。
  * 运行时 Node 16+ 一直支持，所以在本仓声明一次即可。
  *
- * @typedef {Error & {code?: string, cause?: any, field?: string, bytes?: number, limitBytes?: number}} StoreCodedError
+ * @typedef {Error & {code?: string, appError?: boolean, cause?: any, field?: string, bytes?: number, limitBytes?: number}} StoreCodedError
  */
 
 /**
@@ -3243,6 +3243,16 @@ function errWithCode(code, message, cause) {
   /** @type {StoreCodedError} */
   const err = new Error(message);
   err.code = code;
+  /*
+   * v1.2.0：加一个「这是我们自己造的错」的标记。
+   *
+   * 起因：上层原来用「有没有 code」判断「是不是我们的错」，一路 re-throw。
+   * 但 sql.js 在 1.13 起给 SQLite 的错也挂了 code（`SQLITE_NOTADB` / `SQLITE_CORRUPT`…），
+   * 于是「不是数据库」这种错被当成我们的错原样抛出去，丢掉了 DB_UNREADABLE —— 
+   * 界面只看到一句英文 `file is not a database`，也认不出该走哪条提示。
+   * 现在改成认 appError 这个标记，不再猜 code 的来源。
+   */
+  err.appError = true;
   if (cause) err.cause = cause;
   return err;
 }
@@ -3432,8 +3442,9 @@ function inspectDbFile(filePath) {
     try {
       meta = validateDbHandle(probe);
     } catch (e) {
-      // validateDbHandle 自己抛的错误带 code（结构不对）；其余是「压根不是 sqlite」
-      if (e && e.code) throw e;
+      // validateDbHandle 自己抛的错误是我们造的（appError，结构不对）；
+      // 其余（含 sql.js 带 SQLITE_* code 的）一律当「压根不是 sqlite」
+      if (e && e.appError) throw e;
       throw errWithCode('DB_UNREADABLE', '不是可用的数据库文件（可能已损坏或不是 .db）', e);
     }
     return { bytes, version: meta.version, recordCount: meta.recordCount, size: bytes.length };
@@ -3554,7 +3565,7 @@ function restoreFrom(filePath) {
     }
     db = prevDb;
     persistMuted = false;
-    if (e && e.code) throw e;
+    if (e && e.appError) throw e;
     throw errWithCode('RESTORE_FAILED', '恢复失败（当前数据库没有被改动）：' + ((e && e.message) || e), e);
   }
 
@@ -3891,7 +3902,7 @@ function importAll(payload, only) {
     txCommit();
   } catch (e) {
     txRollback();
-    if (e && e.code) throw e;
+    if (e && e.appError) throw e;
     throw errWithCode('IMPORT_FAILED', '导入失败，已回滚（库里没有留下半份数据）：' + ((e && e.message) || e), e);
   }
 

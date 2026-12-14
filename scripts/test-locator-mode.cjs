@@ -147,6 +147,12 @@ function loadTsxModule(file, extraStubs) {
 const loadLogic = realModule(path.join(ROOT, 'src', 'features', 'elements', 'logic.ts'));
 const logic = loadLogic();
 
+/**
+ * v0.64：PageElementsEditor 的弹窗宽度改读 src/dialogWidth.ts（纯常量 + 纯函数）。
+ * 登记真模块 —— 桩成 {} 会让「宽度档位」这类断言假绿。
+ */
+const loadDialogWidth = realModule(path.join(ROOT, 'src', 'dialogWidth.ts'));
+
 let editor;
 try {
   editor = loadTsxModule(EDITOR);

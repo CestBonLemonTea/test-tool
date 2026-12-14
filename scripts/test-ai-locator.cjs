@@ -208,12 +208,28 @@ function loadPanelSource(file) {
     Tag: () => null,
     Tooltip: () => null
   };
+  /*
+   * v0.64：面板宽度改读 src/dialogWidth.ts（纯常量 + 纯函数，无 import）。
+   * 它是 .ts，不能直接 require —— 用同一个 esbuild 转一次，给**真实现**而不是常量副本，
+   * 免得以后调档位时本套件读到旧数字还以为通过了。
+   */
+  const dwSrc = esbuild.transformSync(fs.readFileSync(path.join(ROOT, 'src', 'dialogWidth.ts'), 'utf8'), {
+    loader: 'ts',
+    format: 'cjs',
+    target: 'node18',
+    charset: 'utf8'
+  }).code;
+  const dwMod = { exports: {} };
+  // eslint-disable-next-line no-new-func
+  new Function('require', 'module', 'exports', dwSrc)(require, dwMod, dwMod.exports);
+
   const stubs = {
     react: reactStub,
     antd: antdStub,
     '../../api': { default: {} },
     './AiSourceMark': { default: () => null },
-    './explainText': { errorTextOf: () => ({ title: 't', hint: 'h' }) }
+    './explainText': { errorTextOf: () => ({ title: 't', hint: 'h' }) },
+    '../../dialogWidth': dwMod.exports
   };
   const mod = { exports: {} };
   const requireStub = (id) => {

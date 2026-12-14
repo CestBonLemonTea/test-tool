@@ -246,7 +246,14 @@ const collections = require(path.join(ROOT, 'shared', 'collections.js'));
 const list = Array.isArray(collections) ? collections : collections.COLLECTIONS || collections.collections || [];
 const runsConf = list.filter((c) => c && c.key === 'runs')[0];
 check('collections 里找得到 runs', !!runsConf, list.map((c) => c && c.key).slice(0, 20));
-check('runs 配了 layout=split（能力开关，不是硬编码）', runsConf && runsConf.layout === 'split', runsConf && runsConf.layout);
+/*
+ * v1.2.0：runs 不再配 layout='split'。
+ * 用户口径「测试执行-筛选与其他资产页同步，放在列表上方」——v1.1.0 把详情搬去居中窗口后，
+ * 右栏只剩一张筛选卡，列表被挤到 2/3 宽，和别的资产页反着来。删掉配置后
+ * CollectionPage 的 sideRail 恒为 null、表格上方的通栏折叠筛选恒渲染。
+ * 框架那套 split 分支仍然在（下面还有断言守着），只是当前没有集合用它。
+ */
+check('runs 不再走分栏（筛选回到列表上方）', runsConf && runsConf.layout === undefined, runsConf && runsConf.layout);
 check('runs 配了顶部聚合条 statsBar=runs', runsConf && runsConf.statsBar === 'runs', runsConf && runsConf.statsBar);
 check(
   'runs 配了报告摘要（目录字段 + 两种报告类型）',
@@ -267,7 +274,7 @@ check(
   runsConf && runsConf.rowMetrics
 );
 const splitKeys = list.filter((c) => c && c.layout === 'split').map((c) => c.key);
-check('全项目只有 runs 是分栏（别的集合还是抽屉）', splitKeys.length === 1 && splitKeys[0] === 'runs', splitKeys);
+check('全项目没有集合再走分栏（v1.2.0 起统一「筛选在列表上方」）', splitKeys.length === 0, splitKeys);
 
 /* ============================================================
  * 6. 界面结构：分栏 / 抽屉退役 / 空态 / 重试都必须在
@@ -275,6 +282,13 @@ check('全项目只有 runs 是分栏（别的集合还是抽屉）', splitKeys.
 const pageSrc = read('src/components/CollectionPage.tsx');
 /** v1.1.0：详情改窗口后，几条断言要看 RecordDetail 源码 */
 const detailSrc = read('src/components/RecordDetail.tsx');
+/**
+ * v1.2.0：筛选卡的卡体（is-folded / 折叠行 / 计数胶囊）从 CollectionPage 抽去了
+ * FilterCard.tsx（四个索引页共用同一份）。信号搬家了，意图不变 —— 所以下面
+ * 三条断言改看新文件，不是把断言删掉。
+ */
+const filterCardSrc = read('src/components/FilterCard.tsx');
+const widthSrc = read('src/dialogWidth.ts');
 check('分栏开关读配置（conf.layout === split）', /conf\.layout === 'split'/.test(pageSrc));
 /*
  * v0.92.1（P1-7）：分栏必须同时看窗口宽度。
@@ -546,15 +560,23 @@ const appSrc = read('src/App.tsx');
 {
   check('详情走窗口模式（window prop）', /<RecordDetail[^>]*\swindow\b/.test(pageSrc), 'no window mode');
   check('详情只挂一处（抽屉与窗口不并存）', (pageSrc.match(/<RecordDetail/g) || []).length === 1, (pageSrc.match(/<RecordDetail/g) || []).length);
-  check('窗口宽度够看字段（>=800px）', /width=\{(8|9)\d0\}/.test(detailSrc), 'modal too narrow');
+/*
+ * v1.2.0：详情窗不再写死 840，改成和编辑窗同一口径 dialogWidthOf(conf)（缺省 xl）。
+ * 原来这条守的是「窗够宽、字段别挤成两行」，意图照旧：宽度仍必须 ≥ 800。
+ */
+check(
+  '窗口宽度够看字段（>=800px；详情窗走 dialogWidthOf，缺省 xl=860）',
+  /width=\{dialogWidthOf\(conf\)\}/.test(detailSrc) && /xl:\s*860/.test(widthSrc),
+  'modal too narrow'
+);
 }
 
 /* ---- B2：筛选卡默认折叠 ---- */
 check(
   '筛选卡默认折叠（filterOpen 初值 false，且靠它条件渲染）',
   /const \[filterOpen, setFilterOpen\] = useState\(false\)/.test(pageSrc) &&
-    /is-folded/.test(pageSrc) &&
-    /filterOpen \? \(\s*<div className="collection-filter-body"/.test(pageSrc),
+    /is-folded/.test(filterCardSrc) &&
+    /\{open \? \(\s*<div className="collection-filter-body"/.test(filterCardSrc),
   'filter card not folded by default'
 );
 check(
@@ -565,15 +587,16 @@ check(
 /* ---- B3：筛选行有计数，0 也渲染 ---- */
 check(
   '筛选行有计数胶囊，且 0 计数照样渲染（有 is-zero 只是压淡，不是不渲染）',
-  /className=\{'filter-count' \+ \(r\.count \? '' : ' is-zero'\)\}/.test(pageSrc) &&
+  /className=\{'filter-count' \+ \(r\.count \? '' : ' is-zero'\)\}/.test(filterCardSrc) &&
     /\.filter-count\.is-zero/.test(cssSrc) &&
-    !/r\.count\s*&&\s*<span className="filter-count"/.test(pageSrc)
+    !/r\.count\s*&&\s*<span className="filter-count"/.test(filterCardSrc)
 );
 
 /* ---- B4：计数口径提示存在（对着「已载入记录」而不是全库） ---- */
 check(
   '筛选卡写明计数口径「按当前 N 条统计」',
-  /按当前 \{all\.length\} 条统计/.test(pageSrc),
+  /'按当前 ' \+ all\.length \+ ' 条统计（列表有载入上限，不是全库）'/.test(pageSrc) &&
+    /\{note\}/.test(filterCardSrc),
   'missing count-scope hint'
 );
 

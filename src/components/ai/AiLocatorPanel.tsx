@@ -4,6 +4,7 @@ import api from '../../api';
 import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import { errorTextOf } from './explainText';
+import { DIALOG_W } from '../../dialogWidth';
 
 /**
  * 「AI 定位建议」（规划 §4 阶段 4）。
@@ -392,7 +393,8 @@ export default function AiLocatorPanel(props: AiLocatorPanelProps) {
     <Modal
       open={open}
       title="AI 定位建议"
-      width={780}
+        /* v1.2.0：780 收进四档，取最近的 lg(720)（780 距离 720 更近） */
+        width={DIALOG_W.lg}
       onCancel={close}
       footer={null}
       destroyOnClose

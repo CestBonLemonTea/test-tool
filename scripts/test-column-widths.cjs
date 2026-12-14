@@ -129,6 +129,17 @@ const near = (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 2 : tol);
   const colSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'features', 'env', 'listColumns.tsx'), 'utf8');
   check('EnvCol 类型声明了 minTableW', /minTableW\?: number/.test(colSrc));
   check('计数类列在窄表时整列退场（minTableW: 980）', /minTableW:\s*980/.test(colSrc));
+  /*
+   * v1.2.0：变量/引用两列是**计数**（不会超 999），必须显式给 min 而不是吃
+   * CollectionPage 的缺省 120 —— allocateWidths 会把低于下限的列抬回下限，
+   * 只改 weight 等于没改（真机实测过：1600px 窗口下宽度一动不动）。
+   */
+  const countCols = colSrc
+    .split('\n')
+    .join('\n')
+    .match(/key: '(envVarCount|envApiRefs)',[\s\S]{0,1400}?min: \d+/g) || [];
+  check('计数类列（变量/引用）显式声明了 min', countCols.length === 2, countCols.join(' | ').slice(0, 160));
+  check('计数类列的 min 小于缺省 120（否则等于没改）', countCols.every((s) => Number((s.match(/min: (\d+)/) || [])[1] || 999) < 120), '');
 }
 
 /* ---------- 9. 窄窗口「两行单元格」的折行契约（v0.82.0） ----------
@@ -138,8 +149,13 @@ const near = (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 2 : tol);
  *   ① .t 的 flex-basis 写回 auto → 换行判定用整段名称宽度，名称先被折下去，
  *      meta 被挤到第三行（实测 200px 宽时三行 79.5px）；
  *   ② .t 漏 min-width: 0 → flex 子项的最小尺寸是内容宽度，省略号永远不出现；
- *   ③ .title-meta 不再 flex-basis:100% → 它跟着第一行挤，第二行就不存在了。
+ *   ③ .title-meta 在纵向栈里再写 flex-basis:100% → 列方向的 100% 是**高度**，
+ *      第二行会被撑成整格高（v1.2.0 改成网格后踩过一次）。
  * 所以按「契约」断言这三个属性，而不是按像素断言。
+ *
+ * v1.2.0：名称格从 `flex-wrap` 改成两列网格 —— 标签要在**整格**里垂直居中，
+ * 而 flex 的 align-items 只管本行，标签会跟名称持平（用户截图批注那条）。
+ * 于是「换行 + row-gap」两条契约换成「网格两列 + 标签跨两行 + 左列纵向栈」。
  */
 {
   const fs = require('fs');
@@ -161,15 +177,23 @@ const near = (a, b, tol) => Math.abs(a - b) <= (tol === undefined ? 2 : tol);
   check('名称格：两行格里基准为 0（1 1 0），不能是 auto', /flex:\s*1\s+1\s+0(px)?\s*;/.test(tBlock) && !/flex:\s*1\s+1\s+auto/.test(tBlock), tBlock.trim());
 
   const meta = rule('.title-meta');
-  check('第二行：独占整行（flex-basis 100%）', /flex:\s*1\s+0\s+100%/.test(meta), meta.trim());
+  check('第二行：不再写 flex-basis 100%（纵向栈里那是高度）', /flex:\s*0\s+0\s+auto/.test(meta) && !/100%/.test(meta), meta.trim());
   check('第二行：自己也是单行省略', /white-space:\s*nowrap/.test(meta) && /text-overflow:\s*ellipsis/.test(meta) && /min-width:\s*0/.test(meta), meta.trim());
 
   const tag = rule('.api-method-tag');
   check('方法徽标：不参与收缩（flex 0 0 auto，窄列也整块留住）', /flex:\s*0\s+0\s+auto/.test(tag), tag.trim());
 
   const block = rule('.title-cell-block');
-  check('名称格容器：允许换行（两行的前提）', /flex-wrap:\s*wrap/.test(block), block.trim());
-  check('名称格容器：行间距收紧到 2px（两行不散开）', /row-gap:\s*2px/.test(block), block.trim());
+  check('名称格容器：两列网格（左内容 / 右标签）', /display:\s*grid/.test(block) && /grid-template-columns:\s*minmax\(0,\s*1fr\)\s+auto/.test(block), block.trim());
+  check('名称格容器：网格项垂直居中', /align-items:\s*center/.test(block), block.trim());
+
+  const stack = rule('.title-cell-block .title-stack');
+  check('左列：纵向栈（第一行名称 + 第二行 meta）', /flex-direction:\s*column/.test(stack), stack.trim());
+  check('左列：行间距收紧到 2px（两行不散开）', /row-gap:\s*2px/.test(stack), stack.trim());
+
+  const tags = rule('.title-cell-block .title-tags');
+  check('右列标签：跨两行（整格垂直居中的前提）', /grid-row:\s*1\s*\/\s*span\s*2/.test(tags), tags.trim());
+  check('右列标签：自己再居中一次', /align-self:\s*center/.test(tags), tags.trim());
 }
 
 /* ---------- 10. 整页高度契约（v0.82.4） ----------

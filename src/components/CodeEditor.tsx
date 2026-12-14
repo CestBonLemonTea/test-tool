@@ -61,9 +61,13 @@ import { highlight, detectLang, normalizeLang } from '../../shared/codeHighlight
  * 本文件不写任何十六进制颜色 —— 写死底色在换主题时会变成一块黑（模板抽屉踩过）。
  */
 
-/** 两层必须完全一致的一组排版值（改一处等于改两处） */
+/**
+ * 两层必须完全一致的一组排版值（改一处等于改两处）。
+ *
+ * v1.2.0 起 padding 不再从这里取：加了行号栏之后左边距要按行号宽度算（见下面 gutterW），
+ * 所以 padding 在组件里现算；这里只留其余三个「两层必须一致」的值。
+ */
 const FOX = {
-  padding: '8px 12px',
   fontSize: 'var(--fs-sm)',
   lineHeight: 1.7,
   whiteSpace: 'pre' as const
@@ -134,6 +138,8 @@ export default function CodeEditor({
 }: CodeEditorProps) {
   const preRef = useRef<HTMLPreElement | null>(null);
   const ownTaRef = useRef<HTMLTextAreaElement | null>(null);
+  /** 行号栏（自己滚，只跟 textarea 的 scrollTop 走；不参与横向滚动） */
+  const gutterRef = useRef<HTMLDivElement | null>(null);
   const [focused, setFocused] = useState(false);
   /** 中文输入法组字中：见文件头「中文输入法（IME）组字」 */
   const [composing, setComposing] = useState(false);
@@ -178,15 +184,42 @@ export default function CodeEditor({
   const tokens = useMemo(() => highlight(value, langKey), [value, langKey]);
 
   /**
+   * 行号（v1.2.0）。
+   *
+   * 行号不是装饰，是定位工具：报错说「第 48 行」，用户得能在编辑器里数得到。
+   *
+   * 三条硬约束，踩了就是「号和人错位」：
+   *   1. 字号 / 行高必须和文字层同一组值（FOX），否则滚到第 200 行就差出半行；
+   *   2. 行号栏自己是一个 overflow:hidden 的滚动容器，**内容是一整块带 \n 的文本**，
+   *      不是一堆 <div> —— 一整块才能保证每行高度和文字层逐行对齐；
+   *   3. scrollTop 由 textarea 单向灌进来（这里是唯一的滚动权威，见 syncScroll）。
+   *
+   * 宽度按最大行号的位数算（3 位数 27px + 内边距），最多 4 位（几万行已经很离谱了）。
+   */
+  const lineCount = useMemo(() => value.split('\n').length, [value]);
+  const gutterW = Math.min(4, String(lineCount).length) * 9 + 18;
+  /** 行号文本块：1 到 N 用换行连起来，一次渲染（见 gutterInnerStyle 的注释） */
+  const lineNumbers = useMemo(
+    () => Array.from({ length: lineCount }, (_, i) => String(i + 1)).join('\n'),
+    [lineCount]
+  );
+  /** 文字层的左内边距要让开行号栏（12 是原本的右内边距） */
+  const padding = `8px 12px 8px ${gutterW + 10}px`;
+
+  /**
    * 滚动同步：textarea 滚多少，高亮层就跟着滚多少。
    * 用 rAF 合并同一帧里的多次 scroll，长文档快速拖动时不至于每次都写一遍 DOM。
    */
   const syncScroll = useCallback((e: React.UIEvent<HTMLTextAreaElement>) => {
     const ta = e.currentTarget;
     const pre = preRef.current;
-    if (!pre) return;
-    pre.scrollTop = ta.scrollTop;
-    pre.scrollLeft = ta.scrollLeft;
+    if (pre) {
+      pre.scrollTop = ta.scrollTop;
+      pre.scrollLeft = ta.scrollLeft;
+    }
+    /* 行号栏只跟纵向：横向滚动时行号必须钉在原地不动 */
+    const gut = gutterRef.current;
+    if (gut) gut.scrollTop = ta.scrollTop;
   }, []);
 
   const wrapStyle: React.CSSProperties = {
@@ -203,7 +236,7 @@ export default function CodeEditor({
     position: 'absolute',
     inset: 0,
     margin: 0,
-    padding: FOX.padding,
+    padding,
     boxSizing: 'border-box',
     overflow: 'hidden',
     pointerEvents: 'none',
@@ -228,6 +261,38 @@ export default function CodeEditor({
     paddingBottom: ONE_LINE
   };
 
+  /** 行号栏外壳：钉在左边缘、只纵向滚动，永远不跟内容横向跑 */
+  const gutterStyle: React.CSSProperties = {
+    position: 'absolute',
+    top: 0,
+    left: 0,
+    bottom: 0,
+    width: gutterW,
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    pointerEvents: 'none',
+    userSelect: 'none',
+    borderRight: '1px solid var(--line-soft)'
+  };
+
+  /**
+   * 行号内容：一整块 `1\n2\n3…` 的文本（不是一堆 div）——
+   * whiteSpace: pre + 同一组字号行高，才能保证第 N 行的位置和文字层第 N 行完全重合。
+   * 上内边距必须等于文字层的 8px，否则整列从第一行就偏高。
+   */
+  const gutterInnerStyle: React.CSSProperties = {
+    padding: '8px 6px 8px 0',
+    textAlign: 'right',
+    color: 'var(--muted)',
+    fontSize: FOX.fontSize,
+    lineHeight: FOX.lineHeight,
+    whiteSpace: FOX.whiteSpace,
+    overflowWrap: 'normal',
+    wordBreak: 'normal',
+    tabSize: 4,
+    fontVariantNumeric: 'tabular-nums'
+  };
+
   const taStyle: React.CSSProperties = {
     display: 'block',
     width: '100%',
@@ -235,7 +300,7 @@ export default function CodeEditor({
     minHeight: 220,
     maxHeight: '40vh',
     margin: 0,
-    padding: FOX.padding,
+    padding,
     boxSizing: 'border-box',
     border: 0,
     outline: 'none',
@@ -266,7 +331,8 @@ export default function CodeEditor({
    */
   const hintStyle: React.CSSProperties = {
     position: 'absolute',
-    left: 12,
+    /* 跟着文字层的左内边距走，别压在行号栏上 */
+    left: gutterW + 10,
     top: 8,
     right: 12,
     color: 'var(--muted)',
@@ -286,6 +352,11 @@ export default function CodeEditor({
         只作用于本组件的 .ced-wrap，不碰 styles.css（那边另一个改动在落地）。
       */}
       <style>{'.ced-wrap textarea::selection{background:color-mix(in srgb, var(--primary) 26%, transparent);}'}</style>
+      <div ref={gutterRef} aria-hidden="true" className="ced-gutter" style={gutterStyle}>
+        <div className="mono" style={gutterInnerStyle}>
+          {lineNumbers}
+        </div>
+      </div>
       <pre ref={preRef} aria-hidden="true" className="mono" style={preStyle}>
         <code className="code-block-code" style={codeStyle}>
           {renderTokens(tokens)}

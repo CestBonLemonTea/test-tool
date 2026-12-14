@@ -19,8 +19,6 @@ import {
   FileTextOutlined,
   SettingOutlined,
   CodeOutlined,
-  DownOutlined,
-  UpOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
@@ -28,6 +26,7 @@ import { toast } from '../msg';
 import { allocateWidths } from '../../shared/columnWidths';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import RecordForm from './RecordForm';
+import FilterCard from './FilterCard';
 import RecordDetail from './RecordDetail';
 import OptionEditor from './OptionEditor';
 import VarFillModal from './VarFillModal';
@@ -2006,79 +2005,94 @@ React.useEffect(() => {
          */
         const meta = hasApiMethod ? apiCellMeta(r) : null;
         return (
-        <div className={meta ? 'title-cell title-cell-block' : 'title-cell'}>
-          {meta ? (
-            <Tag className="api-method-tag" color={meta.color}>
-              {meta.method}
-            </Tag>
-          ) : null}
-          {!noFav && r.favorite ? <StarFilled style={{ color: '#f5b301', fontSize: 12, flex: '0 0 auto' }} /> : null}
+        /*
+          两列网格（v1.2.0）：
+            左列 = 「方法徽标 + 名称」一行，下面可能再挂一行灰字 meta（.title-meta）；
+            右列 = 标签（.title-tags），**跨两行垂直居中**。
+          原来这两块在同一个 flex-wrap 容器里，标签被排进第一行，
+          于是它跟名称持平、对整格不居中（用户截图里 [123] 就是那个样子）。
+          flex-wrap 的行内居中改不了这件事 —— 只能改成网格，让标签跨行居中。
+        */
+        <div className="title-cell title-cell-block">
+          <span className="title-stack">
+            <span className="title-line">
+              {meta ? (
+                <Tag className="api-method-tag" color={meta.color}>
+                  {meta.method}
+                </Tag>
+              ) : null}
+              {!noFav && r.favorite ? <StarFilled style={{ color: '#f5b301', fontSize: 12, flex: '0 0 auto' }} /> : null}
           {/*
             v0.76.4：名称格悬停。
             集合在 src/components/rowTips.ts 里有摘要 → 弹摘要（正文不在列表里的那些集合）；
             没有 → OverflowTip（名称真的被截断了才弹）。两种情况都不会挡住点击。
           */}
-          {(() => {
-            const tip = rowTipOf(conf.key, r.data);
-            if (tip) {
-              return (
-                <Tooltip
-                  title={<span style={{ whiteSpace: 'pre-line', wordBreak: 'break-word' }}>{tip}</span>}
-                  overlayStyle={{ maxWidth: 460 }}
-                  mouseEnterDelay={0.2}
-                >
-                  <span className="t">{text}</span>
-                </Tooltip>
-              );
-            }
-            return (
-              <OverflowTip className="t" text={text}>
-                {text}
-              </OverflowTip>
-            );
-          })()}
+              {(() => {
+                const tip = rowTipOf(conf.key, r.data);
+                if (tip) {
+                  return (
+                    <Tooltip
+                      title={<span style={{ whiteSpace: 'pre-line', wordBreak: 'break-word' }}>{tip}</span>}
+                      overlayStyle={{ maxWidth: 460 }}
+                      mouseEnterDelay={0.2}
+                    >
+                      <span className="t">{text}</span>
+                    </Tooltip>
+                  );
+                }
+                return (
+                  <OverflowTip className="t" text={text}>
+                    {text}
+                  </OverflowTip>
+                );
+              })()}
           {/*
             关联报告：只有能力里配了字段、且这条记录真的存了目录才显示。
             点它不进详情（行本身可点），所以必须 stopPropagation。
           */}
-          {linkedReportDir(r) ? (
-            <Tooltip title="有关联报告，点击查看">
-              <span
-                className="title-report-link"
-                role="button"
-                aria-label="查看关联报告"
-                /*
-                  光有 role="button" 没有 tabIndex 是**虚假语义**：屏幕阅读器会说
-                  「这是个按钮」，键盘却永远停不到它上面（行本身可点，所以它只剩鼠标一条路）。
-                  补 tabIndex + Enter/Space 才配得上这个 role。
-                */
-                tabIndex={0}
-                style={{
-                  display: 'inline-flex',
-                  alignItems: 'center',
-                  flex: '0 0 auto',
-                  marginInlineStart: 4,
-                  fontSize: 12,
-                  color: 'var(--primary-text)',
-                  cursor: 'pointer'
-                }}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  openLinkedReport(r);
-                }}
-                onKeyDown={(e) => {
-                  /*
-                    只吞 Enter/Space：它们要开报告，冒泡到行的 onKeyDown 会顺手把详情也打开。
-                    其余键（尤其 Esc）照常冒泡，别挡住全局「Esc 关详情」。
-                  */
-                  if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.stopPropagation();
-                  activateOnEnterSpace(e, () => openLinkedReport(r));
-                }}
-              >
-                <FileTextOutlined />
-              </span>
-            </Tooltip>
-          ) : null}
+              {linkedReportDir(r) ? (
+                <Tooltip title="有关联报告，点击查看">
+                  <span
+                    className="title-report-link"
+                    role="button"
+                    aria-label="查看关联报告"
+                    /*
+                      光有 role="button" 没有 tabIndex 是**虚假语义**：屏幕阅读器会说
+                      「这是个按钮」，键盘却永远停不到它上面（行本身可点，所以它只剩鼠标一条路）。
+                      补 tabIndex + Enter/Space 才配得上这个 role。
+                    */
+                    tabIndex={0}
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      flex: '0 0 auto',
+                      marginInlineStart: 4,
+                      fontSize: 12,
+                      color: 'var(--primary-text)',
+                      cursor: 'pointer'
+                    }}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      openLinkedReport(r);
+                    }}
+                    onKeyDown={(e) => {
+                      /*
+                        只吞 Enter/Space：它们要开报告，冒泡到行的 onKeyDown 会顺手把详情也打开。
+                        其余键（尤其 Esc）照常冒泡，别挡住全局「Esc 关详情」。
+                      */
+                      if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') e.stopPropagation();
+                      activateOnEnterSpace(e, () => openLinkedReport(r));
+                    }}
+                  >
+                    <FileTextOutlined />
+                  </span>
+                </Tooltip>
+              ) : null}
+            </span>
+            {meta ? <span className="title-meta muted">{meta.meta}</span> : null}
+          </span>
+          {r.tags && r.tags.length ? (
+            <span className="title-tags">
           {(r.tags || []).map((t: string) => (
             /*
               标签必须有宽度上限：父级 .title-cell 是 flex + min-width:0，overflow:hidden 只写在
@@ -2106,7 +2120,8 @@ React.useEffect(() => {
               {t}
             </Tag>
           ))}
-          {meta ? <div className="title-meta muted">{meta.meta}</div> : null}
+            </span>
+          ) : null}
         </div>
         );
       },
@@ -2373,85 +2388,25 @@ React.useEffect(() => {
    * 一个 button + 条件渲染就够了，不引组件（也就不引入新的样式依赖）。
    */
   const collectionFilter = (
-    <div className={'collection-filter' + (filterOpen ? '' : ' is-folded')} ref={filterCardRef}>
-      <button
-        type="button"
-        className="collection-filter-head"
-        aria-expanded={filterOpen}
-        aria-controls="collection-filter-body"
-        onClick={() => setFilterOpen((v) => !v)}
-      >
-        <span className="collection-filter-title">筛选</span>
-        {activeDimCount ? (
-          <span className="collection-filter-badge">{activeDimCount} 项生效</span>
-        ) : null}
-        {/*
-          展开/收起做成一颗**看得见的按钮**（v0.91.2 用户批注：原来那个小箭头太不起眼）。
-          它仍然在整行按钮内部（点整行都能展开），但自己有边框和文案，
-          让人一眼知道「这里能点」——之前只有一个 12px 的 ⌄，几乎看不出来。
-        */}
-        <span className="collection-filter-toggle" aria-hidden="true">
-          {filterOpen ? '收起' : '展开'}
-          <span className="collection-filter-caret">
-            {filterOpen ? <UpOutlined /> : <DownOutlined />}
-          </span>
-        </span>
-        {/*
-          口径提示（折叠时也在）：这是对**当前已载入记录**的统计。
-          `records:list` 有 LIMIT，列表本质上是「一页/限量」，不是全库 ——
-          不写清楚，用户会把「异常 0」当成「库里有零条异常」，
-          那正是仓库里反复修过的「静默截断」（U5）。
-        */}
-        <span className="collection-filter-note">
-          按当前 {all.length} 条统计（列表有载入上限，不是全库）
-        </span>
-      </button>
-      {filterOpen ? (
-        <div className="collection-filter-body" id="collection-filter-body">
-          {filterDims.map((d) => (
-            <div className="filter-dim" key={d.key}>
-              <div className="filter-dim-title">{d.title}</div>
-              {/*
-                「全部」行：每个维度都有，点它 = 清掉这一维。
-                （原来工具条上那颗「全部」是全局清空，语义和这个不一样，
-                 全局清空留给空状态里的「清空筛选」按钮。）
-              */}
-              <button
-                type="button"
-                className={'filter-row' + (!dimVal(d.key) ? ' active' : '')}
-                onClick={() => pickDim(d.key, '')}
-                aria-pressed={!dimVal(d.key)}
-              >
-                <span className="filter-row-name">全部</span>
-                <span className="filter-count">{all.length}</span>
-              </button>
-              {d.rows.map((r) => (
-                <button
-                  key={r.value}
-                  type="button"
-                  className={'filter-row' + (dimVal(d.key) === r.value ? ' active' : '')}
-                  onClick={() => pickDim(d.key, r.value)}
-                  aria-pressed={dimVal(d.key) === r.value}
-                  title={d.title + '：' + r.label + '（' + r.count + ' 条）'}
-                >
-                  <span className="filter-row-name">{r.label}</span>
-                  {/*
-                    0 也渲染：「异常 0」是一句结论，不是空行 ——
-                    滤掉它等于把「这一批里没有异常」这条信息也一起藏了。
-                  */}
-                  <span className={'filter-count' + (r.count ? '' : ' is-zero')}>{r.count}</span>
-                </button>
-              ))}
-            </div>
-          ))}
-          {activeDimCount || keyword ? (
-            <button type="button" className="filter-clear" onClick={clearAllFilters}>
-              清空全部筛选
-            </button>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
+    /*
+     * v1.2.0：卡体抽去 `./FilterCard.tsx`，四个索引页共用同一份（用户要「索引页
+     * 也做成这个样式」）。这里只剩把集合页自己的状态灌进去：
+     * 维度值和「全部」计数、口径提示（**当前已载入**记录数，不是全库——
+     * `records:list` 有 LIMIT，不写清楚用户会把「异常 0」当成库里有零条异常，U5）。
+     */
+    <FilterCard
+      dims={filterDims.map((d) => ({ ...d, value: dimVal(d.key) }))}
+      total={all.length}
+      activeCount={activeDimCount}
+      note={'按当前 ' + all.length + ' 条统计（列表有载入上限，不是全库）'}
+      open={filterOpen}
+      onToggle={() => setFilterOpen((v) => !v)}
+      onPick={(k, v) => pickDim(k, v)}
+      onClear={clearAllFilters}
+      showClear={!!(activeDimCount || keyword)}
+      idPrefix="collection"
+      cardRef={filterCardRef}
+    />
   );
 
   /**

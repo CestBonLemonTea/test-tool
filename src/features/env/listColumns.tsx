@@ -352,7 +352,21 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
            * 「账号列表 / 根地址」这种真正要读的列 —— 不是把所有人一起压瘦。
            */
           title: '变量',
-          weight: 0.6,
+          /*
+           * v1.2.0：0.6 → 0.25，并把 min 从默认 120 降到 60。
+           *
+           * 为什么光改权重没用（踩过一次）：CollectionPage 的 allocateWidths 是
+           * 「先按权重分，低于下限的抬到下限」，而 env 列的 min 缺省就是 120
+           * （CollectionPage.tsx 里 `c.min || 120`）。权重压到 0.25 时分到的份额
+           * 远小于 120，于是被抬回 120 —— 实测 1600px 窗口下宽度一动不动，
+           * 改了个寂寞。真正卡宽度的是 min，权重只决定「有多余空间时要不要多占」。
+           *
+           * 60 的依据：这一列内容是**一个计数**（用户口径：不会超 999），
+           * 三四个字符 + 表头两个汉字 + 单元格内边距，60px 足够；原来 120
+           * 有一半是空白，把同排的「根地址」挤瘦。
+           */
+          weight: 0.25,
+          min: 60,
           minTableW: 980,
           render: (row: any) => {
             const d = (row && row.data) || {};
@@ -374,7 +388,9 @@ export function useEnvColumns(confKey: string, rows: any[], opts?: EnvColOpts): 
           // 「引用接口数」→「引用」：同「变量」，窄列下原来被截成「引用…」
           // minTableW 同「变量」：计数类列，窄窗口让位（接口记录页能看到绑定关系）
           title: '引用',
-          weight: 0.7,
+          // v1.2.0：0.7 → 0.25、min 120 → 60，理由同「变量」——内容是计数，不是名字
+          weight: 0.25,
+          min: 60,
           minTableW: 980,
           render: (row: any) => {
             const id = String((row && row.id) || '');

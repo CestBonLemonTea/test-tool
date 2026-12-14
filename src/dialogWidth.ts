@@ -34,3 +34,20 @@ export const DIALOG_W = {
   /** 860：带表格或大量条目的弹窗（原 860） */
   xl: 860
 } as const;
+
+/**
+ * 一条记录的「编辑窗」和「详情窗」必须同宽（v1.2.0）。
+ *
+ * 改造前：编辑走 DIALOG_W.md(640)、详情写死 840 —— 用户截图批注「一大一小很难看」。
+ * 更麻烦的是这俩是**两个独立组件**，宽度各写各的，谁也管不着谁。
+ * 现在两颗都调这一个函数，缺省 xl(860)，要窄的集合在 shared/collections.js 里
+ * 写一句 `dialogWidth: 'md'` 就行（改了也只改一处，两边一起变）。
+ *
+ * 为什么不直接在两个组件里写 DIALOG_W.xl：那样又回到「两处魔数」的老路，
+ * 下次有人只改一边，本 bug 原地复活。
+ */
+export function dialogWidthOf(conf: any, fallback: keyof typeof DIALOG_W = 'xl'): number {
+  const key = conf && conf.dialogWidth;
+  const table = DIALOG_W as Record<string, number>;
+  return (key && table[key]) || DIALOG_W[fallback];
+}

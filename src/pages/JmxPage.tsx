@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Table, Input, Button, Tag, Drawer, Segmented, Tooltip, Alert, Modal, Dropdown } from 'antd';
+import { Table, Input, Button, Tag, Drawer, Tooltip, Alert, Modal, Dropdown } from 'antd';
 import {
   ReloadOutlined,
   SearchOutlined,
@@ -25,6 +25,7 @@ import { toast } from '../msg';
 import { showTip, updateTip } from '../tip';
 import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
 import StateEmpty from '../components/states/StateEmpty';
+import FilterCard from '../components/FilterCard';
 import StateError from '../components/states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from '../components/states/LoadingRows';
 import { buildHandoff, plainDomain, setJmxHandoff } from '../features/jmx/handoff';
@@ -391,6 +392,8 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
   const skeletonTimer = useRef<any>(null);
   const [keyword, setKeyword] = useState('');
   const [levelFilter, setLevelFilter] = useState('all');
+  /** 筛选卡展开状态（v1.2.0）：默认折叠，只存组件内存 */
+  const [filterOpen, setFilterOpen] = useState(false);
   const [dirFilter, setDirFilter] = useState('');
   // 分页受控：换目录/改筛选回第 1 页，数据变少只夹紧不归零
   const [page, setPage] = useState(1);
@@ -688,13 +691,53 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
   const kw = normalizeKeyword(deferredKeyword);
   const searching = keyword !== deferredKeyword;
 
-  const filtered = useMemo(() => {
-    return files.filter((f: any) => {
+  /**
+   * 筛选谓词（v1.2.0）：列表和筛选卡的计数胶囊共用这一条规则，
+   * 免得出现「点进去 3 条、胶囊上写 4 条」。
+   */
+  const passes = useMemo(
+    () => (f: any, level: string) => {
       if (dirFilter && (f.dir || '（根目录）') !== dirFilter) return false;
-      if (levelFilter !== 'all' && (f.health || {}).level !== levelFilter) return false;
+      if (level !== 'all' && (f.health || {}).level !== level) return false;
       return matchHay(readHay(hayIndex, f.relPath), kw);
-    });
-  }, [files, kw, levelFilter, dirFilter, hayIndex]);
+    },
+    [dirFilter, kw, hayIndex]
+  );
+
+  const filtered = useMemo(() => files.filter((f: any) => passes(f, levelFilter)), [files, passes, levelFilter]);
+
+  /** 某一档健康等级的条数（筛选卡用） */
+  const countScripts = useMemo(
+    () => (level: string) => {
+      let n = 0;
+      for (const f of files) if (passes(f, level)) n++;
+      return n;
+    },
+    [files, passes]
+  );
+
+  /** 健康维度（v1.2.0）：原工具条上的 Segmented 换成筛选卡，顺带显各档条数 */
+  const filterDims = useMemo(
+    () => [
+      {
+        key: 'level',
+        title: '健康',
+        value: levelFilter === 'all' ? '' : levelFilter,
+        rows: [
+          { value: 'error', label: '有问题', count: countScripts('error') },
+          { value: 'warn', label: '待完善', count: countScripts('warn') },
+          { value: 'ok', label: '正常', count: countScripts('ok') }
+        ]
+      }
+    ],
+    [levelFilter, countScripts]
+  );
+
+  const activeDimCount = levelFilter === 'all' ? 0 : 1;
+
+  const pickDim = (key: string, value: string) => {
+    if (key === 'level') setLevelFilter(value || 'all');
+  };
 
   // 换目录 / 改筛选 → 回第 1 页
   useEffect(() => {
@@ -1432,17 +1475,6 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
         <div className="page-main">
           <div className="panel">
             <div className="panel-head panel-head-wrap">
-              <Segmented
-                size="small"
-                value={levelFilter}
-                onChange={(v) => setLevelFilter(String(v))}
-                options={[
-                  { label: '全部', value: 'all' },
-                  { label: '有问题', value: 'error' },
-                  { label: '待完善', value: 'warn' },
-                  { label: '正常', value: 'ok' }
-                ]}
-              />
               <Input
                 allowClear
                 style={{ width: 240 }}
@@ -1456,6 +1488,21 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
               <span className="muted panel-count">
                 {filtered.length} / {files.length} 个脚本
               </span>
+            </div>
+            {/* 筛选卡（v1.2.0）：与集合页、测试用例页同一个样子（通栏 + 默认折叠 + 计数胶囊） */}
+            <div className="collection-filter-bar">
+              <FilterCard
+                dims={filterDims}
+                total={files.length}
+                activeCount={activeDimCount}
+                note={'按当前 ' + files.length + ' 个脚本统计'}
+                open={filterOpen}
+                onToggle={() => setFilterOpen((v) => !v)}
+                onPick={pickDim}
+                onClear={clearFilters}
+                showClear={!!(keyword || dirFilter || levelFilter !== 'all')}
+                idPrefix="jmx"
+              />
             </div>
             {/*
               失败不清屏：还有上一次的扫描结果就只压一条错误条，说明「下面是上次的」；

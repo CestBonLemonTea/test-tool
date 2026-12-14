@@ -6,6 +6,7 @@ import api from '../api';
 import SniffPanel, { type SniffBrowser, type SniffPhase, type SniffTarget } from './SniffPanel';
 import AiLocatorPanel from './ai/AiLocatorPanel';
 import { elementNameIssue, elementIdentifier, isLegalIdentifier, parsePlaywrightSnippet } from '../utils/playwrightSnippet';
+import { DIALOG_W } from '../dialogWidth';
 import type { ChainItem } from '../utils/playwrightSnippet';
 
 import {
@@ -1303,7 +1304,8 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
             <ParseRulesTip />
           </span>
         }
-        width={720}
+        /* v1.2.0：裸数字收进 DIALOG_W 四档（720 原本就是 lg 的取值） */
+        width={DIALOG_W.lg}
         onCancel={() => setCodegen((s) => Object.assign({}, s, { open: false }))}
         footer={null}
         destroyOnClose

@@ -16,6 +16,7 @@ import {
   CodeOutlined
 } from '@ant-design/icons';
 import api from '../api';
+import { dialogWidthOf } from '../dialogWidth';
 import { toast } from '../msg';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import JsonTableToggle from './JsonTableToggle';
@@ -1439,7 +1440,9 @@ export default function RecordDetail({
           onClose();
         }}
         footer={null}
-        width={840}
+        /* v1.2.0：与编辑窗同宽（都走 dialogWidthOf，缺省 xl=860）。
+           原来这里是写死的 840，编辑那边是 DIALOG_W.md(640) —— 用户批注「一大一小」。 */
+        width={dialogWidthOf(conf)}
         className="record-detail-modal"
         title={headTitle}
         destroyOnClose

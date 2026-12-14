@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Table, Input, Button, Tag, Drawer, Segmented, Select, Empty, Tooltip, Alert } from 'antd';
+import { Table, Input, Button, Tag, Drawer, Empty, Tooltip, Alert } from 'antd';
 import {
   ReloadOutlined,
   SearchOutlined,
@@ -18,6 +18,7 @@ import { loadCaseIndex } from '../caseIndex';
 import { buildCaseTree, inScope } from '../../shared/caseTree';
 import { methodOf, riskTone } from '../utils';
 import StateEmpty from '../components/states/StateEmpty';
+import FilterCard from '../components/FilterCard';
 import StateError from '../components/states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from '../components/states/LoadingRows';
 import { caseHay, matchHay, normalizeKeyword } from '../utils/searchIndex';
@@ -138,6 +139,8 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   const [expanded, setExpanded] = useState<string[]>([]);
   const [riskFilter, setRiskFilter] = useState('all');
   const [kindFilter, setKindFilter] = useState('all');
+  /** 筛选卡展开状态：默认折叠（和集合页一个口径），只存组件内存、不写设置库 */
+  const [filterOpen, setFilterOpen] = useState(false);
   const [detail, setDetail] = useState<{ file: CaseFile; item: CaseItem } | null>(null);
   const [caseLinks, setCaseLinks] = useState<any[]>([]);
   const [apiMap, setApiMap] = useState<Record<string, any>>({});
@@ -297,16 +300,79 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   /** 输入框已经变了、筛选还没跟上：给用户一个「正在筛」的即时反馈 */
   const searching = keyword !== deferredKeyword;
 
-  const filtered = useMemo(() => {
-    return flat.filter(({ item, file, _hay }) => {
+  /**
+   * 筛选谓词（v1.2.0 从 filtered 里抽出来）。
+   *
+   * 为什么要抽：筛选卡每一行右边要挂计数胶囊，那个数字必须和「点下去能筛出几条」
+   * 用同一条规则算。以前只有 filtered 一处用，随手再写一份也行；现在列表和胶囊
+   * 都要用，两份规则迟早对不上（点进去 3 条、胶囊上写 4 条，这种 bug 最难查）。
+   */
+  const passes = useMemo(
+    () => (row: any, risk: string, kind: string) => {
+      const { item, file, _hay } = row;
       if (!inScope(file, dirFilter, fileFilter)) return false;
-      if (kindFilter !== 'all' && item.kind !== kindFilter) return false;
-      if (riskFilter === 'smoke' && item.tags.indexOf('冒烟') < 0) return false;
-      if (riskFilter === 'core' && !item.corePath) return false;
-      if (riskFilter === 'high' && riskTone(item.risk) !== 'red') return false;
+      if (kind !== 'all' && item.kind !== kind) return false;
+      if (risk === 'smoke' && item.tags.indexOf('冒烟') < 0) return false;
+      if (risk === 'core' && !item.corePath) return false;
+      if (risk === 'high' && riskTone(item.risk) !== 'red') return false;
       return matchHay(_hay, kw);
-    });
-  }, [flat, kw, dirFilter, fileFilter, riskFilter, kindFilter]);
+    },
+    [dirFilter, fileFilter, kw]
+  );
+
+  const filtered = useMemo(
+    () => flat.filter((row) => passes(row, riskFilter, kindFilter)),
+    [flat, passes, riskFilter, kindFilter]
+  );
+
+  /** 按「风险 × 格式」两个自由参数数条数：筛选卡的胶囊和「全部」行都靠它 */
+  const countCases = useMemo(
+    () => (risk: string, kind: string) => {
+      let n = 0;
+      for (const row of flat) if (passes(row, risk, kind)) n++;
+      return n;
+    },
+    [flat, passes]
+  );
+
+  /**
+   * 筛选卡的两维（v1.2.0）。
+   *
+   * 原先是工具条上的 Segmented（风险）+ Select（格式）—— 换成卡之后跟集合页
+   * 一个样子，也顺便把「每一档各有多少条」显出来（原来得挨个点一遍才知道）。
+   * 值域上有个小翻译：本页用 'all' 表示不筛，组件用 '' 表示未选中。
+   */
+  const filterDims = useMemo(
+    () => [
+      {
+        key: 'risk',
+        title: '风险',
+        value: riskFilter === 'all' ? '' : riskFilter,
+        rows: [
+          { value: 'smoke', label: '冒烟', count: countCases('smoke', kindFilter) },
+          { value: 'core', label: '核心路径', count: countCases('core', kindFilter) },
+          { value: 'high', label: '高风险', count: countCases('high', kindFilter) }
+        ]
+      },
+      {
+        key: 'kind',
+        title: '格式',
+        value: kindFilter === 'all' ? '' : kindFilter,
+        rows: [
+          { value: 'standard', label: '标准 TC', count: countCases(riskFilter, 'standard') },
+          { value: 'chain', label: '回归链路', count: countCases(riskFilter, 'chain') }
+        ]
+      }
+    ],
+    [riskFilter, kindFilter, countCases]
+  );
+
+  const activeDimCount = (riskFilter !== 'all' ? 1 : 0) + (kindFilter !== 'all' ? 1 : 0);
+
+  const pickDim = (key: string, value: string) => {
+    if (key === 'risk') setRiskFilter(value || 'all');
+    else if (key === 'kind') setKindFilter(value || 'all');
+  };
 
   const columns: any[] = [
     {
@@ -558,17 +624,6 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
         <div className="page-main">
           <div className="panel">
             <div className="panel-head panel-head-wrap">
-              <Segmented
-                size="small"
-                value={riskFilter}
-                onChange={(v) => setRiskFilter(String(v))}
-                options={[
-                  { label: '全部', value: 'all' },
-                  { label: '冒烟', value: 'smoke' },
-                  { label: '核心路径', value: 'core' },
-                  { label: '高风险', value: 'high' }
-                ]}
-              />
               <Input
                 allowClear
                 style={{ width: 300 }}
@@ -577,17 +632,6 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
                 value={keyword}
                 onChange={(e) => setKeyword(e.target.value)}
               />
-              <Select
-                size="small"
-                value={kindFilter}
-                onChange={setKindFilter}
-                style={{ width: 118 }}
-                options={[
-                  { value: 'all', label: '全部格式' },
-                  { value: 'standard', label: '标准 TC' },
-                  { value: 'chain', label: '回归链路' }
-                ]}
-              />
               <span className="spacer" />
               {/* 输入框已变、筛选还没跟上时给个即时反馈（useDeferredValue 的代价要可见） */}
               {searching ? <span className="panel-searching">筛选中…</span> : null}
@@ -595,6 +639,27 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
               <span className="muted panel-count">
                 {filtered.length} / {data ? data.totalCases : 0} 条
               </span>
+            </div>
+            {/*
+              筛选卡（v1.2.0）：和集合页同一个样子 —— 通栏压在表格上方、默认折叠、
+              展开后一维一行带计数胶囊。原来风险/格式是两个控件横在工具栏里，
+              既挤搜索框，也看不出各档有多少条。
+              左栏的目录树保持原样：那是层级导航，不是筛选维度。
+            */}
+            <div className="collection-filter-bar">
+              <FilterCard
+                dims={filterDims}
+                total={countCases('all', 'all')}
+                totalOf={(k) => (k === 'risk' ? countCases('all', kindFilter) : countCases(riskFilter, 'all'))}
+                activeCount={activeDimCount}
+                note={'按当前 ' + flat.length + ' 条统计（只统计已索引的用例，不是磁盘全部）'}
+                open={filterOpen}
+                onToggle={() => setFilterOpen((v) => !v)}
+                onPick={pickDim}
+                onClear={clearFilters}
+                showClear={hasAnyFilter}
+                idPrefix="case"
+              />
             </div>
             {/*
               截断必须如实说（和集合页「显示 X / 共 N 条，没搜到不代表库里没有」一个语气）：

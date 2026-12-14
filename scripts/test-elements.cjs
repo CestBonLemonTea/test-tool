@@ -455,6 +455,16 @@ const logic = loadLogic();
 const loadCodegenHandoff = realModule(path.join(ROOT, 'src', 'features', 'codegen', 'handoff.ts'));
 realModule(path.join(ROOT, 'src', 'features', 'handoff', 'createSlot.ts'));
 
+/**
+ * v0.64：弹窗宽度收口成一个常量模块（src/dialogWidth.ts），
+ * PageElementsEditor 现在 `import { DIALOG_W } from '../dialogWidth'`。
+ *
+ * 它是纯 TS（只有常量表和 dialogWidthOf 一个纯函数），桩成 {} 会让
+ * 「宽度档位」这类断言假绿，所以按真模块登记。
+ * 用绝对路径登记，`../dialogWidth` 和 `../../dialogWidth` 都会解析到同一份。
+ */
+const loadDialogWidth = realModule(path.join(ROOT, 'src', 'dialogWidth.ts'));
+
 let editor;
 try {
   editor = loadTsxModule(EDITOR);

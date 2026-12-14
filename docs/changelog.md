@@ -4,6 +4,92 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.2.0 的行为变化（筛选条统一到表格上方 · 编辑与详情同宽 · 编辑器行号 · 名称格标签整格居中 · 修一个数据安全的错误码丢失）**：
+
+**一、筛选从右栏搬到表格上方（四类索引页共用一个组件）**
+
+**起因**：v1.1.0 把「查看详情」改成居中窗口之后，`runs`（测试执行）那套
+`layout: 'split'` 的右栏里只剩一张筛选卡，列表被挤成整宽的三分之二 ——
+筛选跑到侧边、表格变窄，跟其它资产页完全两种长相。
+
+**做法**：
+- 新建 `src/components/FilterCard.tsx`（纯展示：标题「筛选」+「N 项生效」+ 展开/收起 +
+  口径提示 + 每维「全部」行 + 计数胶囊 + 清空按钮）。
+- `CollectionPage.tsx` 里原来内联的那套筛选用 JSX 换成它；`CasePage.tsx`（案例分析）、
+  `JmxPage.tsx`（压测脚本）把工具条上的 `Segmented` 也换成它 —— 三页筛选长得一模一样。
+- `shared/collections.js` 删掉 `runs` 的 `layout: 'split'`。框架里那条 split 分支暂时留作
+  死代码（下一轮清理时一起删）。
+- 默认折叠，展开状态只存组件内存、不写设置库。
+
+**一个必须守住的细节**：计数胶囊上的数字和「点下去能筛出几条」必须用**同一个谓词函数**
+（三页都抽了一个 `passes()`）。否则迟早出现「点进去 3 条、胶囊上写 4 条」这种最难的 bug。
+另外计数是在「除本维之外其它维都生效」的交叉条件下算的，不是拿全量 `count` 直接显示。
+
+**二、编辑窗与详情窗同宽**
+
+**症状**：编辑窗 640、详情窗写死 840，用户截图批注「一大一小很难看」。
+更麻烦的是这俩是两个独立组件，宽度各写各的，改一边另一边不知道。
+
+**修法**：`src/dialogWidth.ts` 新增 `dialogWidthOf(conf, fallback = 'xl')`，
+`RecordForm.tsx` 和 `RecordDetail.tsx` 都调它（缺省 `xl` = 860）。
+某个集合要窄，在 `shared/collections.js` 里写一句 `dialogWidth: 'md'`，两边一起变。
+顺手把两处裸数字收进四档：`PageElementsEditor.tsx` 的 720 → `DIALOG_W.lg`、
+`AiLocatorPanel.tsx` 的 780 → `DIALOG_W.lg`（780 离 720 更近）。
+
+**三、代码编辑器加行号**
+
+行号不是装饰，是定位工具 —— 报错说「第 48 行」，用户得能在编辑器里数得到。
+三条硬约束（踩了就是「号和人错位」）：
+
+1. 行号的字号 / 行高必须和文字层同一组值（`FOX`），否则滚到第 200 行就差出半行；
+2. 行号栏自己是一个 `overflow: hidden` 的容器，**内容是一整块带 `\n` 的文本**，
+   不是一堆 `<div>` —— 一整块才能保证每行高度和文字层逐行重合；
+3. `scrollTop` 由 textarea 单向灌进来（textarea 是唯一的滚动权威）。
+
+宽度按最大行号位数算（`Math.min(4, 位数) * 9 + 18`，最多 4 位），
+文字层的左内边距让开它；**横向滚动时行号钉在原地不动**（只跟纵向）。
+
+**四、名称格两列网格（标签整格居中）**
+
+**症状**：接口列表的名称格是「徽标 + 名称 + 标签 + 第二行灰字」，
+原来用 `flex-wrap` + `align-items: center`，名称一折行，标签被排进**第一行**，
+于是它跟名称持平、对整格不居中 —— 用户截图批注「[123] 没保持整行居中」。
+
+**修法**：`.title-cell-block` 改两列网格。
+左列 `.title-stack`（纵向：徽标+名称 / meta 灰字），右列 `.title-tags`
+用 `grid-row: 1 / span 2` 跨两行 + `align-self: center` —— 整格垂直居中，
+这是 flex 的「行内居中」跨不了行、只有网格能做到。
+
+**五、真 bug：sql.js 的 `SQLITE_*` 错误码把「不是数据库」的错吞了**
+
+单元测试 `test-data-safety.cjs` 抓到一条红：
+
+```
+FAIL  inspect：不是数据库 → DB_UNREADABLE  -> "file is not a database"
+```
+
+**根因**：`electron/store.js` 的上层一直用「**有没有 `code`**」判断「这是不是我们自己造的错」，
+有就原样 re-throw。但 sql.js 新版本给 SQLite 原生错误也挂上了 `code`
+（`SQLITE_NOTADB` / `SQLITE_CORRUPT` …），于是「不是数据库」这种错被当成自家错误抛出去，
+**丢掉了 `DB_UNREADABLE`** —— 界面只剩一句英文 `file is not a database`，
+认不出该走哪条提示。
+
+**修法**：`errWithCode()` 造的错误加 `appError: true` 标记，
+三处 re-throw 的判据从 `e.code` 改成 `e.appError`（`store.js` 的 inspect / restore / import 三条路径）。
+改完 `test-data-safety.cjs` **234/234**。
+
+> 附带说一句环境事故：本轮 `npm test` 一度卡死 20 分钟，不是脚本慢 ——
+> `npm install` 只装了 `node_modules\electron` 的包目录、没装二进制，
+> `require('electron')` 于是去 GitHub 下载 100MB，本机网络不通就一直挂着。
+> 手动放一份 `electron-v45.7.0-win32-x64.zip` 进去就正常了。**这是环境问题，与仓库代码无关。**
+
+**六、测试**
+
+- unit 档：**116 套件 / 10534 项**（10529 通过 + 5 项显式跳过），138.5s
+- env 档：**5 套件 / 239 项**（238 通过 + 1 项显式跳过），38.9s（含真机 GUI 冒烟 48/48）
+- 新增套件：`scripts/test-dialog-width.cjs`（编辑/详情同宽的契约：两边都走 `dialogWidthOf`、
+  四档取值、没有裸数字回潮）
+
 **v1.1.1 的行为变化（修复 v1.1.0 引入的重伤：所有资产「查看详情」全炸 · React #310）**：
 
 **一、症状**

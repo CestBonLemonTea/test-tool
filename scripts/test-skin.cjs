@@ -411,9 +411,26 @@ check('工具行住在顶部条里（透明底、无下边线）', /background:\
   check('页头给了定位上下文（position: relative）', /\.pg-head\s*\{[^}]*position:\s*relative/.test(cssCode), 'no containing block');
   check('标题行给右侧留了位置（:has 才加 padding，无按钮的页不多留）', /\.pg-head:has\(\.pg-head-side\)\s+\.pg-head-row\s*\{[^}]*padding-right/.test(cssCode), 'no padding guard');
 
-  /* 折叠箭头必须是图标，不能是 ⌄ 那种字形（字体缺字时会显示成方块） */
+  /*
+   * 折叠箭头必须是图标，不能是 ⌄ 那种字形（字体缺字时会显示成方块）。
+   *
+   * v0.64：筛选卡抽成了 src/components/FilterCard.tsx（集合页与索引页共用），
+   * 箭头跟着搬过去 —— 断言改看新文件，但意图一条不变：上下都是 antd 图标，且两份源码里都不许出现字形。
+   */
   const collectionSrc2 = read('src', 'components', 'CollectionPage.tsx');
-  check('筛选折叠箭头用 antd 图标（不再用 ⌄ / ⌃ 字形）', /<DownOutlined \/>/.test(collectionSrc2) && !/'\u2304'|'\u2303'/.test(collectionSrc2), 'glyph caret back');
+  const filterCardSrc2 = read('src', 'components', 'FilterCard.tsx');
+  /*
+   * 否定断言只认「当字符串用的字形」——注释里写着「原来是 ⌄ 这个字符」是解释，不是违规。
+   */
+  const glyphLiteral = /['"\u0060]\u2304['"\u0060]|['"\u0060]\u2303['"\u0060]/;
+  check(
+    '筛选折叠箭头用 antd 图标（不再用 ⌄ / ⌃ 字形）',
+    /<DownOutlined \/>/.test(filterCardSrc2) &&
+      /<UpOutlined \/>/.test(filterCardSrc2) &&
+      !glyphLiteral.test(filterCardSrc2) &&
+      !glyphLiteral.test(collectionSrc2),
+    'glyph caret back'
+  );
 }
 
 /*

@@ -29,7 +29,7 @@ import {
   OptionsMap
 } from '../options';
 import { convertSelectionToVar, VAR_NAME_PATTERN } from '../utils';
-import { DIALOG_W } from '../dialogWidth';
+import { dialogWidthOf } from '../dialogWidth';
 
 /* ------------------------------------------------------------------ *
  * 写库前的体积预检查（和 electron/store.js 的字节闸同一口径）
@@ -778,7 +778,7 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         open={open}
         title={(record && record.id ? '编辑' : '新增') + conf.name}
         onCancel={onClose}
-        width={DIALOG_W.md}
+        width={dialogWidthOf(conf)}
         okText="保存"
         cancelText="取消"
         onOk={save}

@@ -58,6 +58,7 @@ const unit = [
   'test-debounce.cjs',
   'test-demo.cjs',
   'test-detail-placeholder.cjs',
+  'test-dialog-width.cjs',
   'test-elements.cjs',
   'test-faker.cjs',
   'test-fields-templates.cjs',
