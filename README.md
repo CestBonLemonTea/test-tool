@@ -11,7 +11,7 @@
 | 项 | 值 |
 |---|---|
 | 当前版本 | **v1.3.0** |
-| 测试基线 | **116 个套件**（unit 111 + env 5）；unit 档 10517 项判定全通过（5 项显式跳过），本机约 145s |
+| 测试基线 | unit 档 **116 个套件 / 10517 项判定**全通过（5 项显式跳过），本机约 140s；另有 env 档 5 个套件（需真实 JDK/Python/Maven/JMeter） |
 | 运行环境 | Windows 10/11（x64），安装包约 124 MB |
 | 数据位置 | `%APPDATA%\测试工作台\` |
 
@@ -178,7 +178,7 @@ npm run check                                # 提交前自检（148 个脚本 /
 | 前端 | React 18.3 + antd 5.29 + TypeScript（esbuild 转译，不跑 tsc） |
 | 数据 | sql.js（WASM SQLite）→ `data.db`，整库重写 + tmp/fsync/rename |
 | 打包 | electron-builder（NSIS） |
-| 测试 | 自研轻量脚本，**116 套件**，分 unit（111）/ env（5）两档 |
+| 测试 | 自研轻量脚本，unit 档 **116 套件** + env 档 5 套件 |
 
 **打包发版一条入口**（别手拼流程）：
 
