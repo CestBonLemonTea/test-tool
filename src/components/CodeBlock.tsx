@@ -63,6 +63,12 @@ import { lintCode } from '../../shared/codeLint.js';
 /** 超过这么多行先折叠（避免一次往 DOM 里塞几万个 span） */
 const COLLAPSE_AT = 400;
 
+/**
+ * 按「能看多少行」折叠的默认下限：小于这个数就别折了
+ * （折成 3 行 2 行没有意义，只会让人多点一次）。
+ */
+const MIN_COLLAPSE_AT = 4;
+
 /** 语言徽标文案（认不出来的不显示徽标） */
 const LANG_LABEL: Record<string, string> = {
   java: 'Java',
@@ -147,6 +153,16 @@ export type CodeBlockProps = {
   showLineNumbers?: boolean;
   /** 代码区最大高度（px 或 CSS 值；传 'none' 表示跟着父容器撑满） */
   maxHeight?: number | string;
+  /**
+   * 超过这么多行就先只渲染前面一段（默认 400 行）。
+   *
+   * 为什么需要这个开关：详情页（v1.3.3）为了「右侧只留一条滚动条」把代码区的
+   * `maxHeight` 关掉了 —— 一关，几十行的 JSON 就整段铺开，原来那种「只露一截、
+   * 其余点开再看」的手感没了（用户 2026-12-14 反馈）。
+   * 所以把折叠从「按高度截」换成「按行数折」：不产生内部滚动条，也照样有收起/展开。
+   * 传 0 / 负数 / 非数字 → 回落到默认 400（反向：传超小值时按 MIN_COLLAPSE_AT 兜底）。
+   */
+  collapseAt?: number;
   /** 显示「复制」按钮（默认 true；页面已有复制按钮时传 false，别出两个） */
   copyable?: boolean;
   /** 头部标题（传了才显示头栏；不传时头栏只放语言徽标 / 复制） */
@@ -194,6 +210,7 @@ export default function CodeBlock({
   lang,
   showLineNumbers = true,
   maxHeight,
+  collapseAt,
   copyable = true,
   title,
   className,
@@ -204,6 +221,17 @@ export default function CodeBlock({
 }: CodeBlockProps) {
   const text = code == null ? '' : String(code);
   const [expanded, setExpanded] = useState(false);
+
+  /**
+   * 折叠阈值：默认 400 行；传了 collapseAt 就用它（< MIN_COLLAPSE_AT 时抬到下限）。
+   * 一切都按「行数」算，不碰 maxHeight —— 两者职责分开：
+   * maxHeight 管「滚动容器有多高」，collapseAt 管「先渲染多少行」。
+   */
+  const limit = useMemo(() => {
+    const n = Number(collapseAt);
+    if (!isFinite(n) || n <= 0) return COLLAPSE_AT;
+    return Math.max(MIN_COLLAPSE_AT, Math.floor(n));
+  }, [collapseAt]);
 
   // 语言：没传就自动识别；识别不出来（plain）就不显示徽标
   const langKey = useMemo(() => {
@@ -219,12 +247,12 @@ export default function CodeBlock({
     setExpanded(false);
   }, [text]);
 
-  const collapsed = !expanded && totalLines > COLLAPSE_AT;
+  const collapsed = !expanded && totalLines > limit;
   const shownTokens = useMemo(
-    () => (collapsed ? limitTokens(tokens, COLLAPSE_AT) : tokens),
-    [collapsed, tokens]
+    () => (collapsed ? limitTokens(tokens, limit) : tokens),
+    [collapsed, tokens, limit]
   );
-  const shownLines = collapsed ? COLLAPSE_AT : totalLines;
+  const shownLines = collapsed ? limit : totalLines;
 
   /* ---------------- 体检：命中行 + 汇总 ---------------- */
 
@@ -471,10 +499,12 @@ export default function CodeBlock({
         <div className="code-block-empty">{emptyText || '（空）'}</div>
       )}
 
-      {totalLines > COLLAPSE_AT ? (
+      {totalLines > limit ? (
         <div className="code-block-more">
           {collapsed ? (
-            <span className="code-block-more-hint">只渲染了前 {COLLAPSE_AT} 行（复制仍是完整代码）</span>
+            <span className="code-block-more-hint">
+              只显示前 {limit} 行（复制仍是完整代码）
+            </span>
           ) : null}
           <Button type="link" size="small" onClick={() => setExpanded((v) => !v)}>
             {expanded ? '收起' : `展开全部（共 ${totalLines} 行）`}

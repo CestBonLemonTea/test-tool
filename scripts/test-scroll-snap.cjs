@@ -264,7 +264,7 @@ check(
 );
 check(
   '详情的代码字段改用 CodeBlock + maxHeight="none"（顺手拿到复制/折叠）',
-  /return <CodeBlock code=\{String\(raw\)\} maxHeight="none" \/>/.test(detailCode),
+  /return <CodeBlock code=\{String\(raw\)\} maxHeight="none" collapseAt=\{DETAIL_COLLAPSE_AT\} \/>/.test(detailCode),
   'code field still uses raw .code-block'
 );
 check(
@@ -277,6 +277,55 @@ check(
 check(
   '抽屉包层带 record-detail-drawer 类（否则那条作用域没有对象）',
   /className="record-detail-drawer"/.test(detailCode)
+);
+
+/* ---------------- 6. v1.3.4：关掉限高之后必须换成「按行折」 ---------------- */
+/*
+ * 病：v1.3.3 把 maxHeight 关成 none 之后，折叠只剩 CodeBlock 的 400 行这一道门槛 ——
+ * 95 行的 JSON 整段铺开，用户问「以前会折叠，现在去哪了」。
+ *
+ * 契约：折叠改成「按行数」且阈值可由调用方指定；详情页用 DETAIL_COLLAPSE_AT（20 行），
+ * 依然不产生内部滚动条。谁把 maxHeight 又写回数字，或者把 collapseAt 漏传，都算回归。
+ */
+const codeBlockSrc = code(read(path.join(ROOT, 'src', 'components', 'CodeBlock.tsx')));
+check(
+  'CodeBlock 收 collapseAt 属性（默认仍是 400 行）',
+  /collapseAt\?: number/.test(codeBlockSrc) && /const COLLAPSE_AT = 400;/.test(codeBlockSrc)
+);
+check(
+  'CodeBlock 的折叠判据用 limit 而不是写死 COLLAPSE_AT',
+  /totalLines > limit/.test(codeBlockSrc) && /limitTokens\(tokens, limit\)/.test(codeBlockSrc),
+  'still hard-coded 400'
+);
+check(
+  'collapseAt 传 0/负数/非数字时回落默认（不会折成 0 行）',
+  /!isFinite\(n\) \|\| n <= 0\) return COLLAPSE_AT/.test(codeBlockSrc),
+  'no fallback for bad collapseAt'
+);
+check(
+  '详情页的折叠阈值是常量且落在 8..40 行之间',
+  (function () {
+    const m = detailCode.match(/const DETAIL_COLLAPSE_AT = (\d+);/);
+    if (!m) return false;
+    const n = Number(m[1]);
+    return n >= 8 && n <= 40;
+  })(),
+  'DETAIL_COLLAPSE_AT missing or out of range'
+);
+check(
+  '详情把 collapseAt 传给 JsonTableToggle（JSON 视图也要折）',
+  /<JsonTableToggle[\s\S]{0,220}collapseAt=\{DETAIL_COLLAPSE_AT\}/.test(detailCode),
+  'json toggle gets no collapseAt'
+);
+check(
+  'JsonTableToggle 把 collapseAt 透传给三处 CodeBlock（含 paramTable 兜底）',
+  (jsonToggleSrc.match(/collapseAt=\{collapseAt\}/g) || []).length >= 3,
+  'collapseAt not forwarded'
+);
+check(
+  '详情没有把 maxHeight 又写回数字（内部滚动条不许回来）',
+  !/maxHeight=\{\d+\}/.test(detailCode) && !/maxHeight=\{[a-zA-Z]+\}/.test(detailCode),
+  'fixed height is back'
 );
 
 console.log('');

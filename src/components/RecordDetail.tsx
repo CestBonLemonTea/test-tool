@@ -114,6 +114,15 @@ const MODE_SHORT_LABEL: Record<string, string> = {
 };
 
 /**
+ * 详情里代码块 / JSON 视图先折叠到多少行（v1.3.4）。
+ *
+ * 为什么不是 CodeBlock 的默认 400：详情页为了「右侧只留一条滚动条」把 maxHeight 关了，
+ * 400 行这个阈值等于「几十行的 JSON 全铺开」——用户实测 95 行整段展开，问折叠去哪了。
+ * 20 行 ≈ 一屏的三分之一，正好能看出这是什么内容，又不至于把页面撑长。
+ */
+const DETAIL_COLLAPSE_AT = 20;
+
+/**
  * 一行的定位方式标签：css → 空串（不显示），其余 → Role / TestId 这种短名。
  * 认不出的脏 mode 走 normalizeMode 兜底成 css，也就是不显示标签。
  */
@@ -1036,15 +1045,28 @@ export default function RecordDetail({
       case 'code':
         // headers / body / paramTable / respExample 提供「表格 / JSON」切换
         if (['headers', 'body', 'paramTable', 'respExample'].includes(f.key)) {
-          // maxHeight='none'：详情外层已经有一个滚动条，内部再截一刀就是「右侧两条滚动条」
-          return <JsonTableToggle fieldKey={f.key} raw={String(raw)} maxHeight="none" />;
+          /*
+           * maxHeight='none'：详情外层已经有一个滚动条，内部再截一刀就是「右侧两条滚动条」。
+           * collapseAt：关掉限高之后，几十行的 JSON 会整段铺开（2026-12-14 用户反馈
+           * 「95 行 JSON 全展开了」），所以把「折叠」从按高度截换成按行折 ——
+           * 只渲染前 DETAIL_COLLAPSE_AT 行 + 「展开全部」，仍然只有一条滚动条。
+           */
+          return (
+            <JsonTableToggle
+              fieldKey={f.key}
+              raw={String(raw)}
+              maxHeight="none"
+              collapseAt={DETAIL_COLLAPSE_AT}
+            />
+          );
         }
         /*
          * 请求 / 响应 Schema 这类纯代码字段：同样不内部滚动，交给详情外层。
          * 用 CodeBlock 而不是裸 <pre>，是为了顺带拿到「复制 + 语言徽标 + 400 行折叠」——
-         * 超长 schema 由它自己折叠，不会把详情页拉成几千行。
+         * 但 400 行对详情页太宽松（整段不到 400 行的 schema 等于全铺开），
+         * 所以这里也按 DETAIL_COLLAPSE_AT 折。
          */
-        return <CodeBlock code={String(raw)} maxHeight="none" />;
+        return <CodeBlock code={String(raw)} maxHeight="none" collapseAt={DETAIL_COLLAPSE_AT} />;
       case 'accounts':
         /**
          * v0.73.4 修 bug：详情页的账号列表永远显示「—」。

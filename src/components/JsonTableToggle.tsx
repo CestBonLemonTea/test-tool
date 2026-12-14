@@ -15,6 +15,14 @@ type Props = {
    * 直接来源（v1.3.3）。超长内容由 CodeBlock 自己的 400 行折叠兜底，不会失控。
    */
   maxHeight?: number | string;
+  /**
+   * 代码块超过多少行先折叠（透传给 CodeBlock；默认 400）。
+   *
+   * 详情页在 maxHeight='none' 之后，几十行的 JSON 会整段铺开 —— 既没有内部滚动条
+   * 也没有折叠按钮，跟「点开再看」的老手感差太多。传 20 就恢复折叠形态：
+   * 只渲染前 20 行 + 「展开全部（共 N 行）」，依然不产生第二条滚动条。
+   */
+  collapseAt?: number;
 };
 
 /** 折叠阈值：超过这么多行就折叠 */
@@ -26,7 +34,15 @@ const DEFAULT_MAX_HEIGHT = 260;
  * 参数表格：paramTable 是 [{in,name,required,type,example,desc}] 的 JSON 数组，
  * 渲染成 4 列表格（参数名 / 位置 / 类型 / 说明），比 JSON 好读。
  */
-function ParamTable({ raw, maxHeight = DEFAULT_MAX_HEIGHT }: { raw: string; maxHeight?: number | string }) {
+function ParamTable({
+  raw,
+  maxHeight = DEFAULT_MAX_HEIGHT,
+  collapseAt
+}: {
+  raw: string;
+  maxHeight?: number | string;
+  collapseAt?: number;
+}) {
   const [expanded, setExpanded] = useState(false);
 
   const rows = useMemo(() => {
@@ -40,7 +56,7 @@ function ParamTable({ raw, maxHeight = DEFAULT_MAX_HEIGHT }: { raw: string; maxH
 
   if (!rows.length) {
     // 表化失败（不是合法 JSON 数组）：原样展示，语言自动识别（能当 JSON 就按 JSON 染）
-    return <CodeBlock code={String(raw)} maxHeight={maxHeight} />;
+    return <CodeBlock code={String(raw)} maxHeight={maxHeight} collapseAt={collapseAt} />;
   }
 
   const shown = expanded ? rows : rows.slice(0, COLLAPSE_AT);
@@ -103,10 +119,15 @@ function ParamTable({ raw, maxHeight = DEFAULT_MAX_HEIGHT }: { raw: string; maxH
  * - 表格只读，编辑还是切回 JSON
  * - 超过 5 行折叠，可展开
  */
-export default function JsonTableToggle({ fieldKey, raw, maxHeight = DEFAULT_MAX_HEIGHT }: Props) {
+export default function JsonTableToggle({
+  fieldKey,
+  raw,
+  maxHeight = DEFAULT_MAX_HEIGHT,
+  collapseAt
+}: Props) {
   // paramTable 用专门的表格
   if (fieldKey === 'paramTable') {
-    return <ParamTable raw={raw} maxHeight={maxHeight} />;
+    return <ParamTable raw={raw} maxHeight={maxHeight} collapseAt={collapseAt} />;
   }
 
   const table = useMemo(() => toTable(fieldKey, raw), [fieldKey, raw]);
@@ -115,7 +136,7 @@ export default function JsonTableToggle({ fieldKey, raw, maxHeight = DEFAULT_MAX
 
   // 不能表格化：直接显示原文（自动识别 json / 纯文本）
   if (!table.canTable) {
-    return <CodeBlock code={String(raw)} maxHeight={maxHeight} />;
+    return <CodeBlock code={String(raw)} maxHeight={maxHeight} collapseAt={collapseAt} />;
   }
 
   const rows = expanded ? table.rows : table.rows.slice(0, COLLAPSE_AT);
@@ -179,7 +200,7 @@ export default function JsonTableToggle({ fieldKey, raw, maxHeight = DEFAULT_MAX
          * 语言交给自动识别而不是写死 json —— 这个组件也用在 headers 上
          * （`Key: Value` 每行一条，不是 JSON），写死会让徽标和染色都在说谎。
          */
-        <CodeBlock code={String(raw)} maxHeight={maxHeight} />
+        <CodeBlock code={String(raw)} maxHeight={maxHeight} collapseAt={collapseAt} />
       )}
     </div>
   );
