@@ -226,9 +226,22 @@ check('Tab 标题不再写 MySQL', !/label: 'MySQL 快照/.test(scriptSrc), 'har
 check('提示文案分方言', /dialect === 'sqlite'[\s\S]{0,200}SQLite 客户端/.test(scriptSrc), 'hint not dynamic');
 check('导出方式分方言', /dialect === 'sqlite' \? 'sqlite3 导出命令'/.test(scriptSrc), 'dump label not dynamic');
 check('库名标签分方言', /dialect === 'sqlite' \? '库文件名/.test(scriptSrc), 'db label not dynamic');
-check('侧栏描述含 SQLite', /MySQL\/SQLite 快照清理/.test(
-  fs.readFileSync(path.join(__dirname, '..', 'shared', 'collections.js'), 'utf8')
-), 'sidebar desc stale');
+/*
+ * v1.3.9：模块 desc 统一改成「一句简短的功能简介」（用户要求）。
+ *
+ * 原来这条盯的是侧栏描述里写着「MySQL/SQLite 快照清理」——
+ * 简短化后那句话变成「生成压测脚本与清理 SQL 快照」，不再点名单一数据库。
+ *
+ * 契约改成：**这条 desc 仍要说清它管两件事**（压测脚本 + 快照清理），
+ * 具体点名哪两个数据库留给脚本生成页自己说（那儿的文案更细）。
+ */
+check('侧栏描述说明 scriptgen 管「压测脚本 + 快照清理」两件事',
+  (() => {
+    const cols = fs.readFileSync(path.join(__dirname, '..', 'shared', 'collections.js'), 'utf8');
+    return /压测脚本/.test(cols) && /清理/.test(cols) && /快照/.test(cols);
+  })(),
+  'sidebar desc stale');
+
 
 const dataSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'DataTool.tsx'), 'utf8');
 check('DataTool 有模式切换', /mode === 'multi'/.test(dataSrc), 'no multi mode');

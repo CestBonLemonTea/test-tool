@@ -57,6 +57,8 @@ const unit = [
   'test-data-safety.cjs',
   'test-debounce.cjs',
   'test-demo.cjs',
+
+  'test-desc-brief.cjs',
   'test-detail-placeholder.cjs',
   'test-dialog-width.cjs',
   'test-elements.cjs',

@@ -116,7 +116,7 @@ const COLLECTIONS = [
     name: '网站管理',
     group: '资产',
     icon: 'GlobalOutlined',
-    desc: '测试环境地址与登录信息，点开即用',
+    desc: '站点地址与账号，点开就能用',
     titleField: 'name',
     titlePlaceholder: '如：资产管理系统-管理后台',
     listFields: ['env', 'accounts'],
@@ -198,7 +198,7 @@ const COLLECTIONS = [
     name: 'SQL 片段',
     group: '资产',
     icon: 'ConsoleSqlOutlined',
-    desc: '常用查询与变更语句，变量替换后复制',
+    desc: '常用 SQL 模板，填变量后复制',
     titleField: 'name',
     titlePlaceholder: '如：按订单号查退款流水',
     listFields: ['db'],
@@ -236,7 +236,7 @@ const COLLECTIONS = [
     name: '测试执行',
     group: '资产',
     icon: 'ThunderboltOutlined',
-    desc: '接口测试 / 压测跑一次记一笔：结果、指标、结论，报告留在 Apifox',
+    desc: '测试 / 压测跑一次，记一笔结果',
     titleField: 'name',
     titlePlaceholder: '如：下单链路 10 并发 1 分钟',
     listFields: ['apiRef', 'kind', 'result', 'ranAt'],
@@ -417,7 +417,7 @@ const COLLECTIONS = [
     name: '接口记录',
     group: '资产',
     icon: 'ApiOutlined',
-    desc: '常用接口，一键复制成 cURL；可从 Apifox 导出文件同步',
+    desc: '接口清单，一键复制成 cURL',
     titleField: 'name',
     titlePlaceholder: '如：创建退款单',
     /*
@@ -519,7 +519,7 @@ const COLLECTIONS = [
     name: '页面元素',
     group: '资产',
     icon: 'LayoutOutlined',
-    desc: 'Playwright 页面元素定位器，一键生成 Page Object',
+    desc: '页面元素定位器，一键生成脚本',
     titleField: 'name',
     titlePlaceholder: '如：登录页',
     listFields: ['url', 'project'],
@@ -596,7 +596,7 @@ const COLLECTIONS = [
     group: '资产',
     // 图标沿用 src/icons.tsx 已有的映射（ProfileOutlined = 一页流程卡片），不新增图标资源
     icon: 'ProfileOutlined',
-    desc: '把积木拼好的步骤存下来，下次直接载入',
+    desc: '把常用步骤存成模板，下次载入',
     titleField: 'name',
     titlePlaceholder: '如：登录页流程-1125',
     listFields: ['pageName'],
@@ -722,22 +722,22 @@ const COLLECTIONS = [
  */
 const TOOLS = [
   // ---- 自动化工作流 ----
-  { key: 'codegen', name: '代码生成', icon: 'FileAddOutlined', desc: '接口 / JSON / 页面元素 → Java/Python 骨架', group: '自动化' },
-  { key: 'runner', name: '代码调试', icon: 'BugOutlined', desc: 'Groovy / Python / pytest / Maven 跑代码看输出', group: '自动化' },
-  { key: 'codescan', name: '代码体检', icon: 'SafetyOutlined', desc: '接口覆盖矩阵 + 硬编码 / 脆弱定位扫描', group: '自动化' },
-  { key: 'scriptgen', name: '脚本生成', icon: 'ThunderboltOutlined', desc: 'JMeter .jmx + MySQL/SQLite 快照清理 SQL', group: '自动化' },
-  { key: 'report', name: '报告分析', icon: 'BarChartOutlined', desc: 'Allure / JMeter 报告：失败聚类、压测指标、Flaky 追踪', group: '自动化' },
+  { key: 'codegen', name: '代码生成', icon: 'FileAddOutlined', desc: '接口与页面元素，一键生成代码', group: '自动化' },
+  { key: 'runner', name: '代码调试', icon: 'BugOutlined', desc: '在线跑代码，直接看输出', group: '自动化' },
+  { key: 'codescan', name: '代码体检', icon: 'SafetyOutlined', desc: '扫接口覆盖与风险，只提示不改', group: '自动化' },
+  { key: 'scriptgen', name: '脚本生成', icon: 'ThunderboltOutlined', desc: '生成压测脚本与清理 SQL 快照', group: '自动化' },
+  { key: 'report', name: '报告分析', icon: 'BarChartOutlined', desc: '看报告：失败聚类、压测指标', group: '自动化' },
   {
     key: 'config',
     name: '测试配置',
     icon: 'SettingOutlined',
-    desc: '按积木拼出 config.yaml 与 testng.xml，选目录直接落盘',
+    desc: '拼出配置文件，选目录直接保存',
     group: '自动化'
   },
   // ---- 日常辅助 ----
-  { key: 'data', name: '测试数据', icon: 'ExperimentOutlined', desc: '手机号 / 身份证 / 银行卡 / 地址…', group: '辅助' },
-  { key: 'json', name: 'JSON 工具', icon: 'CodeOutlined', desc: '格式化 / 压缩 / 转义 / 校验', group: '辅助' },
-  { key: 'toolbox', name: '工具箱', icon: 'ToolOutlined', desc: 'Base64 / 时间戳 / 哈希 / UUID', group: '辅助' }
+  { key: 'data', name: '测试数据', icon: 'ExperimentOutlined', desc: '批量造测试数据：手机号、证件等', group: '辅助' },
+  { key: 'json', name: 'JSON 工具', icon: 'CodeOutlined', desc: '格式化、压缩、校验 JSON', group: '辅助' },
+  { key: 'toolbox', name: '工具箱', icon: 'ToolOutlined', desc: 'Base64、时间戳、哈希、UUID', group: '辅助' }
 ];
 
 const COLLECTION_MAP = COLLECTIONS.reduce((acc, c) => {

@@ -551,7 +551,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
         <div>
           <h1 className="page-title">测试用例</h1>
           <div className="page-desc">
-            只读索引：直接读你的 markdown（{data && data.root ? data.root : '未配置目录'}），不写回任何文件
+            只读索引 markdown 用例（{data && data.root ? data.root : '未配置目录'}），不写回文件
           </div>
         </div>
         <div className="page-head-right">
