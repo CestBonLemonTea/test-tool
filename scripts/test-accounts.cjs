@@ -172,6 +172,31 @@ check(
 /* ---------- 11. 导出时嵌套密码也要清空 ---------- */
 const storeSrc2 = fs.readFileSync(path.join(__dirname, '..', 'electron', 'store.js'), 'utf8');
 check('exportAll 用 applySecretPath 清空', /applySecretPath\(data, key, \(\) => ''\)/.test(storeSrc2), 'export not using applySecretPath');
+/*
+ * v1.3.8：store.exportAll 也要做内容脱敏（P2-6 的另一半）。
+ *
+ * 之前只有 data:export 那条出口脱敏，走 store.exportAll 的内部调用方拿到的仍是原样。
+ * 现在两处共用 shared/exportMask.js 同一份实现。
+ */
+{
+  const maskMod = require(path.join(__dirname, "..", "shared", "exportMask.js"));
+  const payload = maskMod.maskExportPayload({
+    records: [
+      {
+        collection: "apis",
+        data: { headers: "Authorization: Basic dXNlcjpwYXNz" }
+      }
+    ]
+  });
+  check(
+    "exportAll 对 EXPORT_MASK_FIELDS 做内容脱敏（Authorization 头被打码）",
+    payload.masked >= 1 && payload.payload.records[0].data.headers.indexOf("dXNlcjpwYXNz") < 0,
+    payload.masked
+  );
+  const none = maskMod.maskExportPayload({ records: [{ collection: "apis", data: { name: "普通" } }] });
+  check("没命中密钥时不改内容", none.masked === 0, none.masked);
+}
+
 check('exportAll 深拷贝', /JSON\.parse\(JSON\.stringify\(r\.data/.test(storeSrc2), 'export no deep clone');
 
 

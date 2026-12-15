@@ -855,15 +855,42 @@ export default function SettingsPage({ boot, onChanged }: Props) {
     }
   };
 
-  const doRestore = async (file: string) => {
+  const doRestore = async (file: string, confirm = false) => {
     setRestoring(file);
     try {
-      const res = await api.restoreBackup(file);
+      const res = await api.restoreBackup(file, confirm);
       if (res && res.ok) {
         toast(`已恢复整库（${res.recordCount} 条记录）`);
         setDbConfirm(null);
         refreshInfo();
         onChanged();
+      } else if (res && res.needConfirm) {
+        /*
+         * v1.3.8：后端要「二次确认」（NEED_CONFIRM）。
+         *
+         * 只对**备份目录之外**的 .db 触发（他自己的备份列表那条路后端直接放行）。
+         * 这种文件可能是别人拷来的、来路不明的 —— 覆盖整库之前必须让用户明确知道
+         * 「你要用这个文件替换掉现有的 N 条记录」。
+         *
+         * 用 window.confirm 而不是 Popconfirm：它要展示 recordCount / fromVersion
+         * 这类动态文案，调用点在这儿（不在 JSX）没有现成的 Modal 可挂。
+         */
+        const lines = [
+          '这份备份不在你的备份目录里（可能是别处拷来的）。',
+          '继续会用它**覆盖**当前整个数据库' +
+            (res.recordCount ? '，恢复后是 ' + res.recordCount + ' 条记录' : '') +
+            (res.fromVersion ? '（结构 v' + res.fromVersion + '）' : '') + '',
+          '',
+          '确定要继续吗？'
+        ];
+        if (!window.confirm(lines.join('\n'))) {
+          setRestoring('');
+          return;
+        }
+        /* 带上 confirm:true 再调一次 —— 后端就认这个 */
+        setRestoring('');
+        await doRestore(file, true);
+        return;
       } else {
         toast((res && res.message) || '恢复失败', 'error');
       }

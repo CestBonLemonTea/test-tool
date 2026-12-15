@@ -133,7 +133,8 @@ contextBridge.exposeInMainWorld('api', {
   importData: (collection) => invoke('data:import', { collection }),
   importTemplate: (collection) => invoke('data:importTemplate', { collection }),
   exportDb: () => invoke('data:exportDb'),
-  restoreBackup: (file) => invoke('backup:restore', { file }),
+  /* v1.3.8：confirm 可选 —— 备份目录外的 .db 要带 true 才允许覆盖整库（P3-4 二次确认） */
+  restoreBackup: (file, confirm) => invoke('backup:restore', { file, confirm: confirm === true }),
 
   // ---- 代码调试 ----
   runnerList: () => invoke('runner:list'),

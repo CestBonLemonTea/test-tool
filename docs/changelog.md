@@ -4,6 +4,53 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.3.8 的行为变化（收尾 v1.3.7 的三处遗留）**：
+
+**一、老 `raw:` 记录自动重新加密（v12 迁移）**
+
+P3-3 修复前，DPAPI 不可用时 `encrypt()` 会退化成 `raw:` + base64 —— 读一下就能解回明文。
+v1.3.7 把行为改成「不可用就抛错」，但**历史数据仍在库里**（`decryptResult` 照旧能解 `raw:`）。
+
+这次加 **v12 迁移**，把它们转成真正的 `enc:`：
+
+- `SCHEMA_VERSION` 11 → **12**
+- 新增 `rawSecretPaths(raw, secretPaths)` —— 和 `plainSecretPaths` 同一套遍历，判据反过来找 `raw:` 前缀
+- 迁移里**逐条 try/catch**：DPAPI 不可用时抛 `ENCRYPT_UNAVAILABLE` 就跳过那一条，
+  不让整个迁移链断掉（否则后面的迁移全跑不了）
+
+**实测**（真 sqlite + stub safeStorage）：
+
+| 检查 | 结果 |
+|---|---|
+| 迁移前 | 落盘含 `raw:`，无 `enc:` |
+| 迁移后 | `raw:` 已清、`enc:` 已生成，日志「重新加密了 1 条」 |
+| 值是否正确 | `raw:V0xEUElO` → base64 解出 `WLDPIN` → 加密 → 解回 **`WLDPIN`** |
+| 幂等 | 再跑一次 `raw:` 仍是 0 条 |
+
+**二、`store.exportAll` 补上 P2-6 的另一半**
+
+v1.3.7 只做了 `data:export` 那条出口的脱敏；走 `store.exportAll` 的内部调用方（测试 / 别的域）
+拿到的仍是原样。这次补上：
+
+- 新建 `shared/exportMask.js`（`maskExportPayload` / `maskTextByNamePairs` 下沉到 shared）
+- `ipc-records.js` 删掉两个私有实现，改为 `require` 共享模块
+- `store.exportAll` 在 `!includeSecrets` 时调 `maskExportPayload`，回执里加 `maskedFields`
+- **去掉 `data:export` 里的重复脱敏**：store 已经脱过了，再调一次 `masked` 会是 0（幂等），
+  直接读 `raw.maskedFields` 才是真实计数
+
+**三、`SettingsPage` 接住 `NEED_CONFIRM`**
+
+P3-4 给 `backup:restore` 加了二次确认：**备份目录之外**的 `.db` 没带 `confirm:true` 就回 `NEED_CONFIRM`
+且不动库。但界面原来只 toast「恢复失败」，用户以为坏了。
+
+现在 `doRestore` 接住它：弹确认框说清「这份备份不在你的备份目录里 / 会覆盖当前整个数据库 / 恢复后是 N 条记录 / 结构 vN」，
+用户点了确定再带 `confirm:true` 重调。同时给 `preload.restoreBackup` 加了 `confirm` 参数。
+
+**备份目录内的正常路径不会触发**（后端 `isInAppBackupDir` 直接放行），所以用户体验不变。
+
+**四、测试**：unit **119 套件 / 10,765 项**（+9）；`check` 10 类 0 错 0 警。
+
+
 **v1.3.7 的行为变化（数据脱敏审查 P0–P3 共 22 条全部修复）**：
 
 按《测试工作台 · 数据脱敏审查报告 2026-12-15》修完 **P0 2 条 / P1 6 条 / P2 8 条 / P3 6 条**。

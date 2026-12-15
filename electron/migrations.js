@@ -81,7 +81,7 @@ const { OPTION_SETS, SECRET_KEYS } = require('../shared/collections');
  *   两处口径必须一起前进：**加迁移时只改 SCHEMA_VERSION 一个常量**，
  *   meta 与 user_version 都由 store 自动同步，不要手写。
  */
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 /**
  * 用例级执行结果表 run_cases（唯一事实源，DDL 只写这一份）。
@@ -592,8 +592,95 @@ const MIGRATIONS = [
       if (!has('collection') || !has('deleted_at') || !has('favorite') || !has('updated_at')) return;
       api.sql('CREATE INDEX IF NOT EXISTS idx_records_list ON records(collection, deleted_at, favorite DESC, updated_at DESC);');
     }
+  },
+  {
+    to: 12,
+    /**
+     * 老 `raw:` 记录重加密（v1.3.8）。
+     *
+     * P3-3 修复前，DPAPI 不可用时 encrypt() 会退化成 `raw:` + base64 ——
+     * 那层 base64 读一下就能解回明文，等于「写了密文的壳，存的还是明文」。
+     * v1.3.7 起不再降级，但历史数据仍在库里。这条迁移把它们转成真正的 `enc:`。
+     *
+     * 幂等 + 可重试：
+     *   · 跑过一次后没有 raw: 了，再跑一条都不动；
+     *   · **DPAPI 不可用时跳过那一条**（encrypt 会抛 ENCRYPT_UNAVAILABLE）——
+     *     那不算失败，只是这台机器现在不能加密，下次能加密时再处理。
+     *     这里吞掉该错误，不让迁移链断掉（否则后面的迁移全跑不了）。
+     */
+    note: '把 DPAPI 退化时代留下的 raw: 弱编码记录重新加密成 enc:',
+    run(api) {
+      let fixed = 0;
+      let skipped = 0;
+      for (const rec of api.allRecords()) {
+        const secrets = SECRET_KEYS[rec.collection] || [];
+        if (!secrets.length) continue;
+
+        let raw = {};
+        try {
+          raw = JSON.parse((rec.raw && rec.raw.data) || '{}');
+        } catch (e) {
+          continue; // 坏数据不碰，交给上层处理
+        }
+
+        /* 这条有没有 raw: 前缀的密钥字段 */
+        const hasRaw = rawSecretPaths(raw, secrets).length > 0;
+        if (!hasRaw) continue;
+
+        /* hydrate 出来的 data 里这些字段是明文，serialize 会重新加密成 enc: */
+        try {
+          api.write(rec);
+          fixed += 1;
+        } catch (e) {
+          if (e && e.code === 'ENCRYPT_UNAVAILABLE') {
+            /* DPAPI 不可用：跳过这条，不是失败 */
+            skipped += 1;
+            continue;
+          }
+          throw e;
+        }
+      }
+      if (fixed) console.log('[迁移 v12] 重新加密了 ' + fixed + ' 条 raw: 弱编码记录');
+      if (skipped) console.log('[迁移 v12] DPAPI 不可用，跳过 ' + skipped + ' 条（下次能加密时会继续处理）');
+    }
   }
 ];
+
+/**
+ * 找出这条记录里「磁盘上是 raw: 弱编码」的密钥字段路径（v1.3.8，v12 迁移用）。
+ *
+ * 和 plainSecretPaths 是同一套遍历，只是判据反过来：那边找「没有前缀」（明文），
+ * 这边找「raw: 前缀」——DPAPI 退化时代留下的弱编码，base64 可直解。
+ *
+ * 复用同一个 asSecretArray，所以字符串形态的 accounts/variables 也能扫到。
+ *
+ * @param {object} raw 磁盘上 data 列的 JSON 解析结果
+ * @param {string[]} secretPaths SECRET_KEYS[collection]
+ * @returns {string[]}
+ */
+function rawSecretPaths(raw, secretPaths) {
+  const out = [];
+  if (!raw || typeof raw !== 'object') return out;
+  const isRaw = (v) => typeof v === 'string' && v.startsWith('raw:');
+  for (const p of secretPaths) {
+    const arrMatch = /^(\w+)\[\]\.(\w+)$/.exec(p);
+    if (arrMatch) {
+      const key = arrMatch[1];
+      const arr = asSecretArray(raw[key]);
+      if (arr === null) {
+        const whole = raw[key];
+        if (isRaw(whole)) out.push(p + '#-1');
+        continue;
+      }
+      arr.forEach((item, i) => {
+        if (item && typeof item === 'object' && isRaw(item[arrMatch[2]])) out.push(p + '#' + i);
+      });
+      continue;
+    }
+    if (isRaw(raw[p])) out.push(p);
+  }
+  return out;
+}
 
 /**
  * 找出这条记录里「磁盘上是明文」的密码字段路径。
@@ -689,5 +776,6 @@ module.exports = {
   CODEGEN_OUTPUTS_DDL,
   CONFIG_OUTPUTS_DDL,
   plainSecretPaths,
+  rawSecretPaths,
   isPlainSecretValue
 };

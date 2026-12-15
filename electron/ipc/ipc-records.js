@@ -16,6 +16,8 @@ const { buildTemplate, templateFileName } = require('../../shared/importTemplate
  * 默认路径**保持回完整数据**（界面要拿明文做「复制密码」「编辑账号」这些事，遮掉就废功能了）。
  */
 const { maskEverything, maskByName, maskText } = require('../../shared/redact');
+/* v1.3.8：两个导出脱敏函数下沉到 shared/exportMask.js（store.exportAll 也用同一份） */
+const { maskExportPayload, maskTextByNamePairs } = require('../../shared/exportMask');
 
 /* ------------------------------------------------------------------ *
  * P2-5：这条 IPC 边界的信任模型（写清楚，别让下一个人误以为有安全边界）
@@ -457,119 +459,7 @@ function register(deps) {
     return fail('BAD_TARGET', '未知的清除目标：' + (what || '(空)'), { target: what });
   }));
 
-  /**
-   * 文本里的「名 = 值 / 名: 值」按名打码（P2-6 的第二层）。
-   *
-   * 为什么需要它：`maskText` 只认「值的形状」（11 位手机号 / eyJ / sk- …），
-   * 认不出 `X-Api-Key: abc123` 和 `password='SqlSecret'` 这种「键名 + 短值」——
-   * 而这两样恰是接口 Headers 和 SQL 里最常见的写法。
-   *
-   * **不新写一份词表**：把命中的名字塞进 `{name, value}` 形状交给 `maskByName`
-   * （它认识这个形状，词表也在 redact.js 里那唯一一份），看它是否把 value 打成了 `***`。
-   * 于是「哪些键名算密钥」这个口径始终只有 redact.js 一处 —— 它哪天扩词表，这里自动跟上。
-   *
-   * @param {string} text 自由文本（headers / sql / 变量说明…）
-   * @returns {string} 打码后的文本（认不出键名的部分原样不动）
-   */
-  function maskTextByNamePairs(text) {
-    if (typeof text !== 'string' || !text) return text;
-    const MASK = '***';
-    /** 试一次「这个名字算不算密钥」：走 maskByName 的 header 形状，不自己维护词表 */
-    const isSecretKey = (name) => {
-      try {
-        const probe = maskByName({ name: String(name), value: 'x' });
-        return !!(probe && probe.value && probe.value.value === MASK);
-      } catch (e) {
-        return false;
-      }
-    };
-    return text
-      .split('\n')
-      .map((line) => {
-        /*
-         * 两种写法各一条：
-         *   · 头写法   `X-Api-Key: abc123`（冒号，允许前后空格）
-         *   · 赋值写法 `password='SqlSecret'` / `token=abc`（等号，值可能带引号）
-         * 只替换「值」那一段，键名原样留着（它是选择器，不是秘密；而且留着才看得出
-         * 「这里原来有个 X-Api-Key」）。
-         */
-        const head = /^(\s*)([A-Za-z][\w-]*)(\s*:\s*)(\S.*)$/.exec(line);
-        if (head && isSecretKey(head[2])) return head[1] + head[2] + head[3] + MASK;
-        const eq = /^([\s\S]*?)([A-Za-z][\w-]*)(\s*=\s*)(['"]?)([^\s'"]*)(['"]?)([\s\S]*)$/.exec(line);
-        if (eq && isSecretKey(eq[2]) && eq[5]) {
-          return eq[1] + eq[2] + eq[3] + eq[4] + MASK + eq[6] + eq[7];
-        }
-        return line;
-      })
-      .join('\n');
-  }
-
-  /**
-   * 普通导出（!includeSecrets）的**内容脱敏**（P2-6）。
-   *
-   * 原来这条路只清 `SECRET_KEYS`（sites 的 accounts[].password / variables[].value），
-   * 而 `apis.headers` / `apis.body` / `apis.params` / `apis.respExample` / `sqls.sql` 这些
-   * 自由文本字段**始终明文** —— 它们恰恰是 `Authorization: Basic xxx`、`{"token":"abc"}`、
-   * `password='TopSecret'` 最常出现的地方。
-   *
-   * 为什么要脱敏而不是整字段清空：
-   *   清空等于把导出的可读性毁掉（接口的 Headers 全没了，导出去没法看）。
-   *   这里要的是「密钥被替换成 ***，其余内容原样」—— 所以走 `maskByName`（按名打码：
-   *   `{"token":"abc"}` → `{"token":"***"}`，headers 条目的 `{name,value}` 形状也认）
-   *   + 这些字段本身是**文本**（不是结构化 JSON），再叠一层按名打码就够。
-   *
-   * ⚠️ 范围明确（P2-6 的两半）：
-   *   · 本批次做的是**这里**（数据出口，写文件之前那一步）：按 `EXPORT_MASK_FIELDS`
-   *     这些声明来脱敏；
-   *   · `electron/store.js` 的 `exportAll` 同款改造**不在本批次范围**（那文件归
-   *     另一个批次改 P0-1 + P2-7），所以走 store 内部的调用方（测试 / 别的域）拿到的
-   *     payload 仍然是原样 —— 需要 lead 收口（见 docs/脱敏收敛建议.md 的「收口清单」）。
-   *
-   * @param {{records?: Array<{collection?: string, data?: {[k: string]: any}}>}} payload store.exportAll 的返回值
-   * @returns {{payload:object, masked:number}} masked = 被脱敏的字段数
-   */
-  function maskExportPayload(payload) {
-    let masked = 0;
-    if (!payload || !Array.isArray(payload.records)) return { payload, masked };
-    for (const rec of payload.records) {
-      if (!rec || typeof rec !== 'object') continue;
-      const fields = EXPORT_MASK_FIELDS[rec.collection] || [];
-      if (!fields.length || !rec.data || typeof rec.data !== 'object') continue;
-      for (const key of fields) {
-        const v = rec.data[key];
-        if (typeof v !== 'string' || !v) continue;
-        /*
-         * 三个入口各管一件事（口径和 shareForModel.forRecord 一致）：
-         *   ① maskText —— 正文里的手机号 / 邮箱 / 身份证 / JWT / sk- / Bearer、URL 主机名；
-         *   ② maskByName —— 结构化文本里的按名打码：`{"token":"abc"}` → `{"token":"***"}`。
-         *      这层要先把文本 `JSON.parse` 成结构才认得出（文本解析不了就跳过）；
-         *   ③ maskTextByNamePairs —— 非 JSON 的「键名 + 短值」：`X-Api-Key: abc123`、
-         *      `password='xxx'`、`token=abc`（Headers 与 SQL 里最常见的那两种写法）。
-         *      maskText 只认值形状、maskByName 只认 JSON 结构，这一类两边都漏。
-         */
-        let out = v;
-        try {
-          const t = maskText(out);
-          if (t && typeof t.value === 'string') out = t.value;
-        } catch (e) {
-          /* 脱敏器不可用：保持原文（下面按名那一层也已经尽力） */
-        }
-        try {
-          const parsed = JSON.parse(out);
-          const byName = maskByName(parsed);
-          if (byName && byName.value !== undefined) out = JSON.stringify(byName.value);
-        } catch (e) {
-          /* 不是 JSON 文本（headers / body 大多数不是）→ 走下面那层键名对 */
-        }
-        out = maskTextByNamePairs(out);
-        if (out !== v) {
-          rec.data[key] = out;
-          masked += 1;
-        }
-      }
-    }
-    return { payload, masked };
-  }
+  
 
   handle('data:export', async (e, { includeSecrets, collection, ids } = {}) => {
     const stamp = new Date().toISOString().slice(0, 10);
@@ -588,7 +478,12 @@ function register(deps) {
      * `includeSecrets=true` 是用户明确要的「整库含明文」备份，**不动**（那是备份语义，
      * 动了就等于备份恢复不回去）—— 但要在回执里如实带上它带着明文这件事。
      */
-    const maskedCount = includeSecrets ? 0 : maskExportPayload(raw).masked;
+    /*
+     * v1.3.8：store.exportAll 现在自己做内容脱敏（P2-6 的另一半补齐），
+     * 这里**不再重复调 maskExportPayload** —— 再调一次 masked 会是 0（已打码，幂等），
+     * 回执里的 maskedFields 就丢了真实计数。直接读 store 给的数。
+     */
+    const maskedCount = includeSecrets ? 0 : (raw.maskedFields || 0);
     fs.writeFileSync(result.filePath, JSON.stringify(raw, null, 2), 'utf8');
     return {
       ok: true,

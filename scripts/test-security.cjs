@@ -1099,7 +1099,28 @@ try {
 } catch (e) {
   console.warn('临时目录没删干净（不影响结果）');
 }
-  const failed = results.filter((r) => !r.ok);
+  /*
+ * v1.3.8：SettingsPage 的 doRestore 要接住 NEED_CONFIRM（P3-4 二次确认）。
+ *
+ * 后端对「备份目录外的 .db」会回 NEED_CONFIRM 而不动库。
+ * 界面原来只 toast「恢复失败」，用户以为坏了。现在弹确认并以 confirm:true 重调。
+ */
+{
+  const settingsSrc = fs.readFileSync(path.join(__dirname, "..", "src", "pages", "SettingsPage.tsx"), "utf8");
+  check(
+    "SettingsPage 的 doRestore 接住 NEED_CONFIRM 并带 confirm 重调",
+    /res\.needConfirm/.test(settingsSrc) && /doRestore\(file, true\)/.test(settingsSrc),
+    "no NEED_CONFIRM branch"
+  );
+  const preloadSrc = fs.readFileSync(path.join(__dirname, "..", "electron", "preload.js"), "utf8");
+  check(
+    "preload 的 restoreBackup 能传 confirm",
+    /restoreBackup:\s*\(file,\s*confirm\)/.test(preloadSrc),
+    "no confirm param"
+  );
+}
+
+const failed = results.filter((r) => !r.ok);
   console.log('\n===== 后端安全测试（第 2 波） =====');
   for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
   console.log(`\n${results.length - failed.length}/${results.length} passed`);

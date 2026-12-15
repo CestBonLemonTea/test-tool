@@ -115,7 +115,23 @@ function userVersionOf(SQLmod, file) {
 
   // --- 2. 真实迁移（v2~v6）之外，再注入一条「把 account 改名 username」的迁移 ---
   const migrations = require(path.join(proj, 'electron', 'migrations'));
-  const REAL_VERSION = migrations.SCHEMA_VERSION;
+  /*
+ * v1.3.8：v12 迁移把 DPAPI 退化时代的 `raw:` 弱编码重新加密成 `enc:`。
+ *
+ * 这几条钉住「迁移链里确实有它 + 它能认出 raw:」两件事。
+ */
+{
+  const v12 = migrations.MIGRATIONS.find((m) => m.to === 12);
+  check('迁移链里有 v12（raw: 重加密）', !!v12, typeof v12);
+  check('v12 的 note 说清它干什么', !!v12 && /raw:/.test(String(v12.note || '')), v12 && v12.note);
+  check('迁移里有 rawSecretPaths 导出（v12 用它识别 raw: 记录）', typeof migrations.rawSecretPaths === 'function', typeof migrations.rawSecretPaths);
+  const rawPaths = migrations.rawSecretPaths({ variables: JSON.stringify([{ key: 'K', value: 'raw:YWJj' }]) }, ['variables[].value']);
+  check('rawSecretPaths 能认出字符串形态里的 raw:', rawPaths.length === 1, rawPaths);
+  const plainPaths = migrations.rawSecretPaths({ variables: JSON.stringify([{ key: 'K', value: 'enc:YWJj' }]) }, ['variables[].value']);
+  check('rawSecretPaths 不把 enc: 当成 raw:', plainPaths.length === 0, plainPaths);
+}
+
+const REAL_VERSION = migrations.SCHEMA_VERSION;
   check('真实迁移里有 v2（环境回填）', migrations.MIGRATIONS.some((m) => m.to === 2), migrations.MIGRATIONS.map((m) => m.to));
   check('真实迁移里有 v6（回收站字段）', migrations.MIGRATIONS.some((m) => m.to === 6), migrations.MIGRATIONS.map((m) => m.to));
   check('真实迁移里有 v7（回扫明文密码）', migrations.MIGRATIONS.some((m) => m.to === 7), migrations.MIGRATIONS.map((m) => m.to));

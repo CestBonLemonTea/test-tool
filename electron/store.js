@@ -17,6 +17,8 @@ let driverName = 'sqljs';
 let closed = false;
 const { encrypt, decrypt, decryptResult } = require('./security');
 const { COLLECTION_MAP, SECRET_KEYS, OPTION_SETS } = require('../shared/collections');
+/* v1.3.8：exportAll 的内容脱敏与 data:export 共用一份实现（P2-6 的另一半） */
+const { maskExportPayload } = require('../shared/exportMask');
 /**
  * 接口的「天然身份」只有一份实现（shared/apiIdentity.js）。
  *
@@ -3888,7 +3890,34 @@ function exportAll(includeSecrets, collection, ids) {
     };
   });
 
-  const payload = { version: 2, exportedAt: new Date().toISOString(), includeSecrets: !!includeSecrets, records };
+  /*
+   * v1.3.8：普通导出（`!includeSecrets`）补上**内容脱敏**（P2-6 的另一半）。
+   *
+   * 原来这里只清 `SECRET_KEYS`（结构化密钥字段），而 `apis.headers/body/params/`
+   * `respExample`、`sqls.sql` 这些自由文本字段**始终明文** —— 它们恰恰是
+   * `Authorization: Basic xxx`、`{"token":"abc"}`、`password='TopSecret'` 最常出现的地方。
+   *
+   * 与 `data:export` 那条出口共用 `shared/exportMask.js` 同一份实现，避免两处口径漂移。
+   * `includeSecrets=true`（整库含明文备份）**不动** —— 那是备份语义，动了就恢复不回去。
+   */
+  let maskedFields = 0;
+  if (!includeSecrets) {
+    try {
+      maskedFields = maskExportPayload({ records }).masked;
+    } catch (e) {
+      /* 脱敏器不可用不该让整次导出失败：日志留痕，走下面原样返回 */
+      console.error('[store] exportAll 内容脱敏失败（已按原样导出）：' + ((e && e.message) || e));
+    }
+  }
+
+  const payload = {
+    version: 2,
+    exportedAt: new Date().toISOString(),
+    includeSecrets: !!includeSecrets,
+    /* v1.3.8：这次有几个自由文本字段被按内容脱敏（0 = 没命中 / 含密钥导出） */
+    maskedFields,
+    records
+  };
   // 整库导出才带关联和选项配置：按集合导出时带这些没意义，导回去还会串
   if (!collection) {
     payload.options = getOptions();
