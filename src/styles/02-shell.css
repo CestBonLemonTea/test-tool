@@ -489,13 +489,24 @@
 
 .pg-head-main {
   display: flex;
-  /* 行内横排而不是「标题一行、描述一行」：72px 里只有一行文字的高度，
-     描述竖排会把它自己挤出条外。描述本来就自带省略号，横排更耐窄窗口。 */
-  flex-direction: row;
-  align-items: baseline;
-  justify-content: flex-start;
+  /*
+   * v1.3.10：改成两行（标题 / 描述上下堆叠），和其他 tab 的 `.page-head` 一致。
+   *
+   * 原来是 `flex-direction: row` + `align-items: baseline` —— 标题和描述横排挤在一起
+   * （「网站管理  2 条  站点地址与账号，点开就能用」），而 .page-head 那边是块级堆叠。
+   * 用户从「网站管理」点到「测试用例」时页头形态不一样，观感上就是两套。
+   *
+   * 高度够：标题 22px 行高 + 1px 间距 + 描述 16px 行高 ≈ 39px，
+   * 在 72px 渐变带里垂直居中（.pg-head-row 是 align-items:center）——
+   * 和 .page-head 那套数值本来就一模一样（见 .page-desc 的注释）。
+   *
+   * 注意 .pg-title 自己仍是 flex row（标题 + 计数「N 条」横排），不受这行影响。
+   */
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
   min-width: 0;
-  gap: 8px;
+  gap: 1px;   /* = .page-desc 的 margin-top: 1px，两套页头「标题→描述」距离一致 */
 }
 
 .pg-title {

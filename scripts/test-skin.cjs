@@ -331,6 +331,31 @@ check('折叠档单独一条规则（.pg--folded .pg-head 用 36px）', /var\(--
   check('普通页页头也按 --pg-strip-h 定高（不再是 44px 那套）', /min-height:\s*var\(--pg-strip-h\)/.test(normal), normal);
   check('普通页页头同一条主色渐变（和 .pg-head 一样）', /linear-gradient\(90deg,\s*var\(--primary-soft\)\s+0%,\s*transparent\s+62%\)/.test(normal), normal);
   check('普通页页头同一条浅主色下边线', /border-bottom:\s*1px\s+solid\s+var\(--primary-line-soft\)/.test(normal), normal);
+
+/*
+ * v1.3.10：第四件一致性 —— 标题 / 描述的排版结构。
+ *
+ * 用户反馈：资产页（PageShell 的 .pg-head-main）标题和描述挤在同一行，
+ * 而其他 tab（.page-head）是上下两行 —— 两边点着看像两套页头。
+ *
+ * 根因是 .pg-head-main 原来是 flex-direction: row + align-items: baseline。
+ * 现在改成 column + flex-start，并且 gap 从 8px 收到 1px（= .page-desc 的 margin-top: 1px），
+ * 这样两套页头「标题→描述」的垂直距离都是 1px。
+ */
+{
+  const shellMain = ruleBody('.pg-head-main') || '';
+  check(
+    '资产页页头也两行（.pg-head-main 是 column，不是横排）',
+    /flex-direction:\s*column/.test(shellMain),
+    shellMain.slice(0, 90)
+  );
+  check(
+    '两套页头「标题→描述」间距一致（.pg-head-main gap = .page-desc margin-top = 1px）',
+    /gap:\s*1px/.test(shellMain) && /\.page-desc[^{]*\{[^}]*margin-top:\s*1px/.test(cssCode),
+    shellMain.slice(0, 90)
+  );
+}
+
   check('不许再写回旧的 --pg-head-h（否则两套页头又差 28px）', !/min-height:\s*var\(--pg-head-h\)/.test(normal), normal);
 }
 check('折叠后工具行隐藏', /display:\s*none/.test(ruleBody('.pg--folded .pg-bar') || ''), 'bar not hidden');
