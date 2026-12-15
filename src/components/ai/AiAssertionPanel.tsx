@@ -8,6 +8,8 @@ import { fmtTime } from '../../utils';
 import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import { createSlot } from '../../features/handoff/createSlot';
+import { setFlowHandoff } from '../../features/flows/handoff';
+import type { OnNavigate } from '../../route';
 import type { ApiBricksStep } from '../api-bricks/apiBrickHelpers';
 import {
   BRICK_PHASE_LABEL,
@@ -112,6 +114,13 @@ export type AiAssertionPanelProps = {
   recordId: string;
   /** 记录标题：只用于回执与来源标记，不参与判断 */
   recordTitle: string;
+  /**
+   * v1.3.11：跳转能力（传送门用）。
+   *
+   * 可选 —— 不传时传送门按钮不出现（而不是点了没反应）。
+   * RecordDetail 那边本来就有 onNavigate，直接传进来。
+   */
+  onNavigate?: OnNavigate;
 };
 
 /** 三档置信度的图标：实心 / 空心 / 问号，形状不同 —— 不许只靠颜色深浅分档 */
@@ -121,7 +130,7 @@ function ConfidenceIcon({ level }: { level: 'high' | 'mid' | 'low' }) {
   return <QuestionCircleOutlined />;
 }
 
-export default function AiAssertionPanel({ collection, recordId, recordTitle }: AiAssertionPanelProps) {
+export default function AiAssertionPanel({ collection, recordId, recordTitle, onNavigate }: AiAssertionPanelProps) {
   /**
    * 能不能调：'unknown' 是「还没读到」，这时候什么都不渲染。
    * 先画一个按钮再让它消失，会出现「点了没反应」那一下。
@@ -260,7 +269,30 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle }: 
     toast(joinReceiptText({ count: built.steps.length, skipped: built.skipped.length, replaced }), built.skipped.length ? 'warning' : 'success');
   };
 
-  const errText = result && !result.ok ? errorTextOfAssert(result.code) : null;
+    /**
+   * v1.3.11：传送门 —— 跳到「代码生成 → 接口流程（积木）」。
+   *
+   * 只在勾了候选（sel.length > 0）时出现：没勾东西跳过去，积木页是空的。
+   *
+   * 跳转前要写两样东西：
+   *   ① setFlowHandoff({ kind: 'api' }) —— 让代码生成页落到「接口流程（积木）」视图
+   *      （不写的话它默认停在「接口测试类骨架」）；
+   *   ② 断言步骤本身已经在 assertionBricksHandoff 槽里（点「加入积木」时写的）。
+   *
+   * 如果用户还没点过「加入积木」就直接点传送门：先替他 join 一次，
+   * 否则跳过去积木是空的 —— 那就不叫传送门了。
+   */
+  const goBricks = () => {
+    if (!onNavigate) {
+      toast('打不开代码生成页', 'warning');
+      return;
+    }
+    if (!receipt) join();
+    setFlowHandoff({ id: recordId, kind: 'api', name: recordTitle });
+    onNavigate({ type: 'tool', key: 'codegen' });
+  };
+
+const errText = result && !result.ok ? errorTextOfAssert(result.code) : null;
   const hits = hitsOf(meta);
   const warnings = warningsOf(meta);
 
@@ -281,6 +313,19 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle }: 
             ? '看这条记录的响应体给候选断言 · 勾了才进积木 · 只读，不改记录'
             : '看这条记录的响应体给候选断言 · 只读，不改记录'}
         </span>
+        {/*
+          * v1.3.11：传送门（方案 4）—— 和「加入积木」并排，只在勾了候选时出现。
+          *
+          * 为什么放头部而不是回执条里：用户选的就是这个位置（4 个原型里挑的），
+          * 而且它和「加入积木」是同一件事的两个动作（加完 → 去看），并排最顺。
+          *
+          * 为什么 gate 在 sel.length > 0：没勾东西跳过去，积木页是空的。
+          */}
+        {sel.length ? (
+          <Button size="small" onClick={goBricks}>
+            去积木页 →
+          </Button>
+        ) : null}
         {candidates.length ? (
           <Button className="ai-assert-join" type="primary" size="small" onClick={join}>
             {'加入积木（' + sel.length + ' 条）'}

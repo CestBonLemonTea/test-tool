@@ -1368,7 +1368,7 @@ export default function RecordDetail({
       return (
         <React.Fragment key={'assert-after-' + f.key}>
           {row}
-          <AiAssertionPanel collection="apis" recordId={recordId} recordTitle={record.title} />
+          <AiAssertionPanel collection="apis" recordId={recordId} recordTitle={record.title} onNavigate={onNavigate} />
         </React.Fragment>
       );
     }

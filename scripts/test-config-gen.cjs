@@ -675,6 +675,36 @@ check('不是 Java 源码时返回 null', parseJavaClass('hello world') === null
 }
 
 /* ---------- 汇总 ---------- */
+
+/* ============================================================
+ * v1.3.11：测试配置页的代码块换成 CodeBlock（高亮 + 行号）
+ *
+ * 原来两处预览是裸 <pre className="config-code mono"> —— 没高亮也没行号。
+ * ============================================================ */
+{
+  const pageSrc = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'ConfigPage.tsx'), 'utf8');
+  check(
+    '配置页引了 CodeBlock',
+    /import CodeBlock from '\.\.\/components\/CodeBlock'/.test(pageSrc),
+    'no CodeBlock import'
+  );
+  check(
+    'yaml 预览用 CodeBlock + lang=yaml',
+    /<CodeBlock[^>]*lang="yaml"/.test(pageSrc),
+    'yaml not CodeBlock'
+  );
+  check(
+    'xml 预览用 CodeBlock + lang=xml',
+    /<CodeBlock[^>]*lang="xml"/.test(pageSrc),
+    'xml not CodeBlock'
+  );
+  check(
+    '不再有裸 <pre className="config-code">',
+    !/<pre className="config-code/.test(pageSrc),
+    'still bare pre'
+  );
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log('===== 测试配置生成器测试 =====');
 for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

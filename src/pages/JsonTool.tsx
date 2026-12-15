@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
-import { Input, Button, Space, Alert, Tag } from 'antd';
+import { Button, Space, Alert, Tag } from 'antd';
 import { CopyOutlined, FormatPainterOutlined, CompressOutlined, CheckCircleOutlined, ClearOutlined } from '@ant-design/icons';
+import CodeEditor from '../components/CodeEditor';
 import api from '../api';
 import { toast } from '../msg';
 
@@ -80,13 +81,13 @@ export default function JsonTool() {
             输入
             <Tag style={{ marginLeft: 'auto', fontSize: 11 }}>{input.length} 字符</Tag>
           </div>
-          <Input.TextArea
-            className="code-area"
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            autoSize={{ minRows: 18, maxRows: 30 }}
-            placeholder='{"orderNo": "SO202610280001", "amount": 99.9}'
-          />
+        {/* v1.3.11：换成 CodeEditor —— 可编辑 + 高亮 + 行号 */}
+        <CodeEditor
+          value={input}
+          onChange={(v) => setInput(v)}
+          lang="json"
+          placeholder='{"orderNo": "SO202610280001", "amount": 99.9}'
+        />
         </div>
         <div className="tool-card">
           <div className="tool-card-title">
@@ -98,13 +99,12 @@ export default function JsonTool() {
               </Button>
             </span>
           </div>
-          <Input.TextArea
-            className="code-area"
-            value={output}
-            onChange={(e) => setOutput(e.target.value)}
-            autoSize={{ minRows: 18, maxRows: 30 }}
-            placeholder="结果会出现在这里"
-          />
+        <CodeEditor
+          value={output}
+          onChange={(v) => setOutput(v)}
+          lang="json"
+          placeholder="结果会出现在这里"
+        />
         </div>
       </div>
     </div>

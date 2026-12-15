@@ -248,6 +248,36 @@ check('DataTool 有模式切换', /mode === 'multi'/.test(dataSrc), 'no multi mo
 check('DataTool 有字段表格', /addField/.test(dataSrc), 'no addField');
 check('DataTool 导出多列 CSV', /activeFieldNames/.test(dataSrc), 'no fields export');
 
+
+/* ============================================================
+ * v1.3.11：JSON 工具的输入/输出换成 CodeEditor（高亮 + 行号 + 可编辑）
+ *
+ * 原来是 Input.TextArea —— 没高亮也没行号。
+ * ============================================================ */
+{
+  const jsonSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'JsonTool.tsx'), 'utf8');
+  check(
+    'JSON 工具引了 CodeEditor',
+    /import CodeEditor from '\.\.\/components\/CodeEditor'/.test(jsonSrc),
+    'no CodeEditor import'
+  );
+  check(
+    '输入/输出都是 CodeEditor（两处）',
+    (jsonSrc.match(/<CodeEditor/g) || []).length === 2,
+    'not 2 CodeEditor'
+  );
+  check(
+    '不再用 Input.TextArea',
+    !/<Input\.TextArea/.test(jsonSrc),
+    'still TextArea'
+  );
+  check(
+    'CodeEditor 带 lang=json',
+    /lang="json"/.test(jsonSrc),
+    'no lang=json'
+  );
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log('===== 补齐差异测试 =====');
 for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));

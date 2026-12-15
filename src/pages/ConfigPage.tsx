@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Checkbox, Input, Select, InputNumber, Switch, Tag, Tooltip, Empty, Space } from 'antd';
+import CodeBlock from '../components/CodeBlock';
 import { CopyOutlined, SaveOutlined, ReloadOutlined, ScanOutlined } from '@ant-design/icons';
 import PageHeader from '../components/PageHeader';
 import api from '../api';
@@ -504,7 +505,14 @@ export default function ConfigPage({ version }: { version?: string } = {}) {
                 ))}
               </div>
             ) : null}
-            <pre className="config-code mono">{yamlResult.code || '（先填「根地址」）'}</pre>
+            {/*
+  * v1.3.11：换成全站统一的 CodeBlock —— 带行号 + 语法高亮。
+  * 原来这里是裸 pre（config-code），没高亮也没行号，
+  * 而这个页面的产出是要照着改的配置（「第 12 行那个地址改一下」这类话会常说）。
+  *
+  * copyable={false}：上面已经有复制按钮了，不要叠两个。
+  */}
+              <CodeBlock code={yamlResult.code || '（先填「根地址」）'} lang="yaml" copyable={false} />
           </div>
 
           <div className="config-preview-block">
@@ -597,7 +605,7 @@ export default function ConfigPage({ version }: { version?: string } = {}) {
                 ))}
               </div>
             ) : null}
-            <pre className="config-code mono">{testngResult.code || '（先选几个测试类）'}</pre>
+            <CodeBlock code={testngResult.code || '（先选几个测试类）'} lang="xml" copyable={false} />
           </div>
         </div>
       </div>

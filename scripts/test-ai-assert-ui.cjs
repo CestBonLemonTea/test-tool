@@ -449,6 +449,49 @@ check('面板落在 ErrorBoundary 内（炸了只降级这一块）', (() => {
 /* ============================================================
  * 汇总
  * ============================================================ */
+
+/* ============================================================
+ * v1.3.11：断言建议的「传送门」（方案 4）
+ *
+ * 用户选定：放面板头部、和「加入积木」并排，且**计数器 > 0 才显示**。
+ * 点击 → 跳到「代码生成 → 接口流程（积木）」。
+ * ============================================================ */
+{
+  const panelSrc = fs.readFileSync(PANEL_SRC, 'utf8');
+  const detailSrc = fs.readFileSync(DETAIL_SRC, 'utf8');
+
+  check(
+    '面板有传送门处理器 goBricks',
+    /const goBricks = \(\) =>/.test(panelSrc),
+    'no goBricks'
+  );
+  check(
+    '传送门只在勾了候选时出现（sel.length > 0）',
+    /\{sel\.length \? \(/.test(panelSrc),
+    'no sel.length gate'
+  );
+  check(
+    '传送门写 flowHandoff（kind: api）让代码生成页落到积木视图',
+    /setFlowHandoff\(\{ id: recordId, kind: 'api'/.test(panelSrc),
+    'no setFlowHandoff'
+  );
+  check(
+    '传送门跳到代码生成页',
+    /onNavigate\(\{ type: 'tool', key: 'codegen' \}\)/.test(panelSrc),
+    'no onNavigate'
+  );
+  check(
+    'RecordDetail 把 onNavigate 传给了断言面板',
+    /<AiAssertionPanel[^>]*onNavigate=\{onNavigate\}/.test(detailSrc),
+    'onNavigate not passed'
+  );
+  check(
+    '没点过「加入积木」就点传送门时，先替用户 join 一次',
+    /if \(!receipt\) join\(\);/.test(panelSrc),
+    'no auto-join fallback'
+  );
+}
+
 const failed = results.filter((r) => !r.ok);
 console.log('===== 断言建议 · 界面纯逻辑 + 接线守卫 =====');
 for (const r of results) console.log((r.ok ? '  PASS  ' : '  FAIL  ') + r.name + (r.extra ? '  -> ' + r.extra : ''));
