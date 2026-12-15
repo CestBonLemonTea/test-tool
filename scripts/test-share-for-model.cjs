@@ -341,19 +341,82 @@ function makeSandbox(mutate) {
   check('降级 B：warnings 里点出脱敏模块', degB.warnings.some((w) => /脱敏模块/.test(w)), degB.warnings);
   check('降级 B：never 照样拦', SB.forRecord('sites', { sharePolicy: 'never' }).data === null);
 
-  // C. sharePolicy.js 导出被改坏 → 本地规则兜底（never 仍然拦）
+  // C. sharePolicy.js 导出被改坏 → **一律拦截**（v1.3.7 / P1-3 的新契约）
   const dirC = makeSandbox((d) => fs.writeFileSync(path.join(d, 'sharePolicy.js'), "'use strict';\nmodule.exports = {};\n", 'utf8'));
   const SC = require(path.join(dirC, 'shareForModel.js'));
 
   const c1 = SC.forRecord('sites', { sharePolicy: 'never', accounts: [{ password: 'p' }] });
   check('降级 C：策略模块导出不全时本地规则仍拦 never', c1.allowed === false && c1.blocked === true && c1.data === null, c1);
 
+  /*
+   * v1.3.7（审查报告 P1-3）：原来这条断言的是「普通记录照旧放行」——
+   * 那是 fail-open：策略模块不可用时，认不出策略的记录就当可外发。
+   * 现在改成 fail-closed：**任何记录**在策略模块不可用时都不许出去。
+   * 错拦的代价是「这个功能暂时用不了」，漏放的代价是「生产数据出去了」——判据不对称。
+   */
   const c2 = SC.forRecord('sites', { accounts: [{ password: 'p' }] });
-  check('降级 C：普通记录照旧脱敏放行（不受影响）', c2.allowed === true && c2.data.accounts[0].password === MASK, c2);
+  check(
+    '降级 C：策略模块不可用时普通记录也拦（P1-3：不再 fail-open）',
+    c2.allowed === false && c2.blocked === true && c2.data === null,
+    c2
+  );
   check('降级 C：warnings 里点出策略模块', c2.warnings.some((w) => /策略模块/.test(w)), c2.warnings);
+  check(
+    '降级 C：拦截时一个字节的 data 都不带出去（没有「顺手用一下」的缝）',
+    c2.data === null && JSON.stringify(c2).indexOf('p@ss') < 0 && JSON.stringify(c2).indexOf('"p"') < 0,
+    c2
+  );
 
   const c3 = SC.forDigest({ sharePolicy: 'never', name: '生产库' }, ['name']);
   check('降级 C：策略模块坏了 forDigest 仍拦 never', c3.blocked === true && deepEq(c3.data, {}), c3);
+
+  const c4 = SC.forDigest({ name: '压测报告', error: '超时' }, ['name']);
+  check('降级 C：forDigest 也 fail-closed（普通来源同样拦，data 空对象）', c4.blocked === true && deepEq(c4.data, {}), c4);
+}
+
+/* ============================================================
+ * 9b. v1.3.7：字符串形态的 accounts / variables（审查报告 P0-2 / P2-8）
+ * ============================================================
+ * 根因：sites.accounts / variables 在正常表单路径下是 **JSON 字符串**
+ * （`[{"account":"admin","password":"…"}]`），而 walkMask 只认 Array、
+ * walkByName 只认 plain object —— 于是一条 secretPath 都命中不了，整段明文外发给模型 / MCP。
+ * 这一组断言就是钉死「字符串形态也必须命中、密码必须被打码」。
+ */
+{
+  const varsStr = JSON.stringify([{ key: 'TOKEN', value: 'abc-123', secret: true }]);
+  const r = forRecord('sites', { variables: varsStr });
+
+  check('P0-2：字符串形态 variables 经 forRecord 后 hits 非空', r.hits.length > 0, r.hits);
+  check('P0-2：密码打码（data 里搜不到 abc-123）', JSON.stringify(r.data).indexOf('abc-123') < 0, r.data);
+  check('P0-2：命中的 path 具体到下标', hasPath(r.hits, 'variables[0].value'), r.hits);
+  check('P0-2：写回仍是 JSON 字符串（形状没变）', typeof r.data.variables === 'string' && r.data.variables.indexOf('***') > 0, r.data.variables);
+  check('P0-2：非密钥字段保留（key 还是 TOKEN）', JSON.parse(r.data.variables)[0].key === 'TOKEN', r.data.variables);
+  check('P0-2：入参一个字节都没改', varsStr.indexOf('abc-123') > 0, varsStr);
+
+  const accStr = JSON.stringify([{ account: 'admin', password: 'SuperSecret123!' }]);
+  const ra = forRecord('sites', { accounts: accStr });
+  check('P0-2：字符串形态 accounts 的密码被 forRecord 打码', ra.hits.length > 0 && JSON.stringify(ra.data).indexOf('SuperSecret123!') < 0, ra);
+  check('P0-2：accounts 命中的 path = accounts[0].password', hasPath(ra.hits, 'accounts[0].password'), ra.hits);
+
+  const twice = forRecord('sites', r.data);
+  check('P0-2：字符串形态幂等（第二次 hits 空、data 不变）', twice.hits.length === 0 && deepEq(twice.data, r.data), twice);
+
+  check('P0-2：非 JSON 字符串不当结构（原样保留）', forRecord('sites', { variables: 'oops' }).data.variables === 'oops', forRecord('sites', { variables: 'oops' }).data);
+
+  /* P2-8：forDigest 同受 P0-2 / P1-1 影响 */
+  const dg = forDigest({ variables: varsStr }, ['variables']);
+  check('P2-8：forDigest 的字符串形态 variables 也被打码', dg.hits.length > 0 && JSON.stringify(dg.data).indexOf('abc-123') < 0, dg);
+  const dgAuth = forDigest({ err: 'X-Api-Key: abc123' }, ['err']);
+  check('P2-8：forDigest 的样本里鉴权头被打码', dgAuth.data.err.indexOf('abc123') < 0 && dgAuth.hits.length > 0, dgAuth);
+
+  /* 降级路径（redact.js 坏了）也要盖住字符串形态 —— 兜底是同一套口径的备份实现 */
+  const dirS = makeSandbox((d) => fs.writeFileSync(path.join(d, 'redact.js'), "'use strict';\nmodule.exports = {};\n", 'utf8'));
+  const SS = require(path.join(dirS, 'shareForModel.js'));
+  const fbStr = SS.forRecord('sites', { variables: varsStr });
+  check('P0-2：redact 不可用时兜底也认字符串形态（value 打码）', fbStr.allowed === true && JSON.stringify(fbStr.data).indexOf('abc-123') < 0, fbStr);
+  check('P0-2：兜底路径 hits 也非空', fbStr.hits.length > 0, fbStr.hits);
+  const fbAuth = SS.forRecord('apis', { headers: 'X-Api-Key: abc123' });
+  check('P1-1：兜底路径也打鉴权头', JSON.stringify(fbAuth.data).indexOf('abc123') < 0, fbAuth);
 }
 
 /* ============================================================

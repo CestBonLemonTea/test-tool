@@ -249,6 +249,67 @@ async function main() {
   }
 
   /* ============================================================
+   * 2b. v1.3.7（审查报告 P1-4）：记录标题也是自由文本，必须一路脱敏
+   * ============================================================
+   * 原来只有 rec.data 走 forRecord，标题（records.title，记录外层字段）压根不在 data 里
+   * —— 于是「客户A-生产-172.16.3.4-登录」这种标题原样进了 prompt。
+   */
+  console.log('\n== 2b. 标题脱敏（P1-4） ==');
+  {
+    await configureCallable();
+    const SECRET_TITLE = '客户A-生产-172.16.3.4-登录 D:\\AI_Workspace\\客户A项目\\case.jmx';
+    records.set('r_title_1', sensitiveRecord({ sharePolicy: 'masked' }));
+    records.get('r_title_1'); // 只读一份，下面用 set 覆盖 title
+    const recWithTitle = Object.assign(records.get('r_title_1'), { title: SECRET_TITLE });
+    records.set('r_title_1', recWithTitle);
+    exchange(replyOk());
+
+    const r = await handlers['ai:explain'](null, { collection: 'runs', id: 'r_title_1' });
+    check('标题带敏感值也能正常返回', r.ok === true, r.code);
+    const promptT = calls.length ? promptTextOf(calls[0]) : '';
+    check('prompt 里有标题那一行（不是整行被吃掉）', /记录标题：/.test(promptT), promptT.slice(0, 200));
+    /*
+     * 判据只钉「真正该消失的东西」：
+     *   · 内网 IP（172.16.3.4）→ 打码；
+     *   · 工作区前缀（AI_Workspace）→ maskPath 折叠成 `…`。
+     * **不**断言「客户A项目 不在 prompt 里」：maskPath 的规则是「保留盘符 + 最后两段」，
+     * 标题里 `D:\AI_Workspace\客户A项目\case.jmx` 的父目录正是 客户A项目，按约定必须留。
+     * （SECRET_DIR 那条断言能过，是因为它在 conclusion 里排在更深的层级。）
+     */
+    check('标题里的内网地址没进 prompt（P1-4）', promptT.indexOf('172.16.3.4') < 0, promptT.slice(0, 300));
+    check('标题里的工作区前缀被折叠掉了（P1-4）', promptT.indexOf('AI_Workspace') < 0, promptT.slice(0, 300));
+    check('标题的脱敏痕迹是 ***（不是整段消失）', /\*\*\*/.test(promptT), 'no mask token in title');
+  }
+
+  /* ============================================================
+   * 2c. v1.3.7（审查报告 P1-5）：ai:test 的错误回显也要 scrub
+   * ============================================================
+   * explain / assertion / locator / cluster 四处都走 clip(scrub(text, apiKey))，
+   * 就 ai:test 那两处漏了 —— 服务端回显的 API key 会直接显示到界面上。
+   */
+  console.log('\n== 2c. ai:test 错误回显 scrub（P1-5） ==');
+  {
+    const API_KEY_T = 'sk-test-KEY-DO-NOT-LEAK-0001';
+    await handlers['ai:save'](null, { enabled: true, provider: 'openai', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat', apiKey: API_KEY_T });
+
+    /* ① HTTP 非 2xx：服务端把 Authorization 原样回显（代理页最常干的事） */
+    exchange(async () => ({ ok: false, status: 401, text: async () => 'unauthorized: Authorization: Bearer ' + API_KEY_T }));
+    const denied = await handlers['ai:test']();
+    check('HTTP 401 → code=http-401', denied.ok === false && denied.code === 'http-401', denied);
+    check('ai:test 的 HTTP 错误回显里搜不到密钥（P1-5）', JSON.stringify(denied).indexOf(API_KEY_T) < 0, denied.message);
+    check('ai:test 的错误里仍保留「被拒」这类关键信息（不是整段抹平）', /HTTP 401/.test(denied.message), denied.message);
+
+    /* ② 网络错误：错误消息里带上了密钥（把 key 拼进 URL 或代理页回显） */
+    exchange(async () => {
+      throw new Error('getaddrinfo ENOTFOUND ' + API_KEY_T + '.example.invalid');
+    });
+    const ne = await handlers['ai:test']();
+    check('网络错误 → code=network', ne.ok === false && ne.code === 'network', ne);
+    check('ai:test 的网络错误里搜不到密钥（P1-5）', JSON.stringify(ne).indexOf(API_KEY_T) < 0, ne.message);
+    check('ai:test 的网络错误仍说清「连不上」', /连不上/.test(ne.message), ne.message);
+  }
+
+  /* ============================================================
    * 3. never：一次 fetch 都不发，且返回体里没有原值
    * ============================================================ */
   console.log('\n== 3. 禁止外发的记录：一个字都不出去 ==');

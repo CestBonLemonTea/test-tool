@@ -283,8 +283,23 @@ const pageSrc4 = fs.readFileSync(path.join(__dirname, '..', 'src', 'components',
 check('前端有 searchableText 函数', /function searchableText/.test(pageSrc4), 'no searchableText');
 check('前端搜索用 searchableText', /searchableText\(r\.data/.test(pageSrc4), 'not used');
 check('前端不再直接 JSON.stringify(data)', !/JSON\.stringify\(r\.data \|\| \{\}\)/.test(pageSrc4), 'still stringify');
-check('searchableText 排除 password', /ik === 'password'/.test(pageSrc4), 'no password exclusion');
-check('searchableText 排除顶层 password', /k === 'password'/.test(pageSrc4), 'no top-level exclusion');
+/*
+ * P2-1（原两条断言失效，改写而不是删）：
+ *   旧断言锁的是「数组分支里 `ik === 'password'`」「顶层 `k === 'password'`」这两句硬编码比较，
+ *   而报告说病根正是「只跳过三个键、和 store.js 的 SECRET_KEYS 不同源」。
+ *   现在排除表改成从 shared/collections 的 SECRET_KEYS 派生，所以断言改成：
+ *     ① 数组叶子的排除键是 password（不再是 `ik === 'password'` 那句）；
+ *     ② 顶层排除集合含 password / secret / token 三个老键；
+ *     ③ 排除路径真的从 SECRET_KEYS 来（和主进程 searchableDataExpr 同一张表）。
+ */
+check('searchableText 数组叶子排除 password', /arraySkip\[m\[1\]\]\.add\(m\[2\]\)/.test(pageSrc4) && /\['password'\]/.test(pageSrc4), 'no array password exclusion');
+check('searchableText 顶层排除 password / secret / token', /new Set<string>\(\['password', 'secret', 'token'\]\)/.test(pageSrc4), 'no top-level exclusion');
+check(
+  'searchableText 排除表从 SECRET_KEYS 派生（与 store.js 同源）',
+  /import \{[^}]*SECRET_KEYS[^}]*\} from '\.\.\/\.\.\/shared\/collections'/.test(pageSrc4) &&
+    /SECRET_KEYS as any\)\[conf\.key\]/.test(pageSrc4),
+  'not derived from SECRET_KEYS'
+);
 
 /* ---------- 22. 后端搜索排除密码 ---------- */
 check('后端用 json_set 置空', /json_set\(data/.test(storeSrc4), 'no json_set');
@@ -320,7 +335,16 @@ check('多个且没默认 → 弹窗', /pickAccount\(accounts\)/.test(pageSrc5),
 
 /* ---------- 25. searchableText 必须处理 JSON 字符串（关键 bug）---------- */
 const pageSrc6 = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CollectionPage.tsx'), 'utf8');
-check('searchableText 处理 JSON 字符串', /typeof v === 'string' && v\.trim\(\)\.startsWith\('\['\)/.test(pageSrc6), 'no string parse');
+/*
+ * P2-1：形状识别从「只认 `[`」扩到「`[` 或 `{`」——
+ * siteFields 的 variables 还认 `{KEY: 值}` 这种字典形态（JSON 对象），
+ * 只认数组会让对象字符串绕过排除。断言跟着改，不删。
+ */
+check(
+  'searchableText 处理 JSON 字符串（数组 / 对象两种开头都认）',
+  /typeof v === 'string' && \/\^\[\[\{\]\/\.test\(v\.trim\(\)\)/.test(pageSrc6),
+  'no string parse'
+);
 check('searchableText 先 parse 再判断数组', /JSON\.parse\(v\)/.test(pageSrc6), 'no JSON.parse');
 
 // 纯函数验证：accounts 是字符串时也要排除密码
@@ -359,6 +383,103 @@ check('数组 accounts：能搜到账号名', hay2.includes('8888'), hay2);
 const dataWithTopPassword = { name: 'x', password: 'secret123', note: 'y' };
 const hay3 = searchableText(dataWithTopPassword).toLowerCase();
 check('顶层 password：搜不到', !hay3.includes('secret123'), hay3);
+
+/* ---------- 25.1 P2-1：variables[].value 与 SECRET_KEYS 同源排除 ---------- */
+{
+  const siteSecrets = (require('../shared/collections.js').SECRET_KEYS.sites || []).slice();
+  check('P2-1：SECRET_KEYS.sites 声明了 variables[].value', siteSecrets.indexOf('variables[].value') >= 0, siteSecrets);
+
+  const siteData = {
+    name: '生产站',
+    accounts: JSON.stringify([{ label: '管理员', account: '7777', password: 'apple', isDefault: true }]),
+    variables: JSON.stringify([
+      { key: 'TOKEN', value: 'SECRET-VAR-VALUE', secret: true },
+      { key: 'tenant', value: '1001' }
+    ])
+  };
+  const haySite = searchableText(siteData, siteSecrets).toLowerCase();
+  check('P2-1：变量值（密钥）进不了搜索索引', !haySite.includes('secret-var-value'), haySite);
+  /*
+   * variables[].value 在 SECRET_KEYS 里是一条路径 → **整个 value 列都排除**
+   * （前端按叶子排除，变量名还能按 key 搜；主进程 searchableDataExpr 对嵌套路径是
+   *  整段 variables 排除 —— 后端更宽，不会出现「前端搜得到、后端搜不到」的漏网值）。
+   */
+  check('P2-1：非密钥变量值同样不进索引（路径来自 SECRET_KEYS）', !haySite.includes('1001'), haySite);
+  check('P2-1：账号密码仍然排除', !haySite.includes('apple'), haySite);
+  check('P2-1：变量名照常能搜到（不把整个 variables 抹掉）', haySite.includes('token') && haySite.includes('tenant'), haySite);
+
+  // 数组形态的 variables 也走同一套规则（不能只处理字符串形态）
+  const arrSite = { name: 'S', variables: [{ key: 'TOKEN', value: 'ARRAY-SECRET', secret: true }] };
+  check('P2-1：数组形态 variables 的值同样排除', !searchableText(arrSite, siteSecrets).includes('ARRAY-SECRET'), searchableText(arrSite, siteSecrets));
+
+  // 不传 secretPaths 的老调用方：仍能兜住账号密码（accounts 叶子默认排除）
+  check('P2-1：不传 paths 时仍排除 accounts[].password', !searchableText(dataWithStringAccounts).includes('apple'), searchableText(dataWithStringAccounts));
+}
+
+/* ---------- 26. P2-2：复制路径统一 secret=true / recordToText 脱敏 ---------- */
+{
+  const cpSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'CollectionPage.tsx'), 'utf8');
+  const rdSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'RecordDetail.tsx'), 'utf8');
+  check(
+    'P2-2：列表页 cURL 复制走 secret=true（定时清空剪贴板）',
+    /copy\(buildCurl\(r,\s*envUrlOf\(r\)\),\s*true,/.test(cpSrc),
+    'list curl copy still secret=false'
+  );
+  check(
+    'P2-2：列表页整条复制走 secret=true',
+    /copy\(recordToText\(r,\s*conf,\s*linkMap\),\s*true,/.test(cpSrc),
+    'list recordToText copy still secret=false'
+  );
+  check(
+    'P2-2：详情页 cURL 复制走 secret=true（与 json / text 对齐）',
+    /copy\(buildCurl\(record,\s*envUrlOf\(record\)\),\s*true,/.test(rdSrc),
+    'detail curl copy still secret=false'
+  );
+  check(
+    'P2-2：详情页 JSON 复制提示写明 30 秒后自动清空',
+    /JSON 已复制，30 秒后自动清空/.test(rdSrc),
+    'json label missing'
+  );
+
+  // recordToText：账号密码 / 密钥变量 / secret 字段必须打码
+  const utilsSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'utils.ts'), 'utf8');
+  const uOut = esbuild.transformSync(
+    utilsSrc2.replace(/^import[^;]+;$/gm, '') + '\nmodule.exports = { recordToText };',
+    { loader: 'ts', format: 'cjs' }
+  );
+  const uMod = { exports: {} };
+  new Function('module', 'exports', 'require', uOut.code)(uMod, uMod.exports, require);
+  const recToText = uMod.exports.recordToText;
+
+  const confT = {
+    name: '网站管理',
+    titleField: 'name',
+    fields: [
+      { key: 'name', label: '名称', type: 'text' },
+      { key: 'accounts', label: '账号列表', type: 'accounts' },
+      { key: 'variables', label: '环境变量', type: 'envvars' },
+      { key: 'password', label: '密码', type: 'secret' }
+    ]
+  };
+  const recT = {
+    title: '站点A',
+    data: {
+      name: '站点A',
+      accounts: JSON.stringify([{ label: '管理员', account: 'admin', password: 'PASSWORD-PLAIN', isDefault: true }]),
+      variables: JSON.stringify([
+        { key: 'TOKEN', value: 'TOKEN-PLAIN', secret: true },
+        { key: 'host', value: 'https://x.com' }
+      ]),
+      password: 'TOP-PLAIN'
+    }
+  };
+  const plain = recToText(recT, confT, {});
+  check('P2-2：recordToText 不拼密码明文', !plain.includes('PASSWORD-PLAIN'), plain);
+  check('P2-2：recordToText 不拼变量密钥明文', !plain.includes('TOKEN-PLAIN'), plain);
+  check('P2-2：recordToText 不拼 secret 字段明文', !plain.includes('TOP-PLAIN'), plain);
+  check('P2-2：recordToText 非密钥变量照常可读', plain.includes('https://x.com'), plain);
+  check('P2-2：secret 字段值被替换成打码占位', /密码: ••••••/.test(plain), plain);
+}
 
 /* ---------- v0.73.4：账号编辑器里的自定义标签要进选项表 ---------- */
 /**

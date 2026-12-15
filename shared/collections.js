@@ -217,8 +217,9 @@ const COLLECTIONS = [
     fields: [
       { key: 'name', label: '名称', type: 'text', required: true, placeholder: '如：按订单号查退款流水' },
       { key: 'db', label: '库 / 环境', type: 'text', placeholder: '如：test_order' },
-      { key: 'sql', label: 'SQL', type: 'code', required: true, rows: 10, placeholder: 'select * from t_refund where order_no = {{orderNo}}' },
-      { key: 'vars', label: '变量说明', type: 'vars', placeholder: '在 SQL 里写 {{orderNo}}，这里填说明' },
+      // exportMask（P2-6）：SQL 里写死的密码 / 手机号（`password='TopSecret'`）不该原样导出
+      { key: 'sql', label: 'SQL', type: 'code', required: true, rows: 10, exportMask: true, placeholder: 'select * from t_refund where order_no = {{orderNo}}' },
+      { key: 'vars', label: '变量说明', type: 'vars', exportMask: true, placeholder: '在 SQL 里写 {{orderNo}}，这里填说明' },
       { key: 'note', label: '备注', type: 'textarea', placeholder: '索引、坑点…' },
       {
         key: 'sharePolicy',
@@ -471,13 +472,15 @@ const COLLECTIONS = [
       // 每个 formHidden 都写明原因（formHiddenReason）：没有原因的 formHidden 会被
       // scripts/test-module-field.cjs 的「详情/表单一致性」检查拦下来 —— 用户报的 bug 正是这个
       { key: 'summary', label: '接口描述', type: 'textarea', formHidden: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
-      { key: 'params', label: '参数摘要', type: 'code', rows: 4, formHidden: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
+      // exportMask：同步镜像里也可能带示例值（token / 手机号），普通导出时按内容脱敏（P2-6）
+      { key: 'params', label: '参数摘要', type: 'code', rows: 4, formHidden: true, exportMask: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
       // 参数的结构化快照：只给「变更 diff」用，界面上不出现
       { key: 'paramSpec', label: '参数快照', type: 'code', formHidden: true, hideInDetail: true },
-      { key: 'paramTable', label: '参数', type: 'code', formHidden: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
+      { key: 'paramTable', label: '参数', type: 'code', formHidden: true, exportMask: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
       { key: 'reqSchema', label: '请求 Schema', type: 'code', rows: 8, formHidden: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
       { key: 'respSchema', label: '响应 Schema', type: 'code', rows: 8, formHidden: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
-      { key: 'respExample', label: '响应示例', type: 'code', rows: 8, formHidden: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
+      // exportMask：响应示例里经常是**真实**回包（带 token / 手机号），普通导出时按内容脱敏
+      { key: 'respExample', label: '响应示例', type: 'code', rows: 8, formHidden: true, exportMask: true, formHiddenReason: '同步镜像：Apifox 自动写入，表单里不给改' },
       { key: 'completeness', label: '完整度', type: 'select', options: COMPLETENESS_OPTIONS, formHidden: true, formHiddenReason: '按导入内容自动判定，表单里不给改' },
       { key: 'source', label: '来源', type: 'select', options: SOURCE_OPTIONS, default: 'manual', formHidden: true, formHiddenReason: '导入 / 同步时自动标记，表单里不给改' },
       { key: 'syncedAt', label: '同步于', type: 'datetime', formHidden: true, formHiddenReason: '同步时自动记录时间，表单里不给改' },
@@ -485,8 +488,10 @@ const COLLECTIONS = [
       { key: 'lastChange', label: '上次同步变更', type: 'change', formHidden: true, hideEmpty: true, formHiddenReason: '同步时自动生成的 diff，表单里不给改' },
       // ---- 以下是你自己的，同步永不覆盖 ----
       { key: 'myNote', label: '我的备注', type: 'textarea', placeholder: '能不能测、坑在哪、要哪个账号 —— 这些 Apifox 里没有' },
-      { key: 'headers', label: 'Headers', type: 'code', rows: 5, placeholder: 'Content-Type: application/json\nAuthorization: Bearer {{token}}' },
-      { key: 'body', label: 'Body', type: 'code', rows: 8, placeholder: '{"orderNo": "{{orderNo}}"}' },
+      // exportMask（P2-6）：Headers 就是 `Authorization: Basic xxx` / `Cookie:` 的家，普通导出要脱敏
+      { key: 'headers', label: 'Headers', type: 'code', rows: 5, exportMask: true, placeholder: 'Content-Type: application/json\nAuthorization: Bearer {{token}}' },
+      // exportMask（P2-6）：Body 里常见 `{"token":"abc"}` / 表单里的 `password=`
+      { key: 'body', label: 'Body', type: 'code', rows: 8, exportMask: true, placeholder: '{"orderNo": "{{orderNo}}"}' },
       // body 的媒体类型（和 Apifox 的 Body 页签一致）
       { key: 'bodyType', label: 'Body 类型', type: 'select', options: BODY_TYPE_OPTIONS, formHidden: true, formHiddenReason: '导入 / 同步时自动判定，表单里不给改' },
       { key: 'note', label: '其他备注', type: 'textarea', placeholder: '前置条件、返回字段…' },
@@ -758,10 +763,56 @@ const SECRET_KEYS = COLLECTIONS.reduce((acc, c) => {
   return acc;
 }, {});
 
+/* ============================================================
+ * P2-6：普通导出（includeSecrets=false）还要脱敏的**自由文本字段**
+ * ============================================================
+ * 为什么单独一张表，而不是塞进 SECRET_KEYS：
+ *   SECRET_KEYS 是「加密 + 清空」的名单 —— store 的 serialize/deserialize 按它跑
+ *   DPAPI 加解密、exportAll(false) 按它**整字段清空**。往里面加 headers / body / sql，
+ *   等于把这些字段改成加密存储 + 导出时整段抹掉：
+ *     · 加密存储没必要（它们本来就是给人看的明文，只是里面**可能夹着**密钥）；
+ *     · 整段抹掉更不能接受（接口的 Headers 全没了，导出去没法看）。
+ *
+ * 所以这张表的口径是「**导出时按内容脱敏**」而不是「整字段清空」：
+ *   exportAll(false) 时对这些字段跑 maskText / maskByName（见 P2-6 建议），
+ *   密钥被替换成 ***，其余内容（Content-Type、URL、SQL 结构）原样保留。
+ *
+ * 目前放的是「**看起来是结构化文本、实际可能夹着凭证**」的两类字段：
+ *   · apis.headers —— 就是 `Authorization: Basic xxx` / `Cookie:` 的家；
+ *   · apis.body    —— JSON 里常见 `{"token":"abc"}`、表单里的 `password=`;
+ *   · apis.params / paramTable / respExample —— 同样可能带示例 token；
+ *   · sqls.sql     —— SQL 里写死的密码（`password='TopSecret'`）也算；
+ *   · sqls.vars    —— 变量说明里粘过真实密钥的情况不少。
+ *
+ * ⚠️ 这张表只是**声明**（数据）。真正执行脱敏的地方是 electron/store.js 的 exportAll
+ * ——那一侧不在本批次范围（另一个批次在改 P0-1 + P2-7，同一个文件不同区域），
+ * 所以这里只把「要脱哪几个字段」这个事实源先立起来，等 store.js 那边接上
+ * （见 docs/脱敏收敛建议.md，以及 P2-6 的收口说明）。
+ * ============================================================ */
+const EXPORT_MASK_FIELDS = COLLECTIONS.reduce((acc, c) => {
+  const keys = (c.fields || [])
+    .filter((f) => f && f.exportMask === true)
+    .map((f) => f.key);
+  if (keys.length) acc[c.key] = keys;
+  return acc;
+}, {});
+
+/* ============================================================
+ * 字段级声明：哪些自由文本字段在「普通导出」时要做内容脱敏
+ * ============================================================
+ * 用法（写字段上）：`exportMask: true` —— 只说「这个字段别原样导出去」，
+ * 不改它的类型、不改存储形态、不影响表单和详情。
+ *
+ * 为什么不复用 `type:'code'` 自动推：code 也包括 respSchema / paramSpec 这类
+ * **纯结构**字段（里面只有字段名和类型，没有值），脱它只会白跑正则；
+ * 「哪个字段可能夹着值」是这个集合的知识，写死在这里比在 store.js 里写 if 更清楚。
+ * ============================================================ */
+
 module.exports = {
   COLLECTIONS,
   COLLECTION_MAP,
   SECRET_KEYS,
+  EXPORT_MASK_FIELDS,
   TOOLS,
   ENV_OPTIONS,
   ROLE_OPTIONS,

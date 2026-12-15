@@ -602,6 +602,18 @@ const MIGRATIONS = [
  *   'password'            顶层字段
  *   'accounts[].password' 数组元素里的字段
  *
+ * P0-1：数组元素字段还可能是 **JSON 字符串形态**（前端 `siteFields.tsx / AccountsEditor`
+ * 存盘就是这个形状；迁移 v5 搬过来的老记录才是数组）。原来的 `if (!Array.isArray(arr)) continue`
+ * 把字符串形态整条跳过 —— 结果是「新建站点填了密码 → 明文入库」这条链路上，v7 的回扫
+ * 一条都扫不到，明文就这么一直待在库里。
+ *
+ * 所以这里先做形状归一化：字符串形态先 `JSON.parse` 成数组再逐条判定。
+ * **解析不了的整串不静默跳过**：非空整串本身就是一个「没有 enc:/raw: 前缀的值」→
+ * 按明文算，push 一条路径（下标 `-1` 表示「整串形态，不认识内部结构」）。
+ *
+ * 说明：这个函数是**只读**的（不改 raw），判定口径与 store.applySecretPath 必须一致，
+ * 否则会出现「v7 说没明文、store 说已加密」这种两边打架。
+ *
  * @param {object} raw 磁盘上 data 列的 JSON 解析结果
  * @param {string[]} secretPaths SECRET_KEYS[collection]
  * @returns {string[]} 明文路径（空数组 = 这条没问题）
@@ -612,8 +624,14 @@ function plainSecretPaths(raw, secretPaths) {
   for (const p of secretPaths) {
     const arrMatch = /^(\w+)\[\]\.(\w+)$/.exec(p);
     if (arrMatch) {
-      const arr = raw[arrMatch[1]];
-      if (!Array.isArray(arr)) continue;
+      const key = arrMatch[1];
+      const arr = asSecretArray(raw[key]);
+      if (arr === null) {
+        // 整串形态（非 JSON / 数组字面量解析不出）：整串按明文值判定，不静默跳过
+        const whole = raw[key];
+        if (typeof whole === 'string' && whole.trim() && isPlainSecretValue(whole)) out.push(p + '#-1');
+        continue;
+      }
       arr.forEach((item, i) => {
         if (item && typeof item === 'object' && isPlainSecretValue(item[arrMatch[2]])) {
           out.push(p + '#' + i);
@@ -624,6 +642,34 @@ function plainSecretPaths(raw, secretPaths) {
     if (isPlainSecretValue(raw[p])) out.push(p);
   }
   return out;
+}
+
+/**
+ * 把一个「数组型字段」取成可遍历的数组（形状归一化，只读）。
+ *
+ * 返回约定（和 store 侧 readSecretArray 的三态对齐，但只区分「有没有结构」）：
+ *   • 数组 / 可解析的 JSON 数组字符串 → 那个数组
+ *   • 没这个字段 / 空串            → 空数组（`[]`，长度 0 → 没什么可判定的）
+ *   • 非 JSON 的整串（`KEY=VALUE` 文本、解析不了的脏串）→ `null`
+ *     （由调用方决定怎么处理：这里=按明文算，不静默跳过）
+ */
+function asSecretArray(value) {
+  if (Array.isArray(value)) return value;
+  if (value === undefined || value === null) return [];
+  if (typeof value === 'string') {
+    const text = value.trim();
+    if (!text) return [];
+    if (text.charAt(0) === '[') {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) return parsed;
+      } catch (e) {
+        return null; // 看着像数组但解析不了 → 交给调用方按明文拦截
+      }
+    }
+    return null;
+  }
+  return null;
 }
 
 /** 值存在、非空、且没有 enc:/raw: 前缀 → 认为是明文 */

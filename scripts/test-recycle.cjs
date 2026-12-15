@@ -286,6 +286,8 @@ const store = require(path.join(proj, 'electron', 'store'));
    * 3. IPC 通道
    * ================================================================ */
   const handlers = {};
+  /** data:export 的保存对话框：直接落到 tmp 下（P2-6 用），固定文件名便于读回来验 */
+  const exportFile = path.join(tmp, 'p26-export.json');
   const fakeIpc = {
     handle(channel, fn) {
       handlers[channel] = fn;
@@ -296,8 +298,11 @@ const store = require(path.join(proj, 'electron', 'store'));
     // 这里给一个直通版本，测的仍是回收站业务本身。
     handle: (channel, fn) => fakeIpc.handle(channel, fn),
     ipcMain: fakeIpc,
-    dialog: {},
-    shell: {},
+    dialog: {
+      showSaveDialog: async () => ({ canceled: false, filePath: exportFile }),
+      showOpenDialog: async () => ({ canceled: true, filePaths: [] })
+    },
+    shell: { openPath: async () => '' },
     app: { getPath: () => tmp },
     store,
     path,
@@ -349,6 +354,215 @@ const store = require(path.join(proj, 'electron', 'store'));
   const clearRes = await handlers['records:trash-clear']({});
   check('trash-clear 报出清空条数', clearRes && clearRes.removed === 2, clearRes);
   check('清空后列表为空', (await handlers['records:trash-list']({})).length === 0);
+
+  /* ================================================================ *
+   * 3b. P2-5：records:list / records:get 的 maskSecrets 显式开关
+   *
+   * 原缺陷：IPC 回传的是完整明文，展示层的遮罩（*** 、「已填写（不在这里显示）」）
+   * 只是 UI 表现，devtools 里看 IPC 回包就是原值。
+   * 现状口径（本地单用户可信域）写进了 ipc-records.js 的文件头；本批次加的是
+   * 「**调用方显式要遮罩**」的那条路：maskSecrets:true → 密钥字段在**主进程**就打码。
+   * 默认仍回明文（现有 UI 全都要明文：复制密码 / 编辑账号 / 拼 cURL）。
+   * ================================================================ */
+  {
+    const PW_MARK = 'PlainPw-P25-2026';
+    const siteRec = store.save({
+      collection: 'sites',
+      data: {
+        name: 'P2-5 站点',
+        url: 'https://p25.example.com',
+        accounts: [{ user: 'admin', password: PW_MARK }]
+      },
+      tags: []
+    });
+
+    const plain = await handlers['records:get']({}, { id: siteRec.id });
+    const plainPw = plain && plain.data && plain.data.accounts && plain.data.accounts[0] && plain.data.accounts[0].password;
+    check('P2-5：默认（不带 maskSecrets）仍回完整明文（界面要拿它做复制/编辑）', plainPw === PW_MARK, String(plainPw).slice(0, 20));
+
+    const masked = await handlers['records:get']({}, { id: siteRec.id, maskSecrets: true });
+    const maskedPw = masked && masked.data && masked.data.accounts && masked.data.accounts[0] && masked.data.accounts[0].password;
+    check('P2-5：maskSecrets:true → get 的密码在主进程就打成 ***', /^\*+$/.test(String(maskedPw)), String(maskedPw).slice(0, 20));
+    check('P2-5：maskSecrets:true 的回包里搜不到原密码', JSON.stringify(masked).indexOf(PW_MARK) < 0, JSON.stringify(masked).slice(0, 120));
+    check(
+      'P2-5：maskSecrets 只遮密钥字段，别的字段还在（不是把整条抹成空）',
+      // 注意：maskEverything 会顺带把 URL 主机名换成 host-N（那是它本来的规则，不是 bug）
+      !!(masked && masked.data && masked.data.name === 'P2-5 站点' && /^https:\/\/host-\d+$/.test(String(masked.data.url))),
+      masked && masked.data
+    );
+    /* maskSecrets 不改入参：store 里的原记录还是明文（再读一次不带 maskSecrets 的） */
+    const again = await handlers['records:get']({}, { id: siteRec.id });
+    check(
+      'P2-5：maskSecrets 不改入参（store 里的原记录还是明文）',
+      !!(again && again.data && again.data.accounts && again.data.accounts[0] && again.data.accounts[0].password === PW_MARK),
+      again && again.data && again.data.accounts
+    );
+
+    const page = await handlers['records:list']({}, { collection: 'sites', maskSecrets: true });
+    const hit = (page.items || []).find((r) => r.id === siteRec.id);
+    check(
+      'P2-5：maskSecrets:true → list 的 items 里密码也打码',
+      JSON.stringify(page).indexOf(PW_MARK) < 0,
+      hit && hit.data && hit.data.accounts
+    );
+    check('P2-5：maskSecrets:true 时 list 的 {items,total,truncated} 契约不变',
+      !!(page && Array.isArray(page.items) && typeof page.total === 'number' && typeof page.truncated === 'boolean'),
+      page && Object.keys(page));
+    await handlers['records:remove']({}, { id: siteRec.id });
+  }
+
+  /* ================================================================ *
+   * 3c. P2-6：普通导出（!includeSecrets）对自由文本字段按内容脱敏
+   *
+   * 原缺陷：data:export 只清 SECRET_KEYS（sites 的 accounts[].password / variables[].value），
+   * 而 apis.headers / apis.body / apis.params / apis.respExample / sqls.sql 这类
+   * **自由文本字段始终明文** —— 它们正是 `Authorization: Basic xxx`、`{"token":"abc"}`、
+   * `password='TopSecret'` 最常出现的地方。
+   * 现在：这些字段经 `EXPORT_MASK_FIELDS` 声明 + 三层脱敏（值形状 / JSON 按名 / 键名对）。
+   * ================================================================ */
+  {
+    const collections = require(path.join(proj, 'shared', 'collections.js'));
+    const DECL = collections.EXPORT_MASK_FIELDS || {};
+    check(
+      'P2-6：EXPORT_MASK_FIELDS 声明了 apis 的 headers/body（导出脱敏的事实源）',
+      (DECL.apis || []).indexOf('headers') >= 0 && (DECL.apis || []).indexOf('body') >= 0,
+      DECL
+    );
+    check('P2-6：EXPORT_MASK_FIELDS 声明了 sqls 的 sql', (DECL.sqls || []).indexOf('sql') >= 0, DECL.sqls);
+    check(
+      'P2-6：EXPORT_MASK_FIELDS 和 SECRET_KEYS 是两张表（导出脱敏不等于「加密 + 清空」）',
+      Object.keys(collections.SECRET_KEYS).indexOf('apis') < 0,
+      Object.keys(collections.SECRET_KEYS)
+    );
+
+    const apiRec = store.save({
+      collection: 'apis',
+      data: {
+        name: 'P2-6 接口',
+        url: 'https://p26.example.com/x',
+        headers: 'Authorization: Bearer SECRETTOKEN_P26\nX-Api-Key: abc123',
+        body: '{"token":"BodySecret-P26","orderNo":"1"}'
+      },
+      tags: []
+    });
+    const sqlRec = store.save({
+      collection: 'sqls',
+      data: { name: 'P2-6 SQL', sql: "select * from t where password='SqlSecret-P26'" },
+      tags: []
+    });
+
+    const res = await handlers['data:export']({}, { includeSecrets: false, collection: null, ids: null });
+    check('P2-6：普通导出照常成功并回条数', !!(res && res.ok === true && res.count >= 2), res);
+    check('P2-6：回执报出脱敏了几个字段（可观测）', typeof res.maskedFields === 'number' && res.maskedFields >= 3, res && res.maskedFields);
+    check('P2-6：回执标明「这次不含密钥」', res.containsSecrets === false, res && res.containsSecrets);
+
+    const written = fs.readFileSync(exportFile, 'utf8');
+    check('P2-6：导出的文件里搜不到 body 里的 token 原文', written.indexOf('BodySecret-P26') < 0, 'still leaking');
+    check('P2-6：导出的文件里搜不到 SQL 里写死的密码', written.indexOf('SqlSecret-P26') < 0, 'still leaking');
+    check('P2-6：导出的文件里搜不到 Bearer 令牌', written.indexOf('SECRETTOKEN_P26') < 0, 'still leaking');
+    check('P2-6：导出的文件里搜不到 X-Api-Key 的值', written.indexOf('abc123') < 0, 'still leaking');
+
+    const bodyOut = JSON.parse(written);
+    const apiOut = bodyOut.records.find((r) => r.id === apiRec.id);
+    const sqlOut = bodyOut.records.find((r) => r.id === sqlRec.id);
+    check(
+      'P2-6：body 里的 token 键被按名打码（其余字段原样）',
+      !!(apiOut && /\{"token":"\*\*\*","orderNo":"1"\}/.test(String(apiOut.data.body))),
+      apiOut && apiOut.data && apiOut.data.body
+    );
+    check(
+      'P2-6：headers 的 X-Api-Key 值被按名打码（键名留着）',
+      !!apiOut && /X-Api-Key: \*\*\*/.test(String(apiOut.data.headers)),
+      apiOut && apiOut.data && apiOut.data.headers
+    );
+    check(
+      'P2-6：SQL 里 password= 的值被按名打码（SQL 结构仍可读）',
+      !!sqlOut && /password='\*\*\*'/.test(String(sqlOut.data.sql)) && /select \* from t where/.test(String(sqlOut.data.sql)),
+      sqlOut && sqlOut.data && sqlOut.data.sql
+    );
+
+    /* includeSecrets=true 是「整库含明文备份」：那是备份语义，不许脱（否则恢复不回去） */
+    const res2 = await handlers['data:export']({}, { includeSecrets: true, collection: null, ids: null });
+    check('P2-6：includeSecrets:true 照常成功', !!(res2 && res2.ok === true), res2);
+    check('P2-6：includeSecrets:true 时不动内容（备份语义）', res2.maskedFields === 0, res2.maskedFields);
+    check('P2-6：includeSecrets:true 的回执标明「含明文」', res2.containsSecrets === true, res2.containsSecrets);
+    const written2 = fs.readFileSync(exportFile, 'utf8');
+    check('P2-6：含密钥导出里确实还有原值（用户要的就是这个）', written2.indexOf('BodySecret-P26') >= 0, 'missing secrets');
+
+    store.remove(apiRec.id);
+    store.remove(sqlRec.id);
+  }
+
+  /* ================================================================ *
+   * 3d. P3-4：backup:restore 外来 .db 覆盖整库 —— 先验再问，再执行
+   *
+   * 原缺陷：这个通道直接把 file 丢给 store.restoreFrom，调用方（含脚本）可以在
+   * 没让用户看过一眼的情况下把外来 .db 盖上去。store 内部其实**已有**结构校验
+   * （inspectDbFile → 关键表/列 / integrity_check / 版本上限），缺的是边界这一层的
+   * 「先告诉用户要覆盖什么、等他点头」。
+   * 新契约（三次测试各钉一件事）：
+   *   ① 验不过 → 带 code 的拒绝，一条数据不动；
+   *   ② 验得过但没带 confirm → { ok:false, code:'NEED_CONFIRM', recordCount, fromVersion }，不动库；
+   *   ③ confirm:true → 真恢复。
+   * ================================================================ */
+  {
+    const dir = path.join(tmp, 'p34');
+    fs.mkdirSync(dir, { recursive: true });
+    const fake = path.join(dir, 'not-a-db.db');
+    fs.writeFileSync(fake, 'not a database', 'utf8');
+    const r1 = await handlers['backup:restore']({}, { file: fake });
+    check(
+      'P3-4：不是数据库的 .db → 带 code 的拒绝（不再直接往下走）',
+      !!(r1 && r1.ok === false && typeof r1.code === 'string' && r1.code.length > 0),
+      r1
+    );
+    check(
+      'P3-4：被拒的文案说清是「文件不是可用的库」（文案来自 store.inspectDbFile）',
+      /不是可用的数据库文件|损坏|打不开/.test(String(r1 && r1.message)),
+      r1 && r1.message
+    );
+
+    const missingFile = path.join(dir, 'nope.db');
+    const r2 = await handlers['backup:restore']({}, { file: missingFile });
+    check('P3-4：文件不存在 → DB_NOT_FOUND（带 code）', !!(r2 && r2.ok === false && r2.code === 'DB_NOT_FOUND'), r2 && r2.code);
+
+    /* 造一份**合法**备份，验「不带 confirm 先问一句」 */
+    const bk = store.backup();
+    check('P3-4：备份造得出来（前置条件）', !!bk && fs.existsSync(bk), bk);
+    const before = store.listPage('pages').total;
+    /*
+     * 备份目录里的那份：界面那个「恢复」按钮前面已经有 Popconfirm，**不再问第二遍**
+     * （否则现有 UI 会看起来没反应 —— 那是本批次必须避免的回归）。
+     */
+    const inBackupDir = await handlers['backup:restore']({}, { file: path.basename(bk) });
+    check(
+      'P3-4：备份目录里的 .db 不再重复问（界面那个入口已经有 Popconfirm）',
+      !!(inBackupDir && inBackupDir.ok === true),
+      inBackupDir
+    );
+    /* 从备份目录拷一份到别处（= 从别处拷来的 .db）：这条**要**先问一句 */
+    const elsewhere = path.join(dir, 'from-elsewhere.db');
+    fs.copyFileSync(bk, elsewhere);
+    const ask = await handlers['backup:restore']({}, { file: elsewhere });
+    check(
+      'P3-4：备份目录外的 .db 且没带 confirm → NEED_CONFIRM（先问一句）',
+      !!(ask && ask.ok === false && ask.code === 'NEED_CONFIRM' && ask.needConfirm === true),
+      ask
+    );
+    check('P3-4：NEED_CONFIRM 回执报出要覆盖多少条记录', typeof ask.recordCount === 'number' && ask.recordCount >= 0, ask && ask.recordCount);
+    check('P3-4：NEED_CONFIRM 回执报出结构版本（用户能判断这份备份新不新）', typeof ask.fromVersion === 'number', ask && ask.fromVersion);
+    check('P3-4：问一句的时候**库一条没动**', store.listPage('pages').total === before, store.listPage('pages').total);
+
+    const done = await handlers['backup:restore']({}, { file: elsewhere, confirm: true });
+    check('P3-4：带 confirm:true 才真恢复', !!(done && done.ok === true), done);
+    /* 问过一次并执行后，「已确认」标记用过即销：再调一次又要问 */
+    const again = await handlers['backup:restore']({}, { file: elsewhere });
+    check(
+      'P3-4：「已确认」用过即销（同一条不能反复放行）',
+      !!(again && again.ok === false && again.code === 'NEED_CONFIRM'),
+      again
+    );
+  }
 
   /* ================================================================ *
    * 4. 前端接线（静态检查：这几个文件不能漏）

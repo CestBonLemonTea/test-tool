@@ -746,6 +746,48 @@ check('preload 暴露 pickFile', /pickFile: \(payload\)/.test(preloadSrc2), 'not
       check('日志落盘中途不因为超限停写', /logBuf \+= text;/.test(src) && /截断只截/.test(src), 'log stops at cap');
     }
 
+    /* 22.5b P2-3：落盘脱敏 + 不落盘开关 + 保留期缩短
+     *
+     * 原缺陷：汇聚器把子进程的 stdout/stderr **原样**写进 %TEMP%\\test-tool-runner\\output-<runId>.log。
+     * 那一份是「脱离了这个应用的明文副本」—— 崩溃残留、别的进程读走都算泄露。
+     * 新契约：落盘前过 maskText（推给界面的那一份仍然原样），并支持 persist:false 整份不落盘。
+     */
+    {
+      const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'runner-redact-'));
+      const secretLine = 'Authorization: Basic dXNlcjpwYXNz\nphone 13812345678 token sk-abcdefghijklmnop1234\n';
+      const sent = [];
+      const sink = createOutputSink(fakeWin(sent), 'sink-redact', { dir });
+      sink.write({ stream: 'stdout', text: secretLine });
+      sink.close();
+      await waitLog(sink.logPath);
+      const log = fs.readFileSync(sink.logPath, 'utf8');
+      check('P2-3：落盘的日志里手机号已被打码', /phone \*\*\*/.test(log), JSON.stringify(log.slice(0, 120)));
+      check('P2-3：落盘的日志里 sk- 串已被打码', /token \*\*\*/.test(log), JSON.stringify(log.slice(0, 120)));
+      check('P2-3：落盘的日志里原始密文搜不到了', log.indexOf('13812345678') < 0 && log.indexOf('sk-abcdefghijklmnop1234') < 0, log);
+      check(
+        'P2-3：推给界面的那一份仍保持原样（用户在自己机器上看自己的输出）',
+        sent.map((s) => s.data.text).join('').indexOf('13812345678') >= 0,
+        sent.map((s) => s.data.text).join('').slice(0, 120)
+      );
+
+      /* 不落盘：persist:false → 连文件都不建 */
+      const sent2 = [];
+      const sink2 = createOutputSink(fakeWin(sent2), 'sink-nopersist', { dir, persist: false });
+      sink2.write({ stream: 'stdout', text: secretLine });
+      sink2.close();
+      await new Promise((r) => setTimeout(r, 200));
+      check('P2-3：persist:false 时一个日志文件都不产生', !fs.existsSync(sink2.logPath), sink2.logPath);
+      check('P2-3：persist:false 时界面照常收得到输出', sent2.map((s) => s.data.text).join('').indexOf('13812345678') >= 0, sent2.length);
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+
+    /* 22.5c P2-3：保留期从 3 天下调到 1 天（日志是脱敏过的，但留在临时目录的每份都是残留） */
+    {
+      const src = require('./_electron-src.cjs').readElectronSource();
+      check('P2-3：清扫窗口是 1 天（从 3 天下调）', /OUTPUT_LOG_MAX_AGE_MS = 1 \* 24 \* 60 \* 60 \* 1000/.test(src), 'still 3 days');
+      check('P2-3：汇聚器落盘前过脱敏（maskText 接进 ipc-runner）', /scrubForDisk|maskText/.test(src) && /const \{ maskText \} = require\('..\/..\/shared\/redact'\)/.test(src), 'no redact wired');
+    }
+
     /* 22.6 真注册一遍 IPC 域，走「取消」这条收尾路径（第三条 flush 路径）
      *
      * 为什么非要用假 deps 真跑 register()：

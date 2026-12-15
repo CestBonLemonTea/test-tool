@@ -4,6 +4,57 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.3.7 的行为变化（数据脱敏审查 P0–P3 共 22 条全部修复）**：
+
+按《测试工作台 · 数据脱敏审查报告 2026-12-15》修完 **P0 2 条 / P1 6 条 / P2 8 条 / P3 6 条**。
+
+**一、P0 两条（同源：只认数组、不认 JSON 字符串）**
+
+| # | 问题 | 修复 |
+|---|---|---|
+| **P0-1** | 字符串形态的 `sites.accounts/variables` **不加密、导出不清空、迁移扫不到** | store 侧做形状归一化（`readSecretArray/writeSecretArray`），`applySecretPath` / `eachSecretLeaf` / `mergeSecretPath` / `exportAll` 四个入口全接；**按写入时的形态写回**，前端不用改 |
+| **P0-2** | 外发脱敏不解析 JSON 字符串 → 整段明文发给模型/MCP | `walkMask` / `walkByName` / `fallbackMask` 遇到「像 JSON 的字符串」先解析、递归打码、再序列化回去；**没命中时原样不动**（幂等） |
+
+P0-1 实测（真实 sqlite / WAL）：
+
+- 落盘明文 `PLAINTEXT_PW` / `PLAINTEXT_TOK` → **not found**（data.db / -wal / -prev 都搜过）
+- `exportAll(false,"sites")` → 密码清成 `""`，账号名/变量名保留
+- v7 迁移：`plainSecretPaths` 从 `[]` 变成能扫到 `accounts[].password#0` / `variables[].value#0`，**重新加密了 1 条**
+- 形态仍是字符串 → 前端零改动
+
+P0-2 实测：`forRecord("sites", 字符串形态)` → `hits` 非空、密钥值变 `***`、写回仍是 JSON 字符串、第二次运行 `hits: []`。
+
+**二、P1 六条**
+
+- **P1-1**：鉴权头按行打码（`Authorization: Basic` / `X-Api-Key` / `Cookie`），`Content-Type` 不误伤
+- **P1-2**：词表补 `accessKey/privateKey/clientSecret/credential/secretKey`
+- **P1-3**：策略模块不可用时 **fail-closed**（原来是 fail-open 放行）
+- **P1-4**：AI 的标题 / 报告名过 `safeTitle`（`forPaste` + `maskPath`）
+- **P1-5**：`ai:test` 两处回显补 scrub
+- **P1-6**：`maskUrl` 打码 query（`?token=abc123` → `?token=***`，`page=2` 不误伤）；补 `jdbc:` 等 scheme；RULES 加 AKIA / ghp_ / xoxb / PEM；Bearer 大小写不敏感 + 支持 Basic
+
+**三、P2 / P3 摘要**
+
+- **P2-1** 前端搜索从 `SECRET_KEYS` 派生（与后端同源），5 种存储形状全覆盖
+- **P2-2** 复制统一走脱敏 + 30 秒清空提示；`recordToText` 默认脱敏
+- **P2-3** runner / JMeter 日志落盘前过 `maskText`；新增 `persistOutput` 开关；保留期 3 天 → **1 天**
+- **P2-4** MCP 改 `readFileSync` 进内存（**不再复制整库到 %TEMP%**）；加 `openDbGated`（设了 PIN 就不服务，6 个入口全走）；10 处 title 脱敏
+- **P2-5** 写清信任模型 + 新增 `maskSecrets:true` 显式开关
+- **P2-6** 新增 `EXPORT_MASK_FIELDS` + `data:export` 三层脱敏
+- **P2-7** 日志脱敏 + 256KB 轮转
+- **P3-3** DPAPI 不可用时**抛 `ENCRYPT_UNAVAILABLE`**，不再退化成 base64
+- **P3-4** `backup:restore` 预校验 + `NEED_CONFIRM` 二次确认
+- **P3-6** 打包环境下禁用 `TT_SELFCHECK`
+
+**四、连带改的文案**
+
+`SettingsPage` 三处「弱编码（DPAPI 不可用）」已过时（现在不会弱编码了），改成「不可用（DPAPI 异常，无法保存敏感字段）」。
+
+**五、测试**：unit **119 套件 / 10,756 项**（+207）；`check` 10 类 0 错 0 警。
+
+6 条被删断言全部核对过 —— 都是**改写为新契约**（方向比原来更严），没有一条是放宽。
+
+
 **v1.3.6 的行为变化（详情里的 JSON 一概没格式化 + AI 来源行右侧仍有矛盾提示）**：
 
 **一、响应示例的 JSON 从来没格式化过（真 bug，每条接口记录都是）**

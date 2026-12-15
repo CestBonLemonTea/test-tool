@@ -1249,8 +1249,8 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             type="warning"
             showIcon
             style={{ marginTop: 10 }}
-            message="系统加密不可用，密码字段以弱编码保存"
-            description="通常是 Windows 凭据服务异常，建议修复后再录入敏感信息。"
+            message="系统加密不可用，密码字段将无法保存"
+            description="v1.3.7 起不再降级为可逆的弱编码 —— DPAPI 不可用时保存敏感字段会直接报错，而不是悄悄弱化。通常是 Windows 凭据服务异常，建议修复后再录入敏感信息。"
           />
         ) : null}
       </div>
@@ -1542,7 +1542,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             数据结构 <b>v{info && info.schemaVersion ? info.schemaVersion : 1}</b>
           </span>
           <span>
-            密码字段 <b>{info && info.encryptionAvailable ? 'Windows DPAPI 加密' : '弱编码（DPAPI 不可用）'}</b>
+            密码字段 <b>{info && info.encryptionAvailable ? 'Windows DPAPI 加密' : '不可用（DPAPI 异常，无法保存敏感字段）'}</b>
           </span>
           <span className="muted">热键 Ctrl+Alt+T 唤起窗口</span>
         </div>

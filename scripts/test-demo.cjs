@@ -14,6 +14,27 @@ Module._resolveFilename = function (request, ...args) {
   return origResolve.call(this, request, ...args);
 };
 
+/*
+ * P3-3（2026-12-15）：security.encrypt 在 DPAPI 不可用时**不再退化成 base64**，
+ * 而是抛 ENCRYPT_UNAVAILABLE（宁可存不进去，也不存「base64 壳的明文」）。
+ * 示例数据里有 2 个带密码的站点 → 没有 safeStorage 桩时那两条存不进去，
+ * 「写入 11 条」会掉成 9。
+ *
+ * 所以这里补一个最小可用的 safeStorage 桩（和 test-main / test-migrate 里那份同形）。
+ * 注意是**给桩补能力**，不是放宽断言：「写入 11 条」仍然照旧要求 11 条。
+ */
+const stubElectron = require('./_stub-electron.cjs');
+if (!stubElectron.safeStorage) {
+  stubElectron.safeStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (s) => Buffer.from('enc:' + s, 'utf8'),
+    decryptString: (b) => {
+      const text = b.toString('utf8');
+      return text.startsWith('enc:') ? text.slice(4) : text;
+    }
+  };
+}
+
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'demo-test-'));
 process.env.TT_DATA_DIR = tmp;
 

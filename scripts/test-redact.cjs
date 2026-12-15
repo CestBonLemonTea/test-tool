@@ -18,7 +18,7 @@ const path = require('path');
 const fs = require('fs');
 
 const R = require(path.join(__dirname, '..', 'shared', 'redact.js'));
-const { MASK, maskValue, secretPathsOf, maskRecord, maskUrl, maskText, maskEverything, summarizeHits } = R;
+const { MASK, maskValue, secretPathsOf, maskRecord, maskUrl, maskText, maskEverything, maskByName, summarizeHits } = R;
 
 const results = [];
 const check = (name, cond, extra) =>
@@ -289,7 +289,97 @@ check('maskValue(任意值) 也返回 ***（不保留首尾字符）', maskValue
 }
 
 /* ============================================================
- * 11. 零依赖契约（硬规矩：shared/ 里带 node 依赖会构建失败）
+ * 11. v1.3.7：审查报告 P0-2 / P1-1 / P1-2 / P1-6 / P3-1 的新契约
+ * ============================================================
+ * 这一组断言都是「报告里点名的漏 + 误伤」，判据落在真实输入的真实输出上，
+ * 不测内部函数名 —— 内部怎么拆是脱敏库自己的事。
+ */
+{
+  console.log('\n== 11. v1.3.7 新增：字符串形态字段 / 鉴权头 / 词表 / URL / 误伤 ==');
+
+  /* ---- P0-2：JSON 字符串形态的 accounts / variables ---- */
+  const strVars = { variables: JSON.stringify([{ key: 'TOKEN', value: 'abc-123', secret: true }]) };
+  const strVarsOut = maskRecord('sites', strVars);
+  check('P0-2：字符串形态 variables 的 value 被打成 ***', strVarsOut.value.variables.indexOf('abc-123') < 0 && strVarsOut.value.variables.indexOf('***') > 0, strVarsOut.value.variables);
+  check('P0-2：字符串形态命中记 hit（path 具体到下标）', strVarsOut.hits.some((h) => h.path === 'variables[0].value' && h.kind === 'secret'), strVarsOut.hits);
+  check('P0-2：写回的仍是 JSON 字符串（保形，没被改成对象）', typeof strVarsOut.value.variables === 'string' && JSON.parse(strVarsOut.value.variables)[0].key === 'TOKEN', typeof strVarsOut.value.variables);
+  check('P0-2：入参一个字节都没改', strVars.variables.indexOf('abc-123') > 0, strVars.variables);
+
+  const strAcc = maskRecord('sites', { accounts: JSON.stringify([{ account: 'admin', password: 'SuperSecret123!' }]) });
+  check('P0-2：字符串形态 accounts 的 password 被打成 ***', strAcc.value.accounts.indexOf('SuperSecret123!') < 0, strAcc.value.accounts);
+
+  const strVarsTwice = maskRecord('sites', strVarsOut.value);
+  check('P0-2：字符串形态幂等（第二次值不变、hits 空）', JSON.stringify(strVarsTwice.value) === JSON.stringify(strVarsOut.value) && strVarsTwice.hits.length === 0, strVarsTwice);
+
+  const notJson = maskRecord('sites', { variables: 'oops 不是 JSON' });
+  check('P0-2：非 JSON 字符串原样保留（没被当成结构）', notJson.value.variables === 'oops 不是 JSON' && notJson.hits.length === 0, notJson);
+
+  const jsonNoHit = maskRecord('sites', { variables: JSON.stringify({ a: 1 }) });
+  check('P0-2：是 JSON 但没命中 → 原串一字不动（不重排格式）', jsonNoHit.value.variables === JSON.stringify({ a: 1 }) && jsonNoHit.hits.length === 0, jsonNoHit.value);
+
+  const strDeep = maskEverything('sites', { variables: JSON.stringify([{ key: 'TOKEN', value: 'abc-123' }]) });
+  check('P0-2：maskEverything 同样命中字符串形态字段', strDeep.hits.length >= 1 && strDeep.value.variables.indexOf('abc-123') < 0, strDeep);
+
+  /* ---- P1-1：文本鉴权头 ---- */
+  const authBasic = maskText('Authorization: Basic dXNlcjpwYXNz');
+  check('P1-1：Authorization: Basic 的凭证被打码', authBasic.value === 'Authorization: Basic ***', authBasic.value);
+  check('P1-1：Basic 的 hit kind 是 secret', kinds(authBasic.hits) === 'secret', authBasic.hits);
+  const xApiKey = maskText('X-Api-Key: abc123');
+  check('P1-1：X-Api-Key 的值被打码', xApiKey.value === 'X-Api-Key: ***', xApiKey.value);
+  const cookieLine = maskText('Cookie: sid=abcdef123456; uid=7');
+  check('P1-1：Cookie 的值被打码', cookieLine.value.indexOf('abcdef123456') < 0 && cookieLine.value.indexOf('Cookie: ***') === 0, cookieLine.value);
+  check('P1-1：非敏感头不打（Content-Type 负向对照）', maskText('Content-Type: application/json').hits.length === 0, maskText('Content-Type: application/json'));
+  check('P1-1：多行头逐行打码', maskText('Authorization: Basic zzz\nX-Api-Key: abc123').value === 'Authorization: Basic ***\nX-Api-Key: ***', maskText('Authorization: Basic zzz\nX-Api-Key: abc123').value);
+  check('P1-1：curl 一行里的多个 -H 都打（引号里的值不吞后面的参数）', maskText('curl -H "X-Api-Key: k1" -H "Cookie: c1" "https://x/y"').value.indexOf('k1') < 0, maskText('curl -H "X-Api-Key: k1" -H "Cookie: c1" "https://x/y"').value);
+  check('P1-1：JSON 里的 token 键值也被打', maskText('{"token":"abc123"}').value === '{"token":"***"}', maskText('{"token":"abc123"}').value);
+  check('P1-1：文本鉴权头幂等（第二次 hits 空、值不变）', maskText(xApiKey.value).hits.length === 0 && maskText(xApiKey.value).value === xApiKey.value);
+  check('P1-1：小写 bearer 的凭证也打', maskText('authorization: bearer abcdef123456').value.indexOf('abcdef123456') < 0, maskText('authorization: bearer abcdef123456').value);
+
+  /* ---- P1-2：词表补齐 ---- */
+  const newWords = ['accessKey', 'privateKey', 'clientSecret', 'credential', 'credentials', 'secretKey', 'secret_key', 'Access-Key'];
+  const missed = newWords.filter((w) => {
+    const o = {};
+    o[w] = 'opaque-value';
+    return R.maskByName(o).value[w] !== '***';
+  });
+  check('P1-2：accessKey / privateKey / clientSecret / credential / secretKey 都在词表里', missed.length === 0, missed);
+
+  /* ---- P1-6：URL 与规则覆盖 ---- */
+  const urlQuery = maskUrl('https://api.example.com/v1/ping?token=abc123&q=1');
+  check('P1-6：查询串里的 token 值被打码（参数名留着）', urlQuery.indexOf('token=***') > 0 && urlQuery.indexOf('abc123') < 0, urlQuery);
+  check('P1-6：查询串里不敏感的参数原样保留', urlQuery.indexOf('q=1') > 0, urlQuery);
+  check('P1-6：userinfo（user:pass）整段打码', maskUrl('https://admin:SuperSecret@api.example.com:8443/p').indexOf('SuperSecret') < 0, maskUrl('https://admin:SuperSecret@api.example.com:8443/p'));
+  check('P1-6：jdbc:mysql:// 这种复合 scheme 也认', maskUrl('jdbc:mysql://db.internal:3306/prod?password=pw123').indexOf('db.internal') < 0, maskUrl('jdbc:mysql://db.internal:3306/prod?password=pw123'));
+  check('P1-6：redis:// 的 userinfo 也打码', maskUrl('redis://:pwd123@cache.internal:6379/0').indexOf('pwd123') < 0, maskUrl('redis://:pwd123@cache.internal:6379/0'));
+  check('P1-6：maskUrl 幂等（第二次不变）', maskUrl(urlQuery) === urlQuery, [maskUrl(urlQuery), urlQuery]);
+
+  check('P1-6：AKIA 云访问密钥被打码', maskText('key=AKIAIOSFODNN7EXAMPLE').value === 'key=***', maskText('key=AKIAIOSFODNN7EXAMPLE').value);
+  check('P1-6：ghp_ 令牌被打码', maskText('ghp_' + 'a'.repeat(36)).value === '***', maskText('ghp_' + 'a'.repeat(36)).value);
+  check('P1-6：xoxb 令牌被打码', maskText('xoxb-123456789012-abcdefghijkl').value === '***', maskText('xoxb-123456789012-abcdefghijkl').value);
+  const pem = maskText('-----BEGIN RSA PRIVATE KEY-----\nMIIEpAIBAAKCAQEA1234\n-----END RSA PRIVATE KEY-----');
+  check('P1-6：PEM 私钥整块被打码', pem.value === '***' && pem.hits.length === 1, pem);
+  check('P1-6：文本里的 jdbc 连接串也打', maskText('url=jdbc:mysql://db.internal:3306/prod?password=pw123').value.indexOf('db.internal') < 0, maskText('url=jdbc:mysql://db.internal:3306/prod?password=pw123').value);
+
+  /* ---- P3-1：误伤收窄 ---- */
+  const boolName = maskByName({ variables: [{ key: 'TOKEN', value: 'abc', secret: true }] });
+  check('P3-1：布尔 secret:true 不再被打成 ***', boolName.value.variables[0].secret === true, boolName.value.variables[0]);
+  check('P3-1：同一个对象的 value 照常打码（布尔不打不等于不打 value）', boolName.value.variables[0].value === MASK, boolName.value.variables[0]);
+  check('P3-1：布尔标志位不产生 hit', boolName.hits.every((h) => h.path === 'variables[0].value'), boolName.hits);
+
+  const hexBare = maskText('trace abcdef0123456789abcdef0123456789');
+  check('P3-1：裸 32 位十六进制（traceId 语义）不再被误打', hexBare.hits.length === 0 && hexBare.value === 'trace abcdef0123456789abcdef0123456789', hexBare);
+  const hexSha1 = maskText('sha1 da39a3ee5e6b4b0d3255bfef95601890afd80709');
+  check('P3-1：裸 40 位十六进制不再被误打', hexSha1.hits.length === 0, hexSha1);
+  const hexKey = maskText('token=abcdef0123456789abcdef0123456789');
+  check('P3-1：带密钥语义前缀的哈希照旧打（收窄不是放弃）', hexKey.value === 'token=***', hexKey.value);
+  check('P3-1：11 位编号不粘着字母数字时仍按手机号打（订单号 20261210120000 本来就不打）', maskText('订单号 20261210120000').hits.length === 0);
+  check('P3-1：版本号（0.25.0.1）不被当裸 IPv4 打', maskText('版本 0.25.0.1').hits.length === 0, maskText('版本 0.25.0.1'));
+  const bareIp = maskText('客户A-生产-172.16.3.4-登录');
+  check('P1-4 依赖：裸内网 IP 被打码（标题里最常见的那种）', bareIp.value.indexOf('172.16.3.4') < 0, bareIp.value);
+}
+
+/* ============================================================
+ * 12. 零依赖契约（硬规矩：shared/ 里带 node 依赖会构建失败）
  * ============================================================ */
 {
   const src = fs.readFileSync(path.join(__dirname, '..', 'shared', 'redact.js'), 'utf8');

@@ -64,32 +64,138 @@ function loadSqlJs() {
 }
 
 /**
- * 每次调用都拷一份新库：好处是读到的永远是「此刻」的数据，
- * 也不会因为长期持有句柄而跟主程序的写盘打架。
+ * 每次调用都重新读一次库（readFileSync → sql.js 内存库）。
+ *
+ * P2-4：原来这里是「把整库 copyFileSync 到 %TEMP%\tt-mcp-<pid>-<ts>.db，读完再 unlink」。
+ * 那样做有两个毛病，都只能靠「别造那个文件」解决：
+ *   1. **崩溃就留一份完整的库副本**在 %TEMP% 里（进程被杀 / 断电 / 蓝屏时 finally 不跑），
+ *      而那份副本是**没脱敏的整库** —— 比接口返回值危险得多；
+ *   2. 每个工具调用都要多一次全量拷贝 + 删除，库大的时候纯属浪费。
+ *
+ * 现在改成：直接 readFileSync 进内存交给 sql.js。
+ * 语义与原来的「拷一份再读」等价 —— 原来拷的也只有 data.db 这一个文件（没带 -wal/-shm），
+ * 和 readFileSync 读到的字节一模一样；我们还是**只读**，不打开原库、不写原库、不加锁。
  */
 async function openDb() {
   const src = resolveDbPath();
   if (!fs.existsSync(src)) {
     throw new DbMissingError('找不到 data.db（' + src + '），先打开测试工作台跑一次');
   }
-  const tmp = path.join(
-    os.tmpdir(),
-    'tt-mcp-' + process.pid + '-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.db'
-  );
   let buf;
   try {
-    fs.copyFileSync(src, tmp);
-    buf = fs.readFileSync(tmp);
-  } finally {
-    try {
-      fs.unlinkSync(tmp);
-    } catch (e) {
-      /* 临时副本删不掉也不影响结果 */
-    }
+    buf = fs.readFileSync(src);
+  } catch (e) {
+    throw new DbMissingError('读不了 data.db（' + src + '）：' + ((e && e.message) || e));
   }
   const SQL = await loadSqlJs();
   return new SQL.Database(buf);
 }
+
+/**
+ * 这个库有没有设 PIN 锁屏密码（P2-4）。
+ *
+ * MCP 是**另一个进程**，主进程那套「锁屏门禁」（解锁态才放行 40+ 个敏感通道）管不到它；
+ * 但它的数据来源就是同一个 data.db —— 换句话说：设了 PIN、界面锁着，外部 AI 客户端
+ * 照样能把整库读出来。所以这里补一条同源的门禁：**有 PIN 就不服务**，除非用户显式
+ * 开了环境变量（他知道自己在绕过锁屏，自己负责）。
+ *
+ * 读法：`meta` 表里 `settings` 那行是 JSON，其中 `pin` 非空 = 设过 PIN。
+ * 任何一步读不到都按「没有 PIN」处理 —— MCP 不能因为读不到设置就整个不干活。
+ *
+ * @param {object} db sql.js 数据库句柄
+ * @returns {boolean}
+ */
+function hasPinConfigured(db) {
+  try {
+    const rows = all(db, "SELECT v FROM meta WHERE k = 'settings'");
+    if (!rows.length) return false;
+    const raw = rows[0].v;
+    const settings = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    const pin = settings && settings.pin;
+    if (!pin) return false;
+    if (typeof pin === 'string') return pin.trim().length > 0;
+    if (typeof pin === 'object') return !!(pin.hash || pin.salt);
+    return !!pin;
+  } catch (e) {
+    return false;
+  }
+}
+
+/** 允许绕过 PIN 门禁的显式开关（默认关；开了之后在结果里照样带一条 warning 提示） */
+const ALLOW_WITH_PIN = process.env.TT_MCP_ALLOW_PIN === '1';
+
+/** 这一次调用里「确实碰到了设过 PIN 的库、并且靠豁免放行了」——给结果补一条 warning */
+let pinBypassed = false;
+
+/**
+ * 打开库 + 过 PIN 门禁。
+ *
+ * @returns {Promise<object>} sql.js 数据库句柄
+ * @throws {DbMissingError} 没库 / 设了 PIN 且没开豁免（两种情况都不该回任何数据）
+ */
+async function openDbGated() {
+  const db = await openDb();
+  if (hasPinConfigured(db)) {
+    if (ALLOW_WITH_PIN) {
+      pinBypassed = true;
+      return db;
+    }
+    try {
+      db.close();
+    } catch (e) {
+      /* 关不掉也不影响结论 */
+    }
+    throw new DbMissingError(
+      '这个库里设了 PIN 锁屏密码，MCP 服务默认不读（它不走主进程，绕过了锁屏门禁）。' +
+        '要么在测试工作台里关掉锁屏密码，要么给 MCP 配置加环境变量 TT_MCP_ALLOW_PIN=1（明确接受绕过锁屏）。'
+    );
+  }
+  return db;
+}
+
+/**
+ * 标题脱敏（P2-4）。
+ *
+ * 标题是用户自己起的名字，最常见的是「客户A-生产-172.16.3.4-登录」这种 ——
+ * 里面是客户名和**内网地址**。原来这里只对 `data` 过脱敏，`title` 原样回给外部客户端，
+ * 于是 6 个工具全都在漏标题（search_records / get_record / get_element / get_jmx_detail / search_cases…）。
+ *
+ * 走 redact.js 的同一套规则（maskText 吃主机名/手机号/JWT/邮箱…，maskPath 折 Windows 路径），
+ * 但 **maskText 只认带协议头的主机名**：`https://172.16.3.4/x` 会被换成 host-N，
+ * 标题里那个裸的 `172.16.3.4` 认不出。标题恰恰是裸 IP 最常见的地方，所以本文件补一条
+ * 裸 IPv4 打码（只在本文件内、只用于标题出口；不改 shared/redact.js）。
+ *
+ * 取不到 redact 模块时**原样返回** —— 这里不重写一份降级正则，因为隔壁 data 那一侧的
+ * 降级会把情况写进 warnings，标题跟着一起降级是同一件事，没必要做两套口径。
+ *
+ * @param {string} title
+ * @returns {string}
+ */
+function maskTitle(title) {
+  const s = String(title === undefined || title === null ? '' : title);
+  if (!s) return s;
+  let out = s;
+  try {
+    const mod = require('../shared/redact.js');
+    if (mod && typeof mod.maskText === 'function') {
+      const r = mod.maskText(out);
+      if (r && typeof r.value === 'string') out = r.value;
+    }
+    if (mod && typeof mod.maskPath === 'function') {
+      const p = mod.maskPath(out);
+      if (p && typeof p.value === 'string') out = p.value;
+    }
+  } catch (e) {
+    /* 脱敏模块不可用：退回原文（和 data 一侧同样处理：模块缺失会被写进 warnings） */
+  }
+  // 裸 IPv4（前面不是数字/点，后面也不是）：maskText 只认带协议头的主机名，标题里这形态最常见。
+  // 先打 v4 再走 maskPath/正则都不受影响，因为打出来的 `***` 不含数字和点。
+  out = out.replace(BARE_IPV4_RE, '***');
+  return out;
+}
+
+/** 裸 IPv4：四段 0-255，前后都不能再粘着数字或点（避免把 1.2.3.4.5 这种版本串切一半） */
+const BARE_IPV4_RE = /(?<![\d.])(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?:\.(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}(?![\d.])/g;
 
 function all(db, sql, params) {
   const stmt = db.prepare(sql);
@@ -387,7 +493,7 @@ function escapeLike(s) {
 async function searchRecords(args) {
   const query = requireString(args, 'query', '搜索关键词');
   const collection = optionalString(args, 'collection');
-  const db = await openDb();
+  const db = await openDbGated();
   const pattern = '%' + escapeLike(query) + '%';
   const where = [
     "(title LIKE ? ESCAPE '\\' OR data LIKE ? ESCAPE '\\' OR tags LIKE ? ESCAPE '\\')",
@@ -421,7 +527,7 @@ async function searchRecords(args) {
     const item = {
       id: row.id,
       collection: row.collection,
-      title: row.title,
+      title: maskTitle(row.title),
       updatedAt: row.updated_at,
       summary: summarize(row.collection, rec.data)
     };
@@ -440,7 +546,7 @@ async function searchRecords(args) {
 
 async function getRecord(args) {
   const id = requireString(args, 'id', '记录 id');
-  const db = await openDb();
+  const db = await openDbGated();
   const rows = selectRecords(
     db,
     'SELECT id, collection, title, data, tags, favorite, deleted_at, created_at, updated_at FROM records WHERE id = ? AND COALESCE(deleted_at, 0) = 0',
@@ -459,7 +565,7 @@ async function getRecord(args) {
     found: true,
     id: row.id,
     collection: row.collection,
-    title: row.title,
+    title: maskTitle(row.title),
     tags: row.tags || '',
     favorite: !!row.favorite,
     createdAt: row.created_at,
@@ -478,7 +584,7 @@ async function listRecords(args) {
     if (!Number.isFinite(n) || n < 1) throw new RpcError(-32602, '参数 limit 必须是正整数');
     limit = Math.min(Math.floor(n), MAX_LIMIT);
   }
-  const db = await openDb();
+  const db = await openDbGated();
   const rows = selectRecords(
     db,
     'SELECT id, collection, title, data, updated_at FROM records WHERE collection = ? AND COALESCE(deleted_at, 0) = 0 ORDER BY updated_at DESC LIMIT ' +
@@ -495,7 +601,7 @@ async function listRecords(args) {
       items.push({ id: row.id, blocked: true, note: '禁止外发，已拦截' });
       continue;
     }
-    items.push({ id: row.id, title: row.title, updatedAt: row.updated_at });
+    items.push({ id: row.id, title: maskTitle(row.title), updatedAt: row.updated_at });
   }
   return { collection, count: items.length, items, warnings: dedupe(warnings) };
 }
@@ -567,7 +673,7 @@ async function getElement(args) {
   const name = optionalString(args, 'name');
   if (!id && !name) throw new RpcError(-32602, '参数 id 或 name 至少给一个');
 
-  const db = await openDb();
+  const db = await openDbGated();
   const items = [];
   const warnings = [];
 
@@ -588,13 +694,13 @@ async function getElement(args) {
       const rec = prepareRecord(row.collection, data);
       warnings.push(...rec.warnings);
       if (rec.blocked) {
-        items.push({ blocked: true, reason: rec.reason, page: { id: row.id, title: row.title } });
+        items.push({ blocked: true, reason: rec.reason, page: { id: row.id, title: maskTitle(row.title) } });
         continue;
       }
       items.push({
         source: 'elements',
         element: { name: el.name, selector: el.selector, mode: inferMode(el), desc: el.desc },
-        page: { id: row.id, title: row.title },
+        page: { id: row.id, title: maskTitle(row.title) },
         lastCheck: lastCheckOf(el, rec.data)
       });
     }
@@ -620,7 +726,7 @@ async function getElement(args) {
     const rec = prepareRecord(row.collection, pageData);
     warnings.push(...rec.warnings);
     if (rec.blocked) {
-      items.push({ blocked: true, reason: rec.reason, page: { id: row.id, title: row.title } });
+      items.push({ blocked: true, reason: rec.reason, page: { id: row.id, title: maskTitle(row.title) } });
       continue;
     }
     const maskedList = parseElements(rec.data.elements);
@@ -629,7 +735,7 @@ async function getElement(args) {
       items.push({
         source: 'pages',
         element: { name: el.name, selector: el.selector, mode: inferMode(el), desc: el.desc },
-        page: { id: row.id, title: row.title, url: rec.data.url || '' },
+        page: { id: row.id, title: maskTitle(row.title), url: rec.data.url || '' },
         lastCheck: lastCheckOf(el, rec.data)
       });
     }
@@ -650,7 +756,7 @@ async function getJmxDetail(args) {
   const name = optionalString(args, 'name');
   if (!id && !name) throw new RpcError(-32602, '参数 id 或 name 至少给一个');
 
-  const db = await openDb();
+  const db = await openDbGated();
   const rows = selectRecords(
     db,
     "SELECT id, collection, title, data, updated_at FROM records WHERE collection = 'jmx' AND COALESCE(deleted_at, 0) = 0",
@@ -688,7 +794,7 @@ async function getJmxDetail(args) {
     const count = (v) => (Array.isArray(v) ? v.length : 0);
     items.push({
       id: row.id,
-      title: row.title,
+      title: maskTitle(row.title),
       updatedAt: row.updated_at,
       summary: {
         threadGroups: count(d.threadGroups),
@@ -704,7 +810,7 @@ async function getJmxDetail(args) {
 
 async function searchCases(args) {
   const query = requireString(args, 'query', '搜索关键词');
-  const db = await openDb();
+  const db = await openDbGated();
   const pattern = '%' + escapeLike(query) + '%';
   const rows = selectRecords(
     db,
@@ -737,7 +843,7 @@ async function searchCases(args) {
     const d = rec.data || {};
     items.push({
       id: row.id,
-      title: row.title,
+      title: maskTitle(row.title),
       module: d.module || d.dir || d.fileTitle || '',
       path: d.path || d.file || d.filePath || '',
       updatedAt: row.updated_at
@@ -881,7 +987,17 @@ async function handleRequest(msg) {
     if (!tool) throw new RpcError(-32602, '未知工具：' + name);
     const args = params.arguments && typeof params.arguments === 'object' ? params.arguments : {};
     try {
+      pinBypassed = false;
       const out = await tool.handler(args);
+      /*
+       * 走 TT_MCP_ALLOW_PIN=1 绕过了 PIN 门禁时，每个结果都要把这件事说出来 ——
+       * 静默放行等于让用户以为锁屏还在保护着这份库。
+       */
+      if (pinBypassed && out && typeof out === 'object') {
+        const ws = Array.isArray(out.warnings) ? out.warnings.slice() : [];
+        ws.push('这个库设了 PIN 锁屏密码，本次是通过 TT_MCP_ALLOW_PIN=1 明确绕过门禁读取的');
+        out.warnings = dedupe(ws);
+      }
       const isError = out && (out.blocked === true || out.found === false);
       return textResult(out, isError);
     } catch (e) {

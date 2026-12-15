@@ -59,6 +59,12 @@ const pathDefault = require('path');
 const runner = require('./runner');
 const jtl = require('./jtl');
 const { buildCmdExeInvocation } = require('../shared/shell-safety');
+/**
+ * 落盘脱敏（P2-3）：压测的 stdout/stderr 里会出现请求 URL、响应片段、断言原文，
+ * 落在 outDir 里就是一份明文副本（报告目录还可能被整个打包发出去）。
+ * 只脱落盘那一份，**推给界面的那一份保持原样**（同 ipc-runner.js 的汇聚器）。
+ */
+const { maskText } = require('../shared/redact');
 
 /* ========================================================================== *
  * 零、形状声明（JSDoc typedef，纯注释，运行时零成本）
@@ -78,7 +84,7 @@ const { buildCmdExeInvocation } = require('../shared/shell-safety');
  * @property {(p:string, flags?:string) => number} openSync
  * @property {(fd:number, buf:Buffer, offset:number, len:number, pos:number) => number} readSync
  * @property {(fd:number) => void} closeSync
- * @property {(p:string, data:string|Buffer, encoding?:string) => void} writeFileSync
+ * @property {(p:string, data:string|Buffer, options?:string|{encoding?:string, flag?:string}) => void} writeFileSync
  */
 
 /**
@@ -126,6 +132,7 @@ const { buildCmdExeInvocation } = require('../shared/shell-safety');
  * @property {string} stderrTail
  * @property {unknown} inner   runner.run 返回的句柄（只回传给 cancelRun，自己不碰）
  * @property {JtlWatcher} watcher
+ * @property {ReturnType<typeof createStdoutLog>|null} [stdoutLog] stdout/stderr 镜像日志（脱敏后落盘；null = 不落盘）
  * @property {boolean} [canceled]
  */
 
@@ -199,6 +206,7 @@ const { buildCmdExeInvocation } = require('../shared/shell-safety');
  * @property {string} jmxFile
  * @property {{jmeterPath?:string, reportDir?:string}} [settings]
  * @property {number} [timeoutMs]
+ * @property {boolean} [persistLog] 是否把 stdout/stderr 镜像日志落盘（缺省 true，已脱敏；false = 整份不写）
  */
 
 /**
@@ -234,6 +242,129 @@ const TAIL_ALPHABET = 'abcdefghijkmnpqrstuvwxyz23456789';
 
 /** 阶段常量（前端按这个渲染阶段条） */
 const PHASES = ['prepare', 'running', 'reporting', 'done', 'failed', 'canceled'];
+
+/**
+ * stdout/stderr 镜像日志的落盘上限（P2-3）。
+ *
+ * 为什么 8 MB：`jmeter-stdout.log` 只是给「界面面板崩了 / 输出太长」时兜底的副本，
+ * 真正的证据在 result.jtl + html-report 里。原来这个文件**根本没人写**
+ * （buildRunDir 起了名字、exit 事件也报了路径，但全程没有落盘的代码）——
+ * 补上落盘时就顺手给了上限，免得一次 30 分钟的压测把报告目录塞满。
+ */
+const STDOUT_LOG_MAX_BYTES = 8 * 1024 * 1024;
+
+/** 把上限写成人话（8 MB / 512 KB）：撞线说明里用，别出现「0 MB 上限」这种话 */
+function logLimitLabel(bytes) {
+  return bytes >= 1024 * 1024
+    ? Math.round(bytes / (1024 * 1024)) + ' MB'
+    : Math.max(1, Math.round(bytes / 1024)) + ' KB';
+}
+
+/** 落盘脱敏：抽出来当纯函数，测试可以直接喂字符串（不碰 fs） */
+function scrubLogText(text) {
+  const raw = String(text === undefined || text === null ? '' : text);
+  if (!raw) return raw;
+  try {
+    const r = maskText(raw);
+    return r && typeof r.value === 'string' ? r.value : raw;
+  } catch (e) {
+    // 脱敏器炸了不能把压测弄挂：退回原文（调用方会记一句错误）
+    return raw;
+  }
+}
+
+/**
+ * stdout/stderr 镜像日志的落盘器（一次压测一个）。
+ *
+ * 两个要点：
+ *   1. **落盘前脱敏** —— 压测输出里带请求 URL、响应片段、断言原文，
+ *      落在报告目录里就是一份明文副本（报告还会被整个打包发出去）；
+ *   2. **可以不落盘** —— 传 `null` 就是完全不建文件（`persist:false`）。
+ *
+ * 只攒到最后一个换行再落盘：跨块的手机号 / JWT / 鉴权头不会被切成半截认不出。
+ *
+ * @param {{filePath?:string, fs?:FsLike, maxBytes?:number}} [opts]
+ * @returns {{write:(t:string)=>void, close:()=>void, bytes:number, error:string, path:string}}
+ */
+function createStdoutLog(opts) {
+  /** @type {{filePath?:string, fs?:FsLike, maxBytes?:number}} */
+  const o = opts || {};
+  const fs = o.fs || fsDefault;
+  const filePath = String(o.filePath == null ? '' : o.filePath);
+  const maxBytes = o.maxBytes || STDOUT_LOG_MAX_BYTES;
+  let buf = '';
+  let written = 0;
+  let capped = false;
+  let closed = false;
+  let error = '';
+
+  const append = (text) => {
+    if (!text || capped) return;
+    try {
+      /*
+       * flag:'a' 追加（不是 'w'）。第一块写时文件才出现 —— 没输出就不留空文件。
+       * 注意第 3 个参数是老式 encoding 字符串，flag 必须放 options 对象里，
+       * 写成 writeFileSync(p, data, 'utf8', 'a') 是不会追加的（第 4 参数是 mode，会被忽略）。
+       */
+      const bytes = Buffer.byteLength(text, 'utf8');
+      const room = maxBytes - written;
+      const sliced = bytes > room ? Buffer.from(text, 'utf8').slice(0, room).toString('utf8') : text;
+      fs.writeFileSync(filePath, sliced, { encoding: 'utf8', flag: 'a' });
+      const wrote = Buffer.byteLength(sliced, 'utf8');
+      written += wrote;
+      if (wrote < bytes) {
+        capped = true;
+        try {
+          fs.writeFileSync(
+            filePath,
+            '\n[stdout 日志已达 ' + logLimitLabel(maxBytes) + ' 上限，之后的输出没有写进这个文件]\n',
+            { encoding: 'utf8', flag: 'a' }
+          );
+        } catch (e) {
+          error = String((e && e.message) || e);
+        }
+      }
+    } catch (e) {
+      error = String((e && e.message) || e);
+    }
+  };
+
+  return {
+    /**
+     * 收一段输出（原文；内部会先按换行攒齐再脱敏落盘）。
+     * @param {string} text
+     */
+    write(text) {
+      if (closed || capped) return;
+      const s = String(text === undefined || text === null ? '' : text);
+      if (!s) return;
+      buf += s;
+      const cut = buf.lastIndexOf('\n') + 1;
+      if (cut <= 0) return;
+      const ready = buf.slice(0, cut);
+      buf = buf.slice(cut);
+      append(scrubLogText(ready));
+    },
+    close() {
+      if (closed) return;
+      closed = true;
+      if (buf) {
+        const rest = buf;
+        buf = '';
+        append(scrubLogText(rest));
+      }
+    },
+    get bytes() {
+      return written;
+    },
+    get error() {
+      return error;
+    },
+    get path() {
+      return filePath;
+    }
+  };
+}
 
 /* ========================================================================== *
  * 一、纯函数：目录名 / 命令拼装 / 环境检查（全部好测，不碰真实进程）
@@ -619,6 +750,15 @@ function createRunner(deps) {
   const finish = (state, info) => {
     if (state.finished) return;
     state.finished = true;
+    // 收尾先把 stdout 镜像日志写完关掉：尾巴那半行也得落下去（否则丢最后一段输出）
+    if (state.stdoutLog) {
+      try {
+        state.stdoutLog.close();
+      } catch (e) {
+        /* 落盘失败不影响收尾 */
+      }
+      state.stdoutLog = null;
+    }
     if (state.heartbeat) {
       try {
         clearTimer(state.heartbeat);
@@ -721,6 +861,14 @@ function createRunner(deps) {
       /** 对外回执用的路径集合（html 是目录，其余是文件）—— exit 事件和 start 回执共用同一份
        * @type {RunOutPaths} */
       const outPaths = { jtl: built.jtlPath, log: built.logPath, html: built.htmlDir, stdout: built.stdoutPath };
+      /**
+       * 要不要把 stdout/stderr 镜像落盘（P2-3）。
+       * 缺省落盘（已脱敏）；显式 `persistLog:false` 就整份不写 ——
+       * 压测输出里可能带账号密码 / cookie / 鉴权头，报告目录还可能被打包发出去。
+       */
+      const persistLog = o.persistLog !== false;
+      const stdoutLog = persistLog ? createStdoutLog({ filePath: built.stdoutPath, fs }) : null;
+      if (!persistLog) outPaths.stdout = '';
       /** @type {RunState} */
       const state = {
         runId: 'jmx-run-' + seq + '-' + now(),
@@ -733,6 +881,7 @@ function createRunner(deps) {
         heartbeat: null,
         stderrTail: '',
         inner: '',
+        stdoutLog,
         watcher: createJtlWatcher({ jtlPath: built.jtlPath, fs })
       };
       active = state;
@@ -751,6 +900,8 @@ function createRunner(deps) {
       const onData = (chunk) => {
         if (!chunk) return;
         if (chunk.stream === 'stderr') state.stderrTail = keepTail(state.stderrTail, chunk.text);
+        // 落盘镜像是**脱敏后的**（createStdoutLog 内部过 maskText），界面那一份保持原样
+        if (state.stdoutLog) state.stdoutLog.write(String(chunk.text || ''));
         emit('jmx:run-output', { runId: state.runId, stream: chunk.stream || 'stdout', text: String(chunk.text || '') });
       };
 
@@ -855,5 +1006,8 @@ module.exports = {
   checkReportRoot,
   createJtlWatcher,
   keepTail,
-  createRunner
+  createRunner,
+  scrubLogText,
+  createStdoutLog,
+  STDOUT_LOG_MAX_BYTES
 };

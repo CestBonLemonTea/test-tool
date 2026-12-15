@@ -190,6 +190,15 @@ async function makeFixture(dir) {
       updated: now - 3000
     },
     {
+      id: 'r-site-title',
+      collection: 'sites',
+      /* P2-4：标题里带内网地址 —— 原来只脱敏 data，标题原样回给外部客户端 */
+      title: '客户A-生产-172.16.3.4-登录',
+      data: { name: '客户A-生产-172.16.3.4-登录', url: 'https://test.example.com/admin' },
+      tags: '内部',
+      updated: now - 2500
+    },
+    {
       id: 'r-site-secret',
       collection: 'sites',
       title: '资产系统-管理后台',
@@ -232,6 +241,41 @@ async function makeFixture(dir) {
       [r.id, r.collection, r.title, JSON.stringify(r.data), r.tags, r.updated, r.updated]
     );
   }
+  fs.writeFileSync(path.join(dir, 'data.db'), Buffer.from(db.export()));
+  db.close();
+}
+
+/**
+ * 造一份「设了 PIN 锁屏密码」的库（P2-4）。
+ *
+ * 为什么单独造一份而不是在主 fixture 里加 meta：主 fixture 要能正常查（45 条断言都建立在
+ * 「库可读」上），PIN 那条得让库**故意读不了** —— 两件事不能共用一个库。
+ */
+async function makePinnedFixture(dir) {
+  const initSqlJs = require('sql.js');
+  const SQL = await initSqlJs({ locateFile: (f) => path.join(path.dirname(require.resolve('sql.js')), f) });
+  const db = new SQL.Database();
+  db.run(`
+    CREATE TABLE records (
+      id TEXT PRIMARY KEY,
+      collection TEXT NOT NULL,
+      title TEXT NOT NULL DEFAULT '',
+      data TEXT NOT NULL DEFAULT '{}',
+      tags TEXT NOT NULL DEFAULT '',
+      favorite INTEGER NOT NULL DEFAULT 0,
+      deleted_at INTEGER NOT NULL DEFAULT 0,
+      created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+    CREATE TABLE meta (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+  `);
+  const now = Date.now();
+  db.run(
+    'INSERT INTO records (id, collection, title, data, tags, favorite, deleted_at, created_at, updated_at) VALUES (?,?,?,?,?,0,0,?,?)',
+    ['r-pinned', 'sites', '锁屏里的站点', JSON.stringify({ name: '锁屏里的站点' }), '', now, now]
+  );
+  // settings 里的 pin 是 {salt, hash} 对象（store.getMeta 里 JSON.parse 出来就是这个形状）
+  db.run('INSERT INTO meta (k, v) VALUES (?, ?)', ['settings', JSON.stringify({ pin: { salt: 'aa', hash: 'bb' }, closeAction: 'tray' })]);
   fs.writeFileSync(path.join(dir, 'data.db'), Buffer.from(db.export()));
   db.close();
 }
@@ -339,10 +383,59 @@ async function main() {
   check('list_records 列出该集合全部 2 条', listBody && listBody.count === 2, listBody);
   const listLimit = await client.request('tools/call', { name: 'list_records', arguments: { collection: 'apis', limit: 1 } });
   check('list_records 的 limit 生效', parseText(listLimit) && parseText(listLimit).count === 1);
-  check(
-    'list_records 不返回 data 字段',
+  check('list_records 不返回 data 字段',
     listBody && listBody.items.every((it) => !('data' in it))
   );
+
+  /* ---------- 2b. P2-4：多出口标题脱敏 + 不再整库复制 ---------- */
+  console.log('\n[2b] P2-4 标题脱敏与只读打开');
+  {
+    const sites = await client.request('tools/call', { name: 'list_records', arguments: { collection: 'sites' } });
+    const sitesText = readText(sites);
+    const sitesBody = parseText(sites);
+    const t = sitesBody && sitesBody.items && sitesBody.items.find((it) => it.id === 'r-site-title');
+    check('list_records 有两条 sites', sitesBody && sitesBody.count === 2, sitesBody && sitesBody.count);
+    check(
+      'P2-4：list_records 的标题里内网地址被打码（172.16.3.4 不再原样出现）',
+      !!t && t.title.indexOf('172.16.3.4') < 0 && sitesText.indexOf('172.16.3.4') < 0,
+      t && t.title
+    );
+    const g = await client.request('tools/call', { name: 'get_record', arguments: { id: 'r-site-title' } });
+    const gBody = parseText(g);
+    check(
+      'P2-4：get_record 的标题也被打码',
+      !!gBody && gBody.title.indexOf('172.16.3.4') < 0,
+      gBody && gBody.title
+    );
+    check(
+      'P2-4：标题脱敏不影响同一份 data 的其他字段（名字仍在，只是地址被打）',
+      !!gBody && gBody.data && typeof gBody.data.name === 'string' && gBody.data.name.length > 0,
+      gBody && gBody.data && gBody.data.name
+    );
+    const s = await client.request('tools/call', { name: 'search_records', arguments: { query: '客户A' } });
+    const sBody = parseText(s);
+    const hit = sBody && sBody.items && sBody.items[0];
+    check(
+      'P2-4：search_records 的标题里地址照样打码',
+      !!hit && hit.title.indexOf('172.16.3.4') < 0,
+      hit && hit.title
+    );
+  }
+  {
+    /*
+     * 静态断言：不再有「整库复制到 %TEMP%」那条路（P2-4 的根因）。
+     * 注意剥掉注释再判 —— 文件头那段解释「原来为什么这么做」的注释里正举着 copyFileSync 的反例。
+     */
+    const mcpSrcRaw = fs.readFileSync(SERVER, 'utf8');
+    const mcpSrc = mcpSrcRaw.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    check('P2-4：不再把整库 copyFileSync 到临时文件', !/copyFileSync/.test(mcpSrc), 'still copying');
+    check('P2-4：不再生成 tt-mcp-*.db 临时副本', !/'tt-mcp-'/.test(mcpSrc), 'still making tmp copy');
+    check(
+      'P2-4：每个工具入口都走 openDbGated（PIN 门禁，6 个工具 6 处）',
+      (mcpSrc.match(/await openDbGated\(\)/g) || []).length === 6,
+      (mcpSrc.match(/await openDbGated\(\)/g) || []).length
+    );
+  }
 
   /* ---------- 3. 元素 / jmx / 用例 ---------- */
   console.log('\n[3] 专用查询工具');
@@ -397,6 +490,41 @@ async function main() {
   const stillAlive = await empty.request('tools/list', {});
   check('报错后服务没崩，仍能tools/list', stillAlive.result && stillAlive.result.tools.length === 6);
   await empty.close();
+
+  /* ---------- 6b. P2-4：设了 PIN 的库，MCP 默认不读 ---------- */
+  console.log('\n[6b] P2-4 PIN 锁屏门禁');
+  const pinnedDir = path.join(root, 'pinned');
+  fs.mkdirSync(pinnedDir, { recursive: true });
+  await makePinnedFixture(pinnedDir);
+  {
+    const pinned = startServer({ TT_DATA_DIR: pinnedDir });
+    const initP = await pinned.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'x', version: '1' } });
+    check('P2-4：设了 PIN 的库，initialize 仍正常握手（客户端连得上）', initP.result && initP.result.protocolVersion === '2024-11-05');
+    const blocked = await pinned.request('tools/call', { name: 'list_records', arguments: { collection: 'sites' } });
+    const blockedText = readText(blocked);
+    check('P2-4：设了 PIN 的库 → 工具调用是明确错误', blocked.result && blocked.result.isError === true, blocked.result && Object.keys(blocked.result));
+    check(
+      'P2-4：错误文案说清是 PIN 门禁（并指出两条出路）',
+      blockedText.indexOf('PIN') >= 0 && blockedText.indexOf('TT_MCP_ALLOW_PIN') >= 0,
+      blockedText.slice(0, 260)
+    );
+    check('P2-4：被 PIN 拦住时没有返回库里的内容', blockedText.indexOf('锁屏里的站点') < 0, blockedText.slice(0, 200));
+    await pinned.close();
+  }
+  {
+    /* 显式豁免：TT_MCP_ALLOW_PIN=1 → 能读，但每次结果都带一条 warning 把这件事说出来 */
+    const pinned2 = startServer({ TT_DATA_DIR: pinnedDir, TT_MCP_ALLOW_PIN: '1' });
+    await pinned2.request('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'x', version: '1' } });
+    const ok = await pinned2.request('tools/call', { name: 'list_records', arguments: { collection: 'sites' } });
+    const okBody = parseText(ok);
+    check('P2-4：TT_MCP_ALLOW_PIN=1 时能读到（用户明确接受绕过）', okBody && okBody.count === 1, okBody && okBody.count);
+    check(
+      'P2-4：豁免放行时结果里带一条 warning（不能静默绕过锁屏）',
+      !!okBody && Array.isArray(okBody.warnings) && okBody.warnings.some((w) => w.indexOf('TT_MCP_ALLOW_PIN') >= 0),
+      okBody && okBody.warnings
+    );
+    await pinned2.close();
+  }
 
   /* ---------- 7. 降级路径（强制关闭两个模块） ---------- */
   console.log('\n[7] 脱敏/策略模块缺失时的降级');

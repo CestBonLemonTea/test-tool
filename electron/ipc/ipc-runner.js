@@ -30,6 +30,11 @@ const { RUNNERS, listRunners } = require('../../shared/runners');
 const codelab = require('../../shared/codelab');
 const { acceptScanRoot } = require('../shared-helpers');
 /**
+ * 落盘脱敏（P2-3）。shared/redact.js 是零依赖纯函数模块（主进程 / 脚本 / 渲染层都能 require），
+ * 这里只借它的 `maskText`（正文正则 + 主机名化名），不另写一套规则 —— 两套规则必然漂。
+ */
+const { maskText } = require('../../shared/redact');
+/**
  * 失败对象的唯一约定在 ipc-records.js 里（`{ok:false, code, message}`）。
  * 和 ipc-app.js 一样直接 require 那一份，不在这里抄第二个 fail() ——
  * 抄一份就会漂：改了一处、另一处还是旧文案。
@@ -87,8 +92,8 @@ const OUTPUT_BATCH_MS = 50;
  */
 const OUTPUT_MAX_BYTES = 16 * 1024 * 1024;
 
-/** 崩溃残留清扫窗口：超过 3 天的 output-*.log 在启动时删掉（见 sweepOutputLogs） */
-const OUTPUT_LOG_MAX_AGE_MS = 3 * 24 * 60 * 60 * 1000;
+/** 崩溃残留清扫窗口：超过 1 天的 output-*.log 在启动时删掉（见 sweepOutputLogs） */
+const OUTPUT_LOG_MAX_AGE_MS = 1 * 24 * 60 * 60 * 1000;
 
 /**
  * 日志文件的硬上限 128 MB：写满之后不再写，只在文件末尾留一行说明。
@@ -132,6 +137,8 @@ function limitLabel(bytes) {
  * @property {number} [maxBytes] 单任务转发上限（超了只发一次「已截断」）
  * @property {number} [logMaxBytes] 落盘日志的大小上限
  * @property {string} [dir] 落盘目录（默认 %TEMP%\test-tool-runner）
+ * @property {boolean} [persist] 是否落盘（缺省 true；false = 完全不落盘，见下）
+ * @property {(text:string)=>{value:string, hits:Array}} [redactor] 落盘前的脱敏器（缺省 maskText）
  */
 
 /**
@@ -144,6 +151,16 @@ function limitLabel(bytes) {
  *      截断之后继续写 —— 界面看不到的那部分必须能在日志里找到；
  *   4. **三条收尾路径都要 close()**：正常退出 / 超时 kill / 用户取消，
  *      漏一条就丢最后一段输出。
+ *
+ * 5. **落盘前过脱敏**（P2-3）：日志写到 `%TEMP%` 是一份**脱离了这个应用的明文副本**
+ *    —— 崩溃残留、别的进程读到都算泄露。所以落盘前统一过 `maskText`
+ *    （主机名化名 / 手机号 / 邮箱 / 身份证 / JWT / sk- 串 / 32-40-64 hex / Bearer）。
+ *    只脱落盘的那一份，**推给界面的那一份保持原样**：用户在自己机器上看自己的输出，
+ *    打码只会碍事（而且界面侧另有展示遮罩）。
+ *    先把一批攒完再脱敏 —— 逐块脱敏会让跨块的密文被切成两半而认不出。
+ *
+ * 6. **可以不落盘**（`persist:false`）：拿不准的输出内容（含密码的脚本、含 cookie 的回放）
+ *    可以整份不落盘，届时连日志文件都不建，截断提示里也不会给 logPath。
  *
  * 保持不变的既有语义：发给渲染进程的仍是 `{stream:'stdout'|'stderr', text}`，
  * 多字节解码仍在 electron/runner.js 里由 StringDecoder 完成（这里只收已成形的文本）。
@@ -162,6 +179,10 @@ function createOutputSink(win, runId, options) {
   // 和临时代码文件同一个约定目录（%TEMP%\test-tool-runner），生产侧显式传 app.getPath('temp')
   const dir = opts.dir || path.join(os.tmpdir(), 'test-tool-runner');
   const logPath = path.join(dir, 'output-' + runId + '.log');
+  /** 是否落盘：false = 一个字节都不写（见上面规则 6） */
+  const persist = opts.persist !== false;
+  /** 落盘前的脱敏器：默认 maskText；传进来一个个都不吐的（测试用）也行 */
+  const redactor = typeof opts.redactor === 'function' ? opts.redactor : maskText;
 
   /** 还没凑够一批的块，按到达顺序排（混流时不打乱 stdout/stderr 的先后） */
   let pending = [];
@@ -177,13 +198,22 @@ function createOutputSink(win, runId, options) {
 
   /** 完整日志的流（第一块输出时才建，没输出的运行不留空文件） */
   let logStream = null;
+  /**
+   * 落盘缓冲。攒的是**原文**，到 flushLog 才过脱敏 —— 顺序不能反：
+   * 逐块脱敏会把跨块的密文切成两半（前半段认不出、后半段落个尾巴），等于没脱。
+   */
   let logBuf = '';
   /** logBuf 里攒了多少字节（合批用） */
   let logBytes = 0;
-  /** 已经决定写进日志的总字节（判 128 MB 硬上限用） */
+  /** 已经写进日志的总字节（**脱敏之后的**，判 128 MB 硬上限用；脱敏会变短，按原文算会虚高） */
   let logWrittenBytes = 0;
   let logCapped = false;
   let logError = '';
+  /**
+   * 单行兜底上限：一直不出换行（`print('x'*10MB)` 那种）时不能无限攒 ——
+   * 攒到这么多字节就整块刷出去（那一块内部仍然脱敏，只是跨块边界保不住）。
+   */
+  const LOG_LINE_GUARD_BYTES = 256 * 1024;
 
   function ensureLog() {
     if (logStream || logError) return logStream;
@@ -202,18 +232,75 @@ function createOutputSink(win, runId, options) {
     return logStream;
   }
 
-  /** 把攒着的日志刷给磁盘（异步流，不阻塞主进程） */
-  function flushLog() {
+  /** 脱敏一段原文（脱敏器自己炸了也不能让运行崩：退回原文并按原样写，同时记一句错误） */
+  function scrubForDisk(raw) {
+    try {
+      const r = redactor(raw);
+      return r && typeof r.value === 'string' ? r.value : raw;
+    } catch (e) {
+      logError = '脱敏器异常：' + String((e && e.message) || e);
+      return raw;
+    }
+  }
+
+  /** 往日志里补一行说明（撞上限 / 脱敏器异常时用） */
+  function appendNotice(stream, line) {
+    if (!stream) return;
+    try {
+      stream.write(line);
+    } catch (e) {
+      logError = String((e && e.message) || e);
+    }
+  }
+
+  /** 把攒着的日志脱敏后刷给磁盘（异步流，不阻塞主进程） */
+  function flushLog(final) {
     if (!logBuf) return;
-    const buf = logBuf;
-    logBuf = '';
-    logBytes = 0;
+    if (!persist) {
+      // 不落盘模式：攒的原文直接丢掉，一个字节都不进磁盘
+      logBuf = '';
+      logBytes = 0;
+      return;
+    }
+    /*
+     * 默认只刷「到最后一个换行为止」的那一段：换行之后的半个 token 留在缓冲里等下一批，
+     * 这样跨块的手机号 / JWT / 鉴权头不会被切在半截上（整行都凑齐了再脱敏）。
+     * 两条例外必须整块刷完，否则收尾会丢尾巴：
+     *   · final（close 那一趟）；
+     *   · 一直不出换行且已经攒得很大（`print('x'*10MB)` 那种）—— 凑不出行界就只按块脱敏。
+     */
+    let cut = logBuf.lastIndexOf('\n') + 1;
+    if (final || logBuf.length > LOG_LINE_GUARD_BYTES) cut = logBuf.length;
+    if (cut <= 0) return;
+    const raw = logBuf.slice(0, cut);
+    logBuf = logBuf.slice(cut);
+    logBytes = Buffer.byteLength(logBuf, 'utf8');
+
+    const masked = scrubForDisk(raw);
+    if (logWrittenBytes >= logMaxBytes) {
+      if (!logCapped) {
+        logCapped = true;
+        appendNotice(ensureLog(), '\n[日志已达 ' + limitLabel(logMaxBytes) + ' 上限，之后的输出没有写进这个文件]\n');
+      }
+      return;
+    }
+    let out = masked;
+    const room = logMaxBytes - logWrittenBytes;
+    if (Buffer.byteLength(masked, 'utf8') > room) {
+      // 只截到剩余的额度为止（按字节切，不按字符 —— 中文一刀会切成乱码）
+      out = Buffer.from(masked, 'utf8').slice(0, room).toString('utf8');
+      logCapped = true;
+    }
     const s = ensureLog();
     if (!s) return; // 落盘失败：只在截断提示里如实说一声，不影响运行
     try {
-      s.write(buf);
+      s.write(out);
+      logWrittenBytes += Buffer.byteLength(out, 'utf8');
     } catch (e) {
       logError = String((e && e.message) || e);
+    }
+    if (logCapped) {
+      appendNotice(s, '\n[日志已达 ' + limitLabel(logMaxBytes) + ' 上限，之后的输出没有写进这个文件]\n');
     }
   }
 
@@ -229,12 +316,12 @@ function createOutputSink(win, runId, options) {
   }
 
   /** 把攒下的块发出去；相邻同流的块合并，保证 lineBuffer 拿到的还是 {stream,text} */
-  function flush() {
+  function flush(final) {
     if (timer) {
       clearTimeout(timer);
       timer = null;
     }
-    flushLog();
+    flushLog(final);
     if (!pending.length) return;
     const batch = pending;
     pending = [];
@@ -271,7 +358,17 @@ function createOutputSink(win, runId, options) {
     flush();
     if (noticeSent) return;
     noticeSent = true;
-    const where = logError ? '；**日志落盘失败**：' + logError : '；完整日志：' + logPath;
+    /**
+     * 文案按「这份日志到底有没有落盘」给：
+     *   · 关了落盘（persist:false）→ 明说「这次没有写日志」，不给一条指向不存在文件的路径；
+     *   · 落盘失败 → 说清失败原因（否则用户会去一个空路径里找）；
+     *   · 正常 → 给完整路径（界面靠它开「打开完整日志」）。
+     */
+    const where = !persist
+      ? '；**这次没有落盘日志**（本次运行关闭了输出日志）'
+      : logError
+        ? '；**日志落盘失败**：' + logError
+        : '；完整日志：' + logPath;
     sendNow({
       stream: 'stderr',
       text:
@@ -281,7 +378,7 @@ function createOutputSink(win, runId, options) {
       // 标记字段：界面据 truncated=true 决定「显示截断提示 / 提供打开完整日志的入口」，
       // 同时 logPath 带过去，免得再去猜路径
       truncated: true,
-      logPath: logError ? '' : logPath,
+      logPath: persist && !logError ? logPath : '',
       forwardedBytes,
       totalBytes
     });
@@ -300,14 +397,9 @@ function createOutputSink(win, runId, options) {
     totalBytes += bytes;
 
     // 落盘先做，而且**不管有没有超限都做**：截断只截「推给界面」的那条路
-    if (logWrittenBytes < logMaxBytes) {
+    if (persist && !logCapped) {
       logBuf += text;
       logBytes += bytes;
-      logWrittenBytes += bytes;
-    } else if (!logCapped) {
-      // 只在刚撞线时记一行（见 OUTPUT_LOG_MAX_BYTES 的注释），之后彻底停写
-      logCapped = true;
-      logBuf += '\n[日志已达 ' + limitLabel(logMaxBytes) + ' 上限，之后的输出没有写进这个文件]\n';
     }
 
     if (!truncated) {
@@ -321,6 +413,10 @@ function createOutputSink(win, runId, options) {
       }
     }
 
+    /*
+     * 攒满一批就刷。注意 logBytes 现在是「还没落盘的那部分」的字节数（脱敏后可能变小，
+     * 但缓冲本身还是原文，这条判据只看「攒了多少还没写」），和原来同样是合批信号。
+     */
     if (pendingBytes >= batchBytes || logBytes >= batchBytes) flush();
     else schedule();
   }
@@ -331,7 +427,8 @@ function createOutputSink(win, runId, options) {
    */
   function close() {
     if (closed) return;
-    flush();
+    // final=true：缓冲里最后那半个 token 也得交出去（收尾还攒着就等于丢尾巴）
+    flush(true);
     closed = true;
     if (timer) {
       clearTimeout(timer);
@@ -365,13 +462,14 @@ function createOutputSink(win, runId, options) {
 }
 
 /**
- * 启动清扫：删掉 3 天前的 `output-*.log`。
+ * 启动清扫：删掉 1 天前的 `output-*.log`。
  *
  * 为什么要清：日志是「跑一次产一个」，正常路径 close() 之后文件就没人再用了；
  * 但**崩溃 / 断电 / 被任务管理器强杀**时没人调 close()，文件会长期躺在临时目录里。
  *
  * 为什么按 mtime 而不是全删：上次崩溃前那份日志可能正是用户在查的证据，
- * 一启动就抹掉太狠。3 天足够覆盖「今天崩了明天来看」。
+ * 一启动就抹掉太狠。**1 天**（P2-3 从 3 天下调）够覆盖「今天崩了明天来看」，
+ * 而日志里是脱敏过的输出 —— 留在临时目录的每一份都是残留风险，别养三天。
  */
 function sweepOutputLogs(dir, maxAgeMs) {
   let removed = 0;
@@ -413,10 +511,14 @@ function register(deps) {
   /**
    * 造一个汇聚器。窗口用**函数**传进去：win 会被重建（macOS activate），
    * 捕获当时的引用会在窗口重建后把输出发进已经销毁的 webContents。
+   *
+   * `persist` 由调用方按「这次运行要不要落盘」传（见 runner:run 的 persistOutput）：
+   * 输出可能带着密码 / cookie / 鉴权头，落盘就是在 %TEMP% 留一份明文副本（P2-3）。
    */
-  const makeSink = (runId) => createOutputSink(getWindow, runId, { dir: outputDir });
+  const makeSink = (runId, persist) =>
+    createOutputSink(getWindow, runId, { dir: outputDir, persist: persist !== false });
 
-  // 启动时清掉崩溃残留的旧日志（只清 3 天前的，见 sweepOutputLogs 的注释）
+  // 启动时清掉崩溃残留的旧日志（只清 1 天前的，见 sweepOutputLogs 的注释）
   try {
     sweepOutputLogs(outputDir);
   } catch (e) {
@@ -476,6 +578,23 @@ function register(deps) {
   }
 
   /**
+   * 这次运行要不要把输出落盘（P2-3 的「不落盘输出」开关）。
+   *
+   * 判定口径：只有**明确传 false** 才关；不传 / 传别的（"false" / 0 / null）都按落盘走。
+   * 为什么不按 truthy 判：开关是「默认开、要关得显式关」—— 渲染层漏传一个字段时
+   * 应当是「照常落盘（已脱敏）」，而不是悄悄变成「这次不留日志、出了问题查不到」。
+   *
+   * 界面侧那个勾选框不在本批次范围（src/ 归别的批次），所以这一步先把
+   * **主进程侧的开关 + 契约**做出来：渲染层传 `{ persistOutput:false }` 即刻生效。
+   *
+   * @param {{persistOutput?: boolean}} payload
+   * @returns {boolean}
+   */
+  function resolvePersist(payload) {
+    return !(payload && payload.persistOutput === false);
+  }
+
+  /**
    * 单文件调试：按运行计划跑。
    *
    * 返回得很早（只把 runId 和命令给前端），真正的执行在后台推进，
@@ -518,7 +637,7 @@ function register(deps) {
      * 输出同样可能很多，而且「取消」时最容易丢最后几行。
      * 日志按**整段任务**一个文件（runId 是任务 id，不是某一步的进程 id）。
      */
-    const sink = makeSink(runId);
+    const sink = makeSink(runId, resolvePersist(payload));
     outputSinks.set(runId, sink);
 
     const finish = (result) => {
@@ -656,7 +775,9 @@ function register(deps) {
       file: plan.files[0] ? plan.files[0].name : '',
       className: plan.className,
       steps: plan.steps.length,
-      timeoutMs
+      timeoutMs,
+      /** 这次有没有把输出落盘（同 runner:run 的字段：界面据此决定要不要给日志入口） */
+      persistOutput: resolvePersist(payload)
     };
   }
 
@@ -915,7 +1036,7 @@ function register(deps) {
     let sink = null;
     const sinkOf = () => {
       if (!sink) {
-        sink = makeSink(realRunId);
+        sink = makeSink(realRunId, resolvePersist(payload));
         outputSinks.set(realRunId, sink);
       }
       return sink;
@@ -948,7 +1069,16 @@ function register(deps) {
       }
     });
 
-    return { ok: true, runId: realRunId, cmd: built.cmd, args: built.args, cwd: built.cwd, timeoutMs };
+    return {
+      ok: true,
+      runId: realRunId,
+      cmd: built.cmd,
+      args: built.args,
+      cwd: built.cwd,
+      timeoutMs,
+      /** 这次有没有把输出落盘（界面据此决定要不要给「打开完整日志」入口） */
+      persistOutput: resolvePersist(payload)
+    };
   });
 
   /** 取消正在跑的任务 */

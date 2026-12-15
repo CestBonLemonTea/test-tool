@@ -206,11 +206,24 @@ export function convertSelectionToVar(
   };
 }
 
+/** 整条文本里敏感值的占位（和界面上的打码一致） */
+const MASKED_SECRET = '••••••';
+
 /**
  * 整条记录转成便于粘贴的文本。
  * linkMap 是「关联记录 id → 可读标签」，缺省时保留原始 id（老调用方兼容）。
+ *
+ * P2-2：默认**脱敏**（账号密码 / 密钥变量 / secret 字段一律打码）——
+ * 这段文本会进剪贴板、会被粘给聊天窗口或外部工具，明文密码跟着走就是外泄。
+ * 确实要明文时由调用方显式传 `{ showSecrets: true }`（目前没有调用方这么做）。
  */
-export function recordToText(rec: any, conf: any, linkMap: Record<string, string> = {}): string {
+export function recordToText(
+  rec: any,
+  conf: any,
+  linkMap: Record<string, string> = {},
+  opts: { showSecrets?: boolean } = {}
+): string {
+  const showSecrets = !!(opts && opts.showSecrets);
   const d = rec.data || {};
   const lines: string[] = [`【${conf.name}】${rec.title}`];
 
@@ -236,7 +249,8 @@ export function recordToText(rec: any, conf: any, linkMap: Record<string, string
       .map((a) => {
         const head = String(a.label || '账号');
         const acc = String(a.account || '—');
-        const pwd = a.password ? `  密码：${a.password}` : '';
+        // P2-2：密码默认打码（以前直接把明文拼进文本）
+        const pwd = a.password ? `  密码：${showSecrets ? a.password : MASKED_SECRET}` : '';
         const role = Array.isArray(a.role) && a.role.length ? `  角色：${a.role.join('/')}` : '';
         const def = a.isDefault ? '（默认）' : '';
         const note = a.note ? `  备注：${a.note}` : '';
@@ -259,11 +273,61 @@ export function recordToText(rec: any, conf: any, linkMap: Record<string, string
     return list
       .filter((v) => v && v.name)
       .map((v) => {
-        const val = v.value ? ` = ${v.value}` : '';
+        // P2-2：标了密钥的变量值默认打码（和详情里 EnvVarsView 的显示口径一致）
+        const visible = showSecrets || !v.secret;
+        const val = v.value ? ` = ${visible ? v.value : MASKED_SECRET}` : '';
         const desc = v.desc ? `   // ${v.desc}` : '';
         return `  {{${v.name}}}${val}${desc}`;
       })
       .join('\n');
+  };
+
+  /**
+   * 环境变量（sites.variables，type: 'envvars'）→ 人话。
+   *
+   * P2-2：这个字段以前没分支，掉进最后的 `String(v)` —— 一条记录复制出去就是
+   * 整段 JSON，连「标了密钥」的值都明文带着走。这里按 siteFields 的读法
+   * （数组 / 对象 / KEY=VALUE 文本三种形状都认）展开，**标了 secret 的值打码**
+   * （和详情里 EnvVarsView 的显示口径一致）。
+   * 注意：存储层靠 secretPaths `variables[].value` 把**所有**值加密，那是落盘策略；
+   * 给人看的文本按每行的「密钥」标记打码，否则 host / tenant 这类非密钥值也没法读。
+   */
+  const fmtEnvVars = (raw: any): string => {
+    let list: any = raw;
+    if (typeof raw === 'string') {
+      const text = raw.trim();
+      if (!text) return '';
+      if (text.charAt(0) === '[' || text.charAt(0) === '{') {
+        try {
+          list = JSON.parse(text);
+        } catch (e) {
+          list = undefined;
+        }
+      } else {
+        list = undefined;
+      }
+    }
+    const isSecret = (x: any) => !!(x && (x.secret === true || x.secret === 'true' || x.secret === 1));
+    const lineOf = (key: string, value: string, secret: boolean) =>
+      `  ${key || '—'} = ${value ? (secret ? MASKED_SECRET : value) : ''}`;
+
+    if (Array.isArray(list)) {
+      return list
+        .filter((x) => x && typeof x === 'object')
+        .map((x) => lineOf(String(x.key != null ? x.key : x.name || ''), String(x.value == null ? '' : x.value), isSecret(x)))
+        .join('\n');
+    }
+    if (list && typeof list === 'object') {
+      return Object.keys(list)
+        .map((k) => {
+          const v = (list as any)[k];
+          if (v && typeof v === 'object') return lineOf(k, String(v.value == null ? '' : v.value), isSecret(v));
+          return lineOf(k, String(v == null ? '' : v), false);
+        })
+        .join('\n');
+    }
+    // 认不出的形状（含 KEY=VALUE 纯文本）：原样给出，别替人猜哪些是密钥
+    return typeof raw === 'string' ? raw : '';
   };
 
   for (const f of conf.fields) {
@@ -283,6 +347,19 @@ export function recordToText(rec: any, conf: any, linkMap: Record<string, string
     if (f.type === 'vars') {
       const txt = fmtVars(v);
       if (txt) lines.push(`${f.label}:\n${txt}`);
+      continue;
+    }
+
+    // 环境变量（网站管理）：密钥行的值默认打码
+    if (f.type === 'envvars') {
+      const txt = fmtEnvVars(v);
+      if (txt) lines.push(`${f.label}:\n${txt}`);
+      continue;
+    }
+
+    // 顶层 secret 字段：一律只报打码后的值，别把明文拼进文本
+    if (f.type === 'secret') {
+      lines.push(`${f.label}: ${showSecrets ? String(v) : MASKED_SECRET}`);
       continue;
     }
 

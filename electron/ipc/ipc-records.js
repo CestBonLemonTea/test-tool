@@ -9,8 +9,35 @@
  * 两个都用同一个名字会注册两次 → 启动直接崩（踩坑 #103）。
  */
 const faker = require('../../shared/faker');
-const { COLLECTION_MAP } = require('../../shared/collections');
+const { COLLECTION_MAP, EXPORT_MASK_FIELDS } = require('../../shared/collections');
 const { buildTemplate, templateFileName } = require('../../shared/importTemplate');
+/**
+ * 服务端脱敏（P2-5）。只给「调用方明确要求遮罩」的那条路用（records:* 的 maskSecrets:true），
+ * 默认路径**保持回完整数据**（界面要拿明文做「复制密码」「编辑账号」这些事，遮掉就废功能了）。
+ */
+const { maskEverything, maskByName, maskText } = require('../../shared/redact');
+
+/* ------------------------------------------------------------------ *
+ * P2-5：这条 IPC 边界的信任模型（写清楚，别让下一个人误以为有安全边界）
+ *
+ * 现状：`records:list` / `records:get` 回给渲染层的是**完整明文**（密码、密钥、
+ * variables[].value 都在里面），展示层的遮罩（RecordDetail / AccountsEditor 的 *** 
+ * 与「已填写（不在这里显示）」）**只是 UI 表现，不是安全边界**：
+ *   · 打开 devtools 就能在 IPC 回包里看到原值；
+ *   · 任何注入进渲染进程的脚本同样能拿到。
+ *
+ * 为什么不做成「默认脱敏 + 按需解密」：这个窗口的渲染层要干的事（复制密码、
+ * 编辑账号、拼 cURL、导出含密钥）**全都需要原值**，默认遮掉等于每条路径都要
+ * 再加一次「申请明文」的往返 —— 而这个应用是**本地单用户**、没有多租户/角色体系，
+ * 加一层并不能拦住「能开 devtools 的人」，只能拦住自己。
+ *
+ * 所以口径是：**本地单用户可信域**。真正的防护在别处（PIN 锁屏门禁、DPAPI 加密、
+ * 外发出口 redact/shareForModel、导出不含密钥）。
+ * 在这个前提下，本文件提供 `maskSecrets:true` 这个**显式选项**：
+ * 要在界面外展示一份「只有形状、没有值」的数据时（比如将来做只读分享/预览），
+ * 由调用方自己声明「我不要明文」—— 遮罩在**主进程**做，回包就已经是 ***。
+ * 默认仍回完整数据，行为不变（现有调用方零改动）。
+ * ------------------------------------------------------------------ */
 
 /* ------------------------------------------------------------------ *
  * D9：IPC 失败的**唯一约定**（这一批的边界改动，改之前先读这段）
@@ -136,6 +163,70 @@ function register(deps) {
   } = deps;
 
   /**
+   * 「已经过一次确认」的外部 .db 路径（P3-4）。**定义放在最前面**：
+   * data:import（在上）会往这里记一笔，backup:restore（在下）会来查 ——
+   * 定义写在引用之后虽然运行时没事（handler 是稍后调用的），但读的人会以为漏了声明。
+   *
+   * 为什么要有它：界面有两条恢复路径，**两条都已经有过一次确认**：
+   *   ① 备份列表的「恢复」按钮 → 先弹 Popconfirm「用这份备份恢复？」；
+   *   ② 导入时选了 .db → data:import 回 NEED_CONFIRM、界面弹确认框，用户点确定
+   *      之后才拿这个 file 去调 backup:restore。
+   * 而 backup:restore 的入参只有一个 `file`，光看它分不清「用户刚点的确定」和
+   * 「某个脚本直接调」——所以由 data:import 在这里记一笔：这条路径**已经问过人了**。
+   * 集合是模块级的（一次进程一份），只存「刚被确认过的外部 .db」。
+   */
+  const pendingRestore = new Set();
+
+  /** 路径比较键（Windows 不区分大小写；Linux 上保持原样） */
+  const ciKey = (p) => (process.platform === 'win32' ? String(p).toLowerCase() : String(p));
+
+  /**
+   * 这个 .db 是不是**应用自己的备份目录**里的文件。
+   *
+   * 是的话就当作「已经被问过」：界面那个「恢复」入口前面挂着 Popconfirm
+   * （SettingsPage 的「用这份备份恢复？」），用户点过才走到这里；
+   * 再问一次只是让人多点一下，而且会让现有 UI 那个按钮看起来没反应。
+   *
+   * 用 startsWith + 结尾分隔符比较（和 ipc-runner 的 openLog 同一个坑：
+   * 不带分隔符 `backups-evil` 也会命中）。
+   *
+   * @param {string} target
+   * @returns {boolean}
+   */
+  function isInAppBackupDir(target) {
+    const dir = String(store.backupDir || '');
+    if (!dir) return false;
+    const a = ciKey(path.resolve(target));
+    const b = ciKey(path.resolve(dir)).replace(/[\\/]+$/, '') + path.sep;
+    return a.indexOf(b) === 0;
+  }
+
+  /**
+   * 要不要把这批记录的密钥字段在主进程就打成 `***`（P2-5，默认 false）。
+   *
+   * 只有**调用方显式给 `maskSecrets:true`** 才遮 —— 现有 UI 全都要明文（复制密码 /
+   * 编辑账号 / 拼 cURL / 导出含密钥），默认遮掉等于把功能废了。信任模型见文件头那段。
+   *
+   * @param {any} record 一条记录（get / listPage 的形状）
+   * @returns {any} 打了码的**新对象**（入参不动）
+   */
+  function maskRecordSecrets(record) {
+    if (!record || typeof record !== 'object') return record;
+    const data = record.data;
+    if (!data || typeof data !== 'object') return record;
+    // 先按集合的 secretPaths 打码，再叠一层按名打码（字段名叫 token 的也盖住）
+    const byPath = maskEverything(record.collection, data);
+    let value = byPath && byPath.value !== undefined ? byPath.value : data;
+    try {
+      const byName = maskByName(value);
+      if (byName && byName.value !== undefined) value = byName.value;
+    } catch (e) {
+      /* 按名打码失败就只留 secretPaths 那一层 —— 已经遮掉主路径，不回退成明文 */
+    }
+    return Object.assign({}, record, { data: value });
+  }
+
+  /**
    * 列表（D3：**返回形状变了，不再返回裸数组**）。
    *
    * 为什么不再返回裸数组：
@@ -150,16 +241,29 @@ function register(deps) {
    *     total     同过滤条件下的真实条数（COUNT(*)，不受 LIMIT 影响）
    *     truncated items.length < total（false 才代表 items 就是全集）
    * 界面文案应该按 total 写，并且 truncated 时说明「显示 5000 / 共 N 条」。
+   *
+   * P2-5：`payload.maskSecrets === true` 时 items 里的密钥字段在主进程就打码（见 maskRecordSecrets）。
+   * 默认不遮（现有 UI 全都要明文），这条是给「只读展示 / 外部消费」那种调用方准备的。
    */
   handle('records:list', ipcWrap(async (e, payload) => {
     assertUnlocked();
-    const { collection, keyword, tag, favorite } = payload || {};
-    return store.listPage(collection, { keyword, tag, favorite });
+    const { collection, keyword, tag, favorite, maskSecrets } = payload || {};
+    const page = store.listPage(collection, { keyword, tag, favorite });
+    if (maskSecrets !== true) return page;
+    return Object.assign({}, page, { items: (page.items || []).map(maskRecordSecrets) });
   }));
 
-  handle('records:get', ipcWrap(async (e, { id }) => {
+  /**
+   * 单条记录。
+   *
+   * P2-5：`payload.maskSecrets === true` 时 data 里的密钥字段在主进程就打码
+   * （回包里就已经是 `***`，渲染层拿不到原值）。默认不遮 —— 详情页要复制密码。
+   */
+  handle('records:get', ipcWrap(async (e, { id, maskSecrets } = {}) => {
     assertUnlocked();
-    return store.get(id);
+    const rec = store.get(id);
+    if (maskSecrets !== true) return rec;
+    return maskRecordSecrets(rec);
   }));
 
   /**
@@ -353,6 +457,120 @@ function register(deps) {
     return fail('BAD_TARGET', '未知的清除目标：' + (what || '(空)'), { target: what });
   }));
 
+  /**
+   * 文本里的「名 = 值 / 名: 值」按名打码（P2-6 的第二层）。
+   *
+   * 为什么需要它：`maskText` 只认「值的形状」（11 位手机号 / eyJ / sk- …），
+   * 认不出 `X-Api-Key: abc123` 和 `password='SqlSecret'` 这种「键名 + 短值」——
+   * 而这两样恰是接口 Headers 和 SQL 里最常见的写法。
+   *
+   * **不新写一份词表**：把命中的名字塞进 `{name, value}` 形状交给 `maskByName`
+   * （它认识这个形状，词表也在 redact.js 里那唯一一份），看它是否把 value 打成了 `***`。
+   * 于是「哪些键名算密钥」这个口径始终只有 redact.js 一处 —— 它哪天扩词表，这里自动跟上。
+   *
+   * @param {string} text 自由文本（headers / sql / 变量说明…）
+   * @returns {string} 打码后的文本（认不出键名的部分原样不动）
+   */
+  function maskTextByNamePairs(text) {
+    if (typeof text !== 'string' || !text) return text;
+    const MASK = '***';
+    /** 试一次「这个名字算不算密钥」：走 maskByName 的 header 形状，不自己维护词表 */
+    const isSecretKey = (name) => {
+      try {
+        const probe = maskByName({ name: String(name), value: 'x' });
+        return !!(probe && probe.value && probe.value.value === MASK);
+      } catch (e) {
+        return false;
+      }
+    };
+    return text
+      .split('\n')
+      .map((line) => {
+        /*
+         * 两种写法各一条：
+         *   · 头写法   `X-Api-Key: abc123`（冒号，允许前后空格）
+         *   · 赋值写法 `password='SqlSecret'` / `token=abc`（等号，值可能带引号）
+         * 只替换「值」那一段，键名原样留着（它是选择器，不是秘密；而且留着才看得出
+         * 「这里原来有个 X-Api-Key」）。
+         */
+        const head = /^(\s*)([A-Za-z][\w-]*)(\s*:\s*)(\S.*)$/.exec(line);
+        if (head && isSecretKey(head[2])) return head[1] + head[2] + head[3] + MASK;
+        const eq = /^([\s\S]*?)([A-Za-z][\w-]*)(\s*=\s*)(['"]?)([^\s'"]*)(['"]?)([\s\S]*)$/.exec(line);
+        if (eq && isSecretKey(eq[2]) && eq[5]) {
+          return eq[1] + eq[2] + eq[3] + eq[4] + MASK + eq[6] + eq[7];
+        }
+        return line;
+      })
+      .join('\n');
+  }
+
+  /**
+   * 普通导出（!includeSecrets）的**内容脱敏**（P2-6）。
+   *
+   * 原来这条路只清 `SECRET_KEYS`（sites 的 accounts[].password / variables[].value），
+   * 而 `apis.headers` / `apis.body` / `apis.params` / `apis.respExample` / `sqls.sql` 这些
+   * 自由文本字段**始终明文** —— 它们恰恰是 `Authorization: Basic xxx`、`{"token":"abc"}`、
+   * `password='TopSecret'` 最常出现的地方。
+   *
+   * 为什么要脱敏而不是整字段清空：
+   *   清空等于把导出的可读性毁掉（接口的 Headers 全没了，导出去没法看）。
+   *   这里要的是「密钥被替换成 ***，其余内容原样」—— 所以走 `maskByName`（按名打码：
+   *   `{"token":"abc"}` → `{"token":"***"}`，headers 条目的 `{name,value}` 形状也认）
+   *   + 这些字段本身是**文本**（不是结构化 JSON），再叠一层按名打码就够。
+   *
+   * ⚠️ 范围明确（P2-6 的两半）：
+   *   · 本批次做的是**这里**（数据出口，写文件之前那一步）：按 `EXPORT_MASK_FIELDS`
+   *     这些声明来脱敏；
+   *   · `electron/store.js` 的 `exportAll` 同款改造**不在本批次范围**（那文件归
+   *     另一个批次改 P0-1 + P2-7），所以走 store 内部的调用方（测试 / 别的域）拿到的
+   *     payload 仍然是原样 —— 需要 lead 收口（见 docs/脱敏收敛建议.md 的「收口清单」）。
+   *
+   * @param {{records?: Array<{collection?: string, data?: {[k: string]: any}}>}} payload store.exportAll 的返回值
+   * @returns {{payload:object, masked:number}} masked = 被脱敏的字段数
+   */
+  function maskExportPayload(payload) {
+    let masked = 0;
+    if (!payload || !Array.isArray(payload.records)) return { payload, masked };
+    for (const rec of payload.records) {
+      if (!rec || typeof rec !== 'object') continue;
+      const fields = EXPORT_MASK_FIELDS[rec.collection] || [];
+      if (!fields.length || !rec.data || typeof rec.data !== 'object') continue;
+      for (const key of fields) {
+        const v = rec.data[key];
+        if (typeof v !== 'string' || !v) continue;
+        /*
+         * 三个入口各管一件事（口径和 shareForModel.forRecord 一致）：
+         *   ① maskText —— 正文里的手机号 / 邮箱 / 身份证 / JWT / sk- / Bearer、URL 主机名；
+         *   ② maskByName —— 结构化文本里的按名打码：`{"token":"abc"}` → `{"token":"***"}`。
+         *      这层要先把文本 `JSON.parse` 成结构才认得出（文本解析不了就跳过）；
+         *   ③ maskTextByNamePairs —— 非 JSON 的「键名 + 短值」：`X-Api-Key: abc123`、
+         *      `password='xxx'`、`token=abc`（Headers 与 SQL 里最常见的那两种写法）。
+         *      maskText 只认值形状、maskByName 只认 JSON 结构，这一类两边都漏。
+         */
+        let out = v;
+        try {
+          const t = maskText(out);
+          if (t && typeof t.value === 'string') out = t.value;
+        } catch (e) {
+          /* 脱敏器不可用：保持原文（下面按名那一层也已经尽力） */
+        }
+        try {
+          const parsed = JSON.parse(out);
+          const byName = maskByName(parsed);
+          if (byName && byName.value !== undefined) out = JSON.stringify(byName.value);
+        } catch (e) {
+          /* 不是 JSON 文本（headers / body 大多数不是）→ 走下面那层键名对 */
+        }
+        out = maskTextByNamePairs(out);
+        if (out !== v) {
+          rec.data[key] = out;
+          masked += 1;
+        }
+      }
+    }
+    return { payload, masked };
+  }
+
   handle('data:export', async (e, { includeSecrets, collection, ids } = {}) => {
     const stamp = new Date().toISOString().slice(0, 10);
     const conf = collection ? COLLECTION_MAP[collection] : null;
@@ -364,9 +582,23 @@ function register(deps) {
     });
     if (result.canceled || !result.filePath) return { ok: false };
     /* v0.100.2：ids 不传 = 全量（老调用方零改动） */
-    const payload = store.exportAll(!!includeSecrets, collection || null, Array.isArray(ids) ? ids : null);
-    fs.writeFileSync(result.filePath, JSON.stringify(payload, null, 2), 'utf8');
-    return { ok: true, file: result.filePath, count: payload.records.length };
+    const raw = store.exportAll(!!includeSecrets, collection || null, Array.isArray(ids) ? ids : null);
+    /**
+     * P2-6：普通导出（不含密钥）还要对自由文本字段按内容脱敏。
+     * `includeSecrets=true` 是用户明确要的「整库含明文」备份，**不动**（那是备份语义，
+     * 动了就等于备份恢复不回去）—— 但要在回执里如实带上它带着明文这件事。
+     */
+    const maskedCount = includeSecrets ? 0 : maskExportPayload(raw).masked;
+    fs.writeFileSync(result.filePath, JSON.stringify(raw, null, 2), 'utf8');
+    return {
+      ok: true,
+      file: result.filePath,
+      count: raw.records.length,
+      /** 这次有几个自由文本字段被按内容脱敏（0 = 没有命中 / 含密钥导出） */
+      maskedFields: maskedCount,
+      /** 含密钥导出带的是明文（界面要提醒，别当普通备份发出去） */
+      containsSecrets: !!includeSecrets
+    };
   });
 
   /**
@@ -446,6 +678,12 @@ function register(deps) {
       }
       try {
         const info = store.inspectDbFile(file);
+        /**
+         * P3-4：这里回的就是「要不要拿它覆盖整库」那个确认 —— 界面紧接着会用同一个 file
+         * 调 backup:restore。记一笔「这条路径已经问过人了」，免得那边再问第二遍
+         * （用户点了「确定」却又被问一次，或者干脆因为没人接 NEED_CONFIRM 而看起来没反应）。
+         */
+        pendingRestore.add(ciKey(file));
         return {
           ok: false,
           code: 'NEED_CONFIRM',
@@ -530,8 +768,24 @@ function register(deps) {
    *   失败时这里回 `{ok:false, code, message}`，code 直接来自 store
    *   （DB_VERSION_TOO_NEW / RESTORE_FAILED / RESTORE_PERSIST_FAILED / DB_CORRUPT …），
    *   界面能靠 code 判成失败并给出对应的下一步，不用读中文。
+   *
+   * ---- P3-4：外来 .db 覆盖整库，恢复前先验一遍、再问一句 ----
+   * 原来这里直接 store.restoreFrom(target)：能打开就往里走。
+   * store 侧**已经有一层结构校验**（inspectDbFile → validateDbHandle：必须有 records / meta 表、
+   * 关键列齐、case_api_links 列齐；restoreFrom 还会跑 integrity_check + DB_VERSION_TOO_NEW）——
+   * 那部分是 D7 做的，一直在。这一层补的是**边界上能看见、且覆盖前要问一句**：
+   *   · 验不过 → 带 code 的拒绝（DB_NOT_FOUND / DB_UNREADABLE / DB_NOT_WORKBENCH /
+   *     DB_SCHEMA_INVALID / DB_VERSION_TOO_NEW），一条数据都不动；
+   *   · 验得过且这次没被问过 → 回 `NEED_CONFIRM` + 要覆盖多少条 / 结构版本，
+   *     由调用方确认后带 `confirm:true` 再来（**不静默覆盖**）。
+   *
+   * 「这次算不算被问过」的判据（三条，都是**已经有确认动作**的路径）：
+   *   ① 调用方显式 `confirm:true`；
+   *   ② 文件在应用自己的备份目录里 —— 界面那个入口前面已经有 Popconfirm；
+   *   ③ 文件刚被 data:import 的确认框确认过（见 pendingRestore）。
+   * 其余（例如脚本拿一个白名单目录里的 .db 直接调）→ 先回 NEED_CONFIRM。
    */
-  handle('backup:restore', ipcWrap(async (e, { file } = {}) => {
+  handle('backup:restore', ipcWrap(async (e, { file, confirm } = {}) => {
     assertUnlocked();
     const name = String(file || '').trim();
     if (!name) return fail('BAD_PARAM', '缺少备份文件');
@@ -544,6 +798,58 @@ function register(deps) {
      */
     const bad = assertPathIn(target);
     if (bad) return bad;
+
+    /**
+     * ① 先验文件（P3-4）。store.inspectDbFile 做的是「能打开 + 关键表/列齐 + 读出结构版本与条数」，
+     *    验不过就不进入恢复 —— 错误码原样带回去（DB_NOT_FOUND / DB_UNREADABLE /
+     *    DB_NOT_WORKBENCH / DB_SCHEMA_INVALID），和 data:import 那条路同一套口径。
+     */
+    let info = null;
+    try {
+      info = store.inspectDbFile(target);
+    } catch (err) {
+      const code = (err && err.code) || 'DB_UNREADABLE';
+      const message = (err && err.message) || '这个 .db 读不了，已取消恢复（当前数据没有被改动）';
+      return fail(code, message, { file: target });
+    }
+    /**
+     * ② 版本上限预检：比程序新的库直接拒（store.restoreFrom 里会再判一次，这里先说清楚，
+     *    免得用户以为「点了恢复但没反应」）。
+     */
+    const currentVersion = typeof store.schemaVersion === 'function' ? store.schemaVersion() : 0;
+    if (info && Number(info.version) > Number(currentVersion)) {
+      return fail(
+        'DB_VERSION_TOO_NEW',
+        '这个备份的结构是 v' + info.version + '，当前程序只支持到 v' + currentVersion + '，请先升级程序再恢复',
+        { file: target, fromVersion: info.version, currentVersion }
+      );
+    }
+    /**
+     * ③ 二次确认（P3-4 新增契约）：这次「有没有被问过」见上面三条判据。
+     *    没被问过就只回一份「要覆盖什么」的回执，**不动库**。
+     */
+    const askedAlready = confirm === true || isInAppBackupDir(target) || pendingRestore.has(ciKey(target));
+    if (!askedAlready) {
+      return {
+        ok: false,
+        code: 'NEED_CONFIRM',
+        needConfirm: true,
+        mode: 'db',
+        file: target,
+        recordCount: info ? info.recordCount : 0,
+        fromVersion: info ? info.version : 0,
+        currentVersion,
+        message:
+          '恢复会用这个 .db 覆盖当前整库（' +
+          (info ? info.recordCount : 0) +
+          ' 条记录，结构 v' +
+          (info ? info.version : 0) +
+          '），恢复前会自动给当前库留一份安全备份。确认要覆盖吗？'
+      };
+    }
+    // 用过即销：同一条「已确认」不能反复放行（下次还要再问）
+    pendingRestore.delete(ciKey(target));
+
     try {
       const res = store.restoreFrom(target);
       loadSettings();

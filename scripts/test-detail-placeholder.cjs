@@ -1371,6 +1371,25 @@ const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
       /taken\.has\(p\.key\)/.test(sfSrc) && /跳过/.test(sfSrc),
       'no duplicate skip'
     );
+    /*
+     * P3-2：标了「密钥」的环境变量在表单里不许明文显示 ——
+     * 默认 type=password 掩码，点眼睛按钮才切明文（和详情页 RecordDetail 的 secret 字段同一个口径）。
+     */
+    check(
+      'P3-2：密钥变量值默认掩码（type 随 reveal 状态切 password / text）',
+      /type=\{r\.secret && !revealed\[rKey\] \? 'password' : 'text'\}/.test(sfSrc),
+      'secret value still plain'
+    );
+    check(
+      'P3-2：密钥行有显示 / 隐藏按钮且写明当前状态与变量名',
+      /aria-label=\{[\s\S]{0,160}(revealed\[rKey\] \? '隐藏' : '显示')[\s\S]{0,200}明文/.test(sfSrc),
+      'reveal button missing'
+    );
+    check(
+      'P3-2：非密钥行不显示眼睛按钮（只在 r.secret 行出现）',
+      /\{r\.secret \? \([\s\S]{0,400}EyeOutlined/.test(sfSrc),
+      'eye button not gated by secret'
+    );
 
     const formSrc = fs.readFileSync(path.join(ROOT, 'src', 'components', 'RecordForm.tsx'), 'utf8');
     check('v0.82.1：保存路径确实套用了 dropEmptyEnvVars', /dropEmptyEnvVars\(/.test(formSrc), 'not wired into save');

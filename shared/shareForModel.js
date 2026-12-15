@@ -26,13 +26,16 @@
  * 三条共同承诺：返回**新对象**、不改入参、**幂等**（同输入跑两次，值不变、第二次 hits 空）。
  *
  * ============================================================
- * 降级（缺件不许崩）
+ * 降级（缺件不许崩，但只许往「拦」的方向降）
  * ============================================================
  * 依赖是**惰性 require + try/catch**：
  *   · redact.js 缺失 / 导出不全 / 调用抛错 → 用本文件里的「最保守本地打码」顶上
  *     （密钥名一律 ***、地址主机一律 ***、整条 Windows 路径一律 ***），并写警告；
- *   · sharePolicy.js 缺失 / 导出不全 → 用本地规则判 never（宁可多拦）；
- *   · sharePolicy.js 加载了但**调用**抛错 → 直接按「拦截」处理（安全侧宁可错杀）。
+ *   · sharePolicy.js 缺失 / 导出不全 → **一律拦截**（blocked:true、data:null）。
+ *     v1.3.7 改（审查报告 P1-3）：原来是「用本地规则判一下、判不出就放行」，
+ *     那等于「sharePolicy.js 被误删 / 打包缺失」时 never 记录退化成可外发。
+ *     判据不对称：错拦一次的代价是「这个功能暂时用不了」，漏放一次的代价是「生产数据出去了」。
+ *   · sharePolicy.js 加载了但**调用**抛错 → 同样按「拦截」处理（口径同上，一直如此）。
  * 这条链路跟 scripts/mcp-test-tool.cjs 的 checkBlocked / maskData 是同一套口径。
  *
  * 零依赖：本文件只 require 同目录的 ./redact.js 和 ./sharePolicy.js（都是纯函数模块），
@@ -141,6 +144,30 @@ function fbHeaderShape(node) {
   return null;
 }
 
+/**
+ * 兜底版的「JSON 字符串容器」解析（和 redact.js 的 parseJsonContainer 同口径，故意分开写：
+ * 那边是红的模块，这边还得能自己跑）。
+ * @returns {Array|Object|null}
+ */
+function fbParseJsonContainer(s) {
+  if (typeof s !== 'string' || !s || s.length > 1000000) return null;
+  const t = s.trim();
+  if (!t) return null;
+  const c = t.charAt(0);
+  if (c !== '[' && c !== '{') return null;
+  try {
+    const v = JSON.parse(s);
+    if (Array.isArray(v)) return v;
+    if (v && typeof v === 'object') {
+      const proto = Object.getPrototypeOf(v);
+      if (proto === Object.prototype || proto === null) return v;
+    }
+    return null;
+  } catch (e) {
+    return null;
+  }
+}
+
 /** 兜底文本脱敏：地址主机 / Bearer / JWT / sk- / 长十六进制 / 整条 Windows 路径，一律 *** */
 function fbMaskText(text, hits, trail) {
   if (typeof text !== 'string' || !text) return text;
@@ -176,6 +203,24 @@ function fbMaskText(text, hits, trail) {
   out = out.replace(FB_SK_RE, push('token'));
   out = out.replace(FB_HEX_RE, push('token'));
 
+  /*
+   * 鉴权头 / 键名对（P1-1 的兜底）：`Authorization: Basic xxx`、`X-Api-Key: abc123`、
+   * `"token":"abc"`。用 FB_SECRET_RE 当词表（它比 redact.js 那份宽，兜底就该更凶）。
+   */
+  out = out.replace(
+    /(?<![A-Za-z0-9_-])([A-Za-z][A-Za-z0-9_-]{0,39})([ \t]*[:=][ \t]*)(?:(Bearer|Basic|Digest|Token|ApiKey|Api-Key|Negotiate|NTLM|OAuth|JWT|SSO)[ \t]+)?((?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;"'\r\n]+))/gi,
+    function (m, name, sep, scheme, value) {
+      if (!value || !FB_SECRET_RE.test(name)) return m;
+      const bare = /^["']([^"']*)["']$/.exec(value);
+      const target = bare && bare[1] !== undefined ? bare[1] : value;
+      if (!target || target === MASK) return m;
+      hits.push({ path: trail || '', kind: 'secret' });
+      const head = scheme ? scheme + ' ' : '';
+      const q = bare ? value.charAt(0) : '';
+      return name + sep + head + q + MASK + q;
+    }
+  );
+
   return out;
 }
 
@@ -184,6 +229,20 @@ function fallbackMask(data) {
   const hits = [];
 
   function walk(node, trail) {
+    /*
+     * JSON 字符串形态的容器（P0-2 的兜底）：`variables: '[{"key":"TOKEN","value":"…"}]'`。
+     * 解析 → 递归 → **真有命中才写回**（没命中不动原串：保住格式，也保住幂等）。
+     */
+    if (typeof node === 'string') {
+      const parsed = fbParseJsonContainer(node);
+      if (parsed) {
+        const before = hits.length;
+        const next = walk(parsed, trail);
+        if (hits.length > before) return JSON.stringify(next);
+        return node;
+      }
+      return fbMaskText(node, hits, trail);
+    }
     if (Array.isArray(node)) return node.map((v, i) => walk(v, trail + '[' + i + ']'));
     if (node && typeof node === 'object') {
       const proto = Object.getPrototypeOf(node);
@@ -195,7 +254,8 @@ function fallbackMask(data) {
         const v = node[k];
         const byHeader = !!shape && k === shape.valueKey && FB_SECRET_RE.test(node[shape.nameKey]);
         if (byHeader || FB_SECRET_RE.test(k)) {
-          if (v === undefined || v === null || v === '' || v === MASK) {
+          // 布尔标志位不是秘密（P3-1）：兜底也要按这个口径，别把 `secret:true` 抹掉
+          if (v === undefined || v === null || v === '' || v === MASK || typeof v === 'boolean') {
             out[k] = v;
             continue;
           }
@@ -207,25 +267,10 @@ function fallbackMask(data) {
       }
       return out;
     }
-    if (typeof node === 'string') return fbMaskText(node, hits, trail);
     return node;
   }
 
   return { value: walk(data, ''), hits };
-}
-
-/**
- * 策略模块不可用时的本地判定：只认「明确写了禁止」的几种形状。
- * 宁可多拦（`blocked:true` / `sharePolicy:false` 之类都算），也不许漏放。
- */
-function fallbackIsBlocked(data) {
-  if (!data || typeof data !== 'object') return false;
-  const v = data.sharePolicy;
-  if (typeof v === 'string' && /^(never|block|blocked|deny|forbidden|no-?export)$/i.test(v.trim())) return true;
-  if (v && typeof v === 'object' && (v.never === true || v.blocked === true || v.allow === false)) return true;
-  if (data.sharePolicy === false && data.shareNever === true) return true;
-  if (data.blocked === true || data.shareBlocked === true) return true;
-  return false;
 }
 
 /* ============================================================
@@ -246,10 +291,15 @@ function forRecord(collection, data) {
   /* ---- ① 能不能发 ---- */
   const policy = loadPolicy();
   if (!policy) {
-    warnings.push('外发策略模块异常（' + deps.policyError + '），已降级为本地规则判定');
-    if (fallbackIsBlocked(data)) {
-      return { allowed: false, blocked: true, data: null, hits: [], warnings };
-    }
+    /*
+     * 策略模块不可用 → **直接拦截**（P1-3）。
+     * 原来这里走 fallbackIsBlocked：认得出 never 就拦，认不出就放行 —— 那是 fail-open，
+     * 而「sharePolicy.js 被误删 / 打包缺失」恰恰是它最可能发生的时刻。
+     * 判据不对称：错拦一次 = 功能暂时用不了（用户还能改 sharePolicy 或修模块）；
+     * 漏放一次 = 标了「禁止外发」的记录出去了，收不回来。
+     */
+    warnings.push('外发策略模块异常（' + deps.policyError + '），已按「拦截」处理：未知策略一律不外发');
+    return { allowed: false, blocked: true, data: null, hits: [], warnings };
   } else {
     let blocked = false;
     try {
@@ -387,8 +437,9 @@ function forDigest(payload, fields) {
   /* ---- ① 聚合来源也可能是一条记录：照样先问策略 ---- */
   const policy = loadPolicy();
   if (!policy) {
-    warnings.push('外发策略模块异常（' + deps.policyError + '），已降级为本地规则判定');
-    if (fallbackIsBlocked(payload)) return deny();
+    /* 同 forRecord：策略模块不可用 → 直接拦（P1-3，不再 fail-open） */
+    warnings.push('外发策略模块异常（' + deps.policyError + '），已按「拦截」处理：未知策略一律不外发');
+    return deny();
   } else {
     let blocked = false;
     try {

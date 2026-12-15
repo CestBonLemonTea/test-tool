@@ -1066,7 +1066,7 @@ check('结构：ipc-guard 是唯一注册入口（router 由它构造）',
     const tamperedDb = path.join(tamperDir, 'tampered.db');
     storeMod.exportDbTo(tamperedDb);
 
-    const restored = await call('backup:restore', { file: tamperedDb });
+    const restored = await call('backup:restore', { file: tamperedDb, confirm: true });
     const cleared = (restored && restored.execPathsCleared) || [];
     check(
       '恢复备份：把里面不合规的可执行路径清掉并回报清单',

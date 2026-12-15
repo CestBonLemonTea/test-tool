@@ -534,6 +534,18 @@ const call = (channel, payload) =>
   const bkBeforeRestore = await call('backup:now');
   const notesBeforeRestore = (await call('records:counts')).notes;
   await call('records:save', { collection: 'sqls', data: { name: '备份之后才会出现', sql: 'select 1' } });
+  /*
+   * P3-4：backup:restore 的二次确认契约（破坏性操作不许悄无声息发生）。
+   *
+   * 判据（三条，都是「已经有过确认动作」的路径，不算静默覆盖）：
+   *   ① 调用方显式 confirm:true；
+   *   ② 文件在应用自己的备份目录里 —— 界面那个「恢复」入口前面已经挂了 Popconfirm；
+   *   ③ 文件刚被 data:import 的确认框确认过（同一次会话里记过一笔）。
+   * 其余（脚本拿白名单目录里一个 .db 直接调）→ 先回 NEED_CONFIRM。
+   *
+   * 这里这条走的是 ②（只给文件名 = 备份目录里的那份），所以**照常直接恢复**，
+   * 不需要再传 confirm —— 这正是界面现有那条「恢复」按钮的路径，行为必须不变。
+   */
   const restored = await call('backup:restore', { file: path.basename(bkBeforeRestore.file) });
   check('恢复备份成功并报出记录数', restored.ok && restored.recordCount > 0, restored);
   check('恢复带密码的备份后会重新上锁', restored.locked === true && restored.settings.hasPin === true, {
@@ -721,7 +733,36 @@ const call = (channel, payload) =>
     check('退出时会调 runner.cancelAll()（M2：以前全仓零调用）', /cancelAll\(\)/.test(mainSrc2), 'no cancelAll');
     check('有子进程在跑时先 preventDefault、杀完再 app.exit（不卡死也不假退）', /event\.preventDefault\(\)/.test(quitBlock) && /app\.exit\(/.test(quitBlock), 'no preventDefault/exit');
     check('单实例锁失败后立刻 return（不再注册初始化链）', /requestSingleInstanceLock\(\)\)\s*\{[\s\S]{0,800}?\breturn;/.test(mainSrc2), 'still continues');
-    check('uncaughtException 写 debug.log（不再只 console.error）', /uncaughtException'[\s\S]{0,400}debug\.log/.test(mainSrc2), 'not logged');
+    check('uncaughtException 写 debug.log（不再只 console.error）', /uncaughtException'[\s\S]{0,400}debugLog\(/.test(mainSrc2) && /function debugLog\([\s\S]{0,200}?debug\.log/.test(mainSrc2), 'not logged');
+    /*
+     * P2-7 / P3-6 契约（这一批新钉的，防回退）：
+     *   · 日志只有 appendLogFile 一个写入口（脱敏 + 上限都在里面，实现在 store.js），
+     *     main 里不许再散落 appendFileSync；
+     *   · selfcheck 只在非正式包生效（app.isPackaged 直接禁用），且写盘前过脱敏。
+     */
+    const storeLogSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'store.js'), 'utf8');
+    check(
+      'P2-7：main 自己不再 appendFileSync 写日志（统一走 store.appendLogFile）',
+      !/fs\.appendFileSync\(/.test(mainSrc2.replace(/^\s*\/\*[\s\S]*?\*\//gm, '')) && /store\.appendLogFile\(/.test(mainSrc2),
+      'raw append left'
+    );
+    check(
+      'P2-7：日志写入口有大小上限（超限砍半），不是无限增长',
+      /LOG_MAX_BYTES/.test(storeLogSrc) && /st\.size > LOG_MAX_BYTES/.test(storeLogSrc) && /function appendLogFile/.test(storeLogSrc),
+      'no log cap'
+    );
+    check(
+      'P2-7：日志写前脱敏（路径折叠 + 正则打码走 shared/redact）',
+      /function scrubLogText/.test(storeLogSrc) && /maskPath\(/.test(storeLogSrc) && /maskText\(/.test(storeLogSrc),
+      'no scrub'
+    );
+    check(
+      'P2-7：store 把日志实现暴露给 main（唯一一份，不各写一套）',
+      /scrubLogText,\n/.test(storeLogSrc) && /appendLogFile,/.test(storeLogSrc),
+      'not exported'
+    );
+    check('P3-6：selfcheck 在正式包（app.isPackaged）禁用', /function selfcheckEnabled/.test(mainSrc2) && /app\.isPackaged/.test(mainSrc2), 'packaged still enabled');
+    check('P3-6：selfcheck 写盘前过 scrub（bodyHead 不再原样落盘）', /bodyHead[\s\S]{0,900}scrubLogText/.test(mainSrc2), 'bodyHead raw');
     check('uncaughtException 会弹一次「请重启」提示', /uncaughtException'[\s\S]{0,2000}showErrorBox\(/.test(mainSrc2) && /请重启/.test(mainSrc2), 'no dialog');
     check('IPC 注入的是异步版启动（M6：spawn 的 error 是异步的）', /launchJmeter:\s*\(jmxFile\)\s*=>\s*sharedHelpers\.launchJmeterAsync/.test(mainSrc2), 'sync launch still wired');
   }

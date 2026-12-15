@@ -129,15 +129,53 @@ const DATA_DIR = (() => {
 })();
 
 /**
+ * 日志上限（P2-7）：startup.log / debug.log 都是「一直 append、从来没删」。
+ *
+ * 一份 2026-12 的实测：debug.log 12 KB，跑一年就是几 MB；更麻烦的是
+ * 堆栈里带着绝对路径（`C:\Users\<用户名>\AppData\Roaming\…`）和调用参数 ——
+ * 我们给窗口标题打码、给 AI 出口脱敏，却把明文路径写进了同目录的日志。
+ *
+ * 所以两条一起改（写前脱敏 + 超过上限砍半）。
+ *
+ * 实现**不在这个文件里**：脱敏 + 上限只有一份，在 electron/store.js
+ * （`scrubLogText` / `appendLogFile`，两个都要被 main 和 store 自己写日志用）。
+ * 抄第二份就是「改一处漏五处」的老毛病，P0-1 那批问题全是这么来的。
+ */
+
+/**
  * 启动诊断日志：无条件写（不依赖 TT_DEBUG）。
  * 出问题时看 %APPDATA%\测试工作台\startup.log 就知道卡在哪一步。
  */
 function logStartup(msg) {
+  store.appendLogFile(path.join(DATA_DIR, 'startup.log'), msg);
+}
+
+/**
+ * 调试日志（TT_DEBUG=1 才写）。堆栈 / 路径一律过脱敏（P2-7）。
+ *
+ * 单独一个入口是必须的：原来 6 处直接往 debug.log 追加（各自拼字符串、各自带堆栈），
+ * 改一处漏五处（脱敏就白做了）。
+ */
+function debugLog(msg) {
+  store.appendLogFile(path.join(DATA_DIR, 'debug.log'), msg);
+}
+
+/** 日志文本脱敏（转发 store 那一份，别在 main 里再抄一套） */
+function scrubLogText(text) {
+  return store.scrubLogText(text);
+}
+
+/** 自检关闭标记：`TT_SELFCHECK` 只在非正式包上生效（P3-6） */
+function selfcheckEnabled() {
+  if (String(process.env.TT_SELFCHECK || '') !== '1') return false;
   try {
-    fs.appendFileSync(path.join(DATA_DIR, 'startup.log'), `[${new Date().toISOString()}] ${msg}\n`);
+    /* 正式包（asar 打包）一律禁用：这个开关的作用是排查白屏，
+       但它会把 body 前 100 字写进 cwd 下的 _selfcheck.json —— 那不是该进正式包的能力 */
+    if (app && app.isPackaged) return false;
   } catch (e) {
-    /* 写不了就算了，不能因为日志影响启动 */
+    return false;
   }
+  return true;
 }
 
 /**
@@ -370,8 +408,13 @@ function createWindow() {
    * 这个钩子把页面真实状态写进 json，用来区分：
    *   协议没加载 / IPC 没起来 / React 挂载失败 —— 三种白屏原因，一眼分得清。
    * 正常启动不写任何文件。
+   *
+   * P3-6：它会把 `document.body.innerText` 前 100 字写进 cwd 下的 _selfcheck.json ——
+   * 页面里可能有记录标题、客户名、内网地址。两道收口：
+   *   ① **正式包（app.isPackaged）直接禁用**：排查白屏的能力不该随安装包发出去；
+   *   ② 开发模式下写之前过 scrub（路径折叠 + 正则打码），不把页面明文原样落盘。
    */
-  if (String(process.env.TT_SELFCHECK || '') === '1') {
+  if (selfcheckEnabled()) {
     const outFile = path.join(process.cwd(), '_selfcheck.json');
     win.webContents.on('did-finish-load', async () => {
       try {
@@ -389,10 +432,25 @@ function createWindow() {
             'bodyHead: (document.body.innerText||"").slice(0,100)' +
             '}'
         );
-        fs.writeFileSync(outFile, JSON.stringify({ ok: true, info: JSON.parse(info) }, null, 2), 'utf8');
+        /* 写盘前 scrub：bodyHead / title 可能带记录标题、客户名、内网地址 */
+        const parsed = JSON.parse(info);
+        if (parsed && typeof parsed === 'object') {
+          for (const k of Object.keys(parsed)) {
+            if (typeof parsed[k] === 'string') parsed[k] = scrubLogText(parsed[k]);
+          }
+        }
+        fs.writeFileSync(outFile, JSON.stringify({ ok: true, info: parsed }, null, 2), 'utf8');
         logStartup('[selfcheck] 页面状态已写入 ' + outFile);
       } catch (e) {
-        try { fs.writeFileSync(outFile, JSON.stringify({ ok: false, error: String((e && e.message) || e) }, null, 2), 'utf8'); } catch (e2) { /* 忽略 */ }
+        try {
+          fs.writeFileSync(
+            outFile,
+            JSON.stringify({ ok: false, error: scrubLogText(String((e && e.message) || e)) }, null, 2),
+            'utf8'
+          );
+        } catch (e2) {
+          /* 忽略 */
+        }
       }
     });
   }
@@ -782,20 +840,10 @@ app.whenReady().then(async () => {
     }
     initialized = true;
     logStartup('startup complete');
-    if (DEBUG) {
-      try {
-        fs.appendFileSync(path.join(DATA_DIR, 'debug.log'), `[${new Date().toISOString()}] ready, db=${store.dbPath}\n`);
-      } catch (e) {
-        /* ignore */
-      }
-    }
+    if (DEBUG) debugLog('ready, db=' + store.dbPath);
   } catch (err) {
     logStartup('FATAL ' + ((err && err.stack) || err));
-    try {
-      fs.appendFileSync(path.join(DATA_DIR, 'debug.log'), `[${new Date().toISOString()}] FATAL ${(err && err.stack) || err}\n`);
-    } catch (e) {
-      /* ignore */
-    }
+    debugLog('FATAL ' + ((err && err.stack) || err));
     dialog.showErrorBox('启动失败', String((err && err.stack) || err));
     app.quit();
   }
@@ -865,14 +913,7 @@ app.on('before-quit', (event) => {
     finalPersist = typeof store.flushPersist === 'function' ? store.flushPersist() : (store.persist(), null);
     if (finalPersist && finalPersist.ok === false) {
       console.error('[main] final persist failed', finalPersist.state && finalPersist.state.lastError);
-      try {
-        fs.appendFileSync(
-          path.join(DATA_DIR, 'debug.log'),
-          `[${new Date().toISOString()}] PERSIST_FAILED ${(finalPersist.state && finalPersist.state.lastError) || 'unknown'}\n`
-        );
-      } catch (e2) {
-        /* ignore */
-      }
+      debugLog('PERSIST_FAILED ' + ((finalPersist.state && finalPersist.state.lastError) || 'unknown'));
     }
   } catch (e) {
     /**
@@ -880,11 +921,7 @@ app.on('before-quit', (event) => {
      * 控制台留一份，debug.log 再留一份（用户反馈丢数据时靠它定位）。
      */
     console.error('[main] final persist failed', e);
-    try {
-      fs.appendFileSync(path.join(DATA_DIR, 'debug.log'), `[${new Date().toISOString()}] PERSIST_FAILED ${(e && e.stack) || e}\n`);
-    } catch (e2) {
-      /* ignore */
-    }
+    debugLog('PERSIST_FAILED ' + ((e && e.stack) || e));
   }
   if (tray) {
     tray.destroy();
@@ -945,22 +982,13 @@ let crashNotified = false;
 
 process.on('uncaughtException', (err) => {
   const stack = (err && err.stack) || String(err);
-  const line = `[${new Date().toISOString()}] UNCAUGHT ${stack}\n`;
   console.error('[main] uncaught', err);
-  try {
-    fs.appendFileSync(path.join(DATA_DIR, 'debug.log'), line);
-  } catch (e) {
-    /* 写不了日志也不能在这里再抛一次 */
-  }
+  debugLog('UNCAUGHT ' + stack);
   logStartup('UNCAUGHT ' + String((err && err.message) || err));
   try {
     store.persist();
   } catch (e) {
-    try {
-      fs.appendFileSync(path.join(DATA_DIR, 'debug.log'), `[${new Date().toISOString()}] PERSIST_FAILED ${(e && e.stack) || e}\n`);
-    } catch (e2) {
-      /* ignore */
-    }
+    debugLog('PERSIST_FAILED ' + ((e && e.stack) || e));
   }
   if (!crashNotified) {
     crashNotified = true;

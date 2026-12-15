@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import { Input, Button, Checkbox, Tooltip, Modal } from 'antd';
-import { PlusOutlined, DeleteOutlined, ImportOutlined } from '@ant-design/icons';
+import { PlusOutlined, DeleteOutlined, ImportOutlined, EyeOutlined, EyeInvisibleOutlined } from '@ant-design/icons';
 import { parseKeyValueText } from '../../../shared/envResolve';
 import { toast } from '../../msg';
 
@@ -163,6 +163,19 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
   const { rows, asString } = useMemo(() => parseEnvVars(value), [value]);
   const [pasteOpen, setPasteOpen] = useState(false);
   const [pasteText, setPasteText] = useState('');
+  /**
+   * P3-2：标了「密钥」的变量**默认掩码**，点眼睛按钮才看明文 ——
+   * 和详情页 RecordDetail 的 secret 字段同一个口径（以前这里用普通 Input 明文显示）。
+   */
+  const [revealed, setRevealed] = useState<Record<string, boolean>>({});
+  /**
+   * 一行密钥的「是否已点开明文」状态槽。
+   *
+   * 用行号做 key 会有一个小坑：上面删掉一行、下标整体前移，原先点开的那一行
+   * 就会把「已显示」状态带给新占这个位置的另一行。所以优先用变量名（改名/重排都跟着走），
+   * 没填名字的新行才退回行号。
+   */
+  const revealKeyOf = (r: EnvVarRow, i: number) => (r.key ? 'k:' + r.key : 'i:' + i);
 
   const update = (next: EnvVarRow[]) => onChange(serializeEnvVars(next, asString));
   const setCell = (i: number, patch: Partial<EnvVarRow>) => {
@@ -218,7 +231,9 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((r, i) => (
+            {rows.map((r, i) => {
+              const rKey = revealKeyOf(r, i);
+              return (
               <tr key={i}>
                 <td>
                   <Input
@@ -230,13 +245,36 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
                   />
                 </td>
                 <td>
-                  <Input
-                    size="small"
-                    className={r.secret ? 'mono' : ''}
-                    value={r.value}
-                    placeholder={r.secret ? '存密码 / token' : '默认值'}
-                    onChange={(e) => setCell(i, { value: e.target.value })}
-                  />
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 2 }}>
+                    <Input
+                      size="small"
+                      className={r.secret ? 'mono' : ''}
+                      /*
+                        密钥行默认 type=password（掩码），点右边眼睛按钮才切成 text。
+                        没有走 Input.Password：它自带的眼睛按钮 aria-label 是英文且不可改，
+                        这里要和 RecordDetail 一样给中文「显示 / 隐藏『变量名』明文」。
+                      */
+                      style={{ flex: 1, minWidth: 0 }}
+                      type={r.secret && !revealed[rKey] ? 'password' : 'text'}
+                      value={r.value}
+                      placeholder={r.secret ? '存密码 / token' : '默认值'}
+                      onChange={(e) => setCell(i, { value: e.target.value })}
+                    />
+                    {r.secret ? (
+                      <Button
+                        type="text"
+                        size="small"
+                        icon={revealed[rKey] ? <EyeInvisibleOutlined /> : <EyeOutlined />}
+                        aria-label={
+                          (revealed[rKey] ? '隐藏' : '显示') +
+                          '「' +
+                          (r.key || '第 ' + (i + 1) + ' 个变量') +
+                          '」明文'
+                        }
+                        onClick={() => setRevealed((prev) => ({ ...prev, [rKey]: !prev[rKey] }))}
+                      />
+                    ) : null}
+                  </div>
                 </td>
                 <td style={{ textAlign: 'center' }}>
                   <Checkbox
@@ -256,7 +294,8 @@ export function EnvVarsEditor({ value, onChange }: EditorProps) {
                   />
                 </td>
               </tr>
-            ))}
+              );
+            })}
           </tbody>
         </table>
       ) : (

@@ -420,6 +420,25 @@ assertPromptClean(prompt, 'clusterNotes');
   check('回填后的 key 里仍有原主机名（界面挂着的那张卡就是这个 key）', !!timeoutNote && timeoutNote.key.indexOf(SECRET_HOST) >= 0, timeoutNote && timeoutNote.key);
   check('发出去的 prompt 里那一类的 key 是脱敏版（不含主机名）', prompt.indexOf('key：' + KEY_TIMEOUT) < 0, 'raw key sent');
   check('prompt 里那一类的 key 是 host-N 化名版', /key：connect to http:\/\/host-\d+/.test(prompt), prompt.match(/key：connect[^\n]*/));
+
+  /* ============================================================
+   * 3b. v1.3.7（审查报告 P1-4）：报告名也是自由文本，必须脱敏
+   * ============================================================
+   * 原来 reportName 直接 trim 后就进 prompt —— 「客户A-生产-172.16.3.4-压测」这种
+   * 报告名（客户名 + 内网地址）原样外发。现在和记录标题一样过 forPaste。
+   */
+  {
+    configureOn();
+    exchange(replyByPromptKeys((key, i) => ({ key, note: '注脚-' + i, where: '先看-' + i })));
+    const SECRET_REPORT = '客户A-生产-172.16.3.4-压测 D:\\AI_Workspace\\客户A项目\\report';
+    calls.length = 0;
+    const rr = await handlers['ai:clusterNotes']({}, { clusters: threeClusters(), reportName: SECRET_REPORT, lang: 'java' });
+    check('报告名带敏感值也能正常返回', rr.ok === true, rr.code);
+    const p = calls.length ? promptTextOf(calls[0]) : '';
+    check('prompt 里有报告名那一行', /报告：/.test(p), p.slice(0, 200));
+    check('报告名里的内网地址没进 prompt（P1-4）', p.indexOf('172.16.3.4') < 0, p.slice(0, 300));
+    check('报告名里的工作区前缀被折叠掉了（P1-4）', p.indexOf('AI_Workspace') < 0, p.slice(0, 300));
+  }
 }
 
 /* ============================================================

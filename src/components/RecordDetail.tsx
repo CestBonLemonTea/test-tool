@@ -552,15 +552,19 @@ export default function RecordDetail({
   const copyAsFormat = async () => {
     const d = record.data || {};
     if (copyFormat === 'json') {
-      await copy(JSON.stringify(d, null, 2), true, 'JSON 已复制');
+      // P2-2：JSON 是完整原始数据（含密码明文）—— 复制出去同样走 secret=true 定时清空
+      await copy(JSON.stringify(d, null, 2), true, 'JSON 已复制，30 秒后自动清空');
       return;
     }
     if (copyFormat === 'curl') {
       // 和列表页同一个口径：按当前环境拼完整地址再复制（拼不出来退回记录里的 url）
-      await copy(buildCurl(record, envUrlOf(record)), false, 'cURL 已复制');
+      // P2-2：cURL 含鉴权头 / 密钥，和 json / text 一样走 secret=true（剪贴板定时清空）
+      await copy(buildCurl(record, envUrlOf(record)), true, 'cURL 已复制，30 秒后自动清空');
       return;
     }
-    await copy(recordToText(record, conf, links), true, '整条已复制');
+    // P2-2：文本里账号密码 / 密钥已打码（recordToText 默认脱敏），
+    // 剪贴板照样走 secret=true 定时清空 —— 和 json / curl 同一口径
+    await copy(recordToText(record, conf, links), true, '整条已复制，30 秒后自动清空');
   };
   const recordId = record ? record.id : '';
 

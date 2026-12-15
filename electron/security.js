@@ -40,12 +40,56 @@ function available() {
   }
 }
 
-/** 用 Windows DPAPI（Electron safeStorage）加密；不可用时退化为 base64 并打标，便于识别 */
+/**
+ * 用 Windows DPAPI（Electron safeStorage）加密。
+ *
+ * P3-3 修复前：DPAPI 不可用时这里**退化**成 `raw:` + base64 —— 那层 base64
+ * 只要读一下就能解回明文，等于「写了密文的壳，存的还是明文」：库被拷走
+ * （备份 / 同步盘 / 另一台机器）照样能直接看懂所有密码。
+ *
+ * 现在的口径：**宁可存不进去，也不存退化形态**。
+ *   · DPAPI 可用 → `enc:` + safeStorage 密文（正常路径）
+ *   · DPAPI 不可用 → 抛带 code 的错误（`ENCRYPT_UNAVAILABLE`），由调用方决定
+ *     「拒绝保存」还是「告诉用户这台机器不能存敏感字段」。不静默、不降级。
+ *
+ * 为什么不干脆返回空串：空串会被当成「用户把密码清空了」写回库里 ——
+ * 那就从「存不了明文」变成了「悄悄毁掉老数据」，比退化更糟。
+ *
+ * **历史数据仍然可读**：已经落成 `raw:` 的老记录，decryptResult 照旧能解出来
+ * （见下面的分支）。不动它，是因为「改不回明文的老用户」比「新数据不再退化」
+ * 更该优先保护 —— 要清掉这批老 raw 记录得单独给用户一个显式动作。
+ */
 function encrypt(plain) {
   if (plain === undefined || plain === null || plain === '') return '';
   const s = String(plain);
-  if (!available()) return PREFIX_RAW + Buffer.from(s, 'utf8').toString('base64');
+  if (!available()) {
+    /*
+     * Object.assign 而不是「new Error 再往上挂字段」：返回值类型自然就是
+     * Error & {code: string}，不用写 any 强转（检查脚本会盯类型错误）。
+     */
+    throw Object.assign(
+      new Error('这台机器的系统加密（DPAPI）不可用，为了不存明文，敏感字段没有保存'),
+      { code: 'ENCRYPT_UNAVAILABLE' }
+    );
+  }
   return PREFIX_ENC + safeStorage.encryptString(s).toString('base64');
+}
+
+/**
+ * 加密前的可用性检查（给「想在保存前就给用户一句人话提示」的调用方用）。
+ *
+ * 直接用 encrypt() 抛错也行 —— 那个错会在 IPC 那层被包成带 code 的错误；
+ * 这里只是把手口提前，不用在界面里靠「保存失败」才发现。
+ *
+ * @returns {{ok:boolean, code?:string, message?:string}}
+ */
+function canEncrypt() {
+  if (available()) return { ok: true };
+  return {
+    ok: false,
+    code: 'ENCRYPT_UNAVAILABLE',
+    message: '这台机器的系统加密（DPAPI）不可用，敏感字段将不会被保存（不会退回明文）'
+  };
 }
 
 /**
@@ -120,4 +164,4 @@ async function verifyPin(pin, salt, hash) {
   }
 }
 
-module.exports = { available, encrypt, decrypt, decryptResult, hashPin, verifyPin };
+module.exports = { available, canEncrypt, encrypt, decrypt, decryptResult, hashPin, verifyPin };

@@ -24,6 +24,8 @@ import api from '../api';
 import { toast } from '../msg';
 // 列宽分配（v0.81.1）：下限抬升 + 亏空再分配，纯函数，单独放在 shared/ 便于单测
 import { allocateWidths } from '../../shared/columnWidths';
+// P2-1：搜索要排除的敏感字段和主进程同一个事实源（store.js 的 searchableDataExpr 也读它）
+import { SECRET_KEYS } from '../../shared/collections';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import RecordForm from './RecordForm';
 import FilterPopover from './FilterPopover';
@@ -227,47 +229,114 @@ type Props = {
 
 
 /**
- * 把 data 转成可搜索文本，**排除密码字段**。
+ * 把 data 转成可搜索文本，**排除敏感字段**。
  *
  * 为什么需要：前端有一层本地过滤（filtered），
  * 直接 JSON.stringify(data) 会把密码拼进去 → 搜密码明文能命中。
  *
- * 排除规则和 store.js 的 searchableDataExpr 保持一致：
- *   - 顶层 secret 字段（type === 'secret'）→ 排除
- *   - 嵌套路径（accounts[].password）→ 整个数组字段排除
+ * P2-1：排除规则不再自己写一份，**直接从 shared/collections 的 SECRET_KEYS 派生**
+ * （和 store.js 的 searchableDataExpr 读的是同一张表）：
+ *   - 顶层密钥字段（'password' 这种不带 [] 的路径）→ 整个键排除
+ *   - 嵌套路径（'accounts[].password' / 'variables[].value'）→ 数组里对应的叶子排除，
+ *     父字段其它列（账号名、变量名）照常能搜
+ * 另外保留老的顶层 password / secret / token 兜底：不传 secretPaths 的旧调用方也搜不到密码。
  */
-function searchableText(data: any): string {
+function searchableText(data: any, secretPaths: string[] = []): string {
+  // 顶层整条排除的键
+  const topSkip = new Set<string>(['password', 'secret', 'token']);
+  // 数组字段里要排除的叶子：accounts → {password}、variables → {value}
+  const arraySkip: Record<string, Set<string>> = { accounts: new Set(['password']) };
+  for (const p of secretPaths || []) {
+    const m = /^(\w+)\[\]\.(\w+)$/.exec(String(p));
+    if (m) {
+      if (!arraySkip[m[1]]) arraySkip[m[1]] = new Set();
+      arraySkip[m[1]].add(m[2]);
+      continue;
+    }
+    topSkip.add(String(p));
+  }
+
+  /**
+   * 递归清掉命中规则的叶子。
+   *
+   * @param node     当前节点
+   * @param fieldKey 所属顶层字段名（用 arraySkip 查这一列要排除哪些叶子）
+   * @param mode     'element' = 数组元素 {key,value,secret}：按叶子名跳过
+   *                 'map'     = 字段值是「字典」形状 {KEY: 值} / {KEY: {value,secret}}：
+   *                             键名保留（能按变量名搜），值一律当敏感丢掉
+   */
+  const scrub = (node: any, fieldKey: string | null, mode: 'element' | 'map' = 'element'): any => {
+    if (node === null || node === undefined) return node;
+    if (Array.isArray(node)) return node.map((item: any) => scrub(item, fieldKey, 'element'));
+    if (typeof node !== 'object') return node;
+    const skip = fieldKey ? arraySkip[fieldKey] : null;
+    const copy: any = {};
+    for (const k of Object.keys(node)) {
+      if (mode === 'element') {
+        if (skip && skip.has(k)) continue;
+        copy[k] = scrub(node[k], fieldKey, 'element');
+        continue;
+      }
+      /*
+       * map 形状：
+       *   {KEY: {value, secret}} → 这一项本身就是元素，按 element 规则递归（value 被跳过）
+       *   {KEY: '值'}           → 值没有归属列可认，按「值敏感」丢掉；只留最后的键名
+       */
+      const v = node[k];
+      if (v && typeof v === 'object' && !Array.isArray(v)) {
+        copy[k] = scrub(v, fieldKey, 'element');
+      } else if (skip && skip.has('value')) {
+        // 值丢掉、键名留着（变量名能搜，值搜不到）
+        copy[k] = '';
+      } else {
+        copy[k] = scrub(v, fieldKey, 'element');
+      }
+    }
+    return copy;
+  };
+
   const out: any = {};
   for (const k of Object.keys(data || {})) {
-    let v = data[k];
+    if (topSkip.has(k)) continue;
+    let v: any = data[k];
 
-    // 关键：accounts 存的是 **JSON 字符串**（不是数组），
+    // 关键：accounts / variables 存的是 **JSON 字符串**（不是数组），
     // 要先 parse 再处理，否则整个字符串（含密码）会被拼进搜索文本。
-    if (typeof v === 'string' && v.trim().startsWith('[')) {
+    if (typeof v === 'string' && /^[[{]/.test(v.trim())) {
       try {
         const parsed = JSON.parse(v);
-        if (Array.isArray(parsed)) v = parsed;
+        if (parsed && typeof parsed === 'object') v = parsed;
       } catch (e) {
         /* 不是 JSON，保持原样 */
       }
     }
 
-    // 账号数组：只保留非密码字段
-    if (Array.isArray(v) && v.length && typeof v[0] === 'object') {
-      out[k] = v.map((item: any) => {
-        const copy: any = {};
-        for (const ik of Object.keys(item || {})) {
-          if (ik === 'password' || ik === 'secret' || ik === 'token') continue;
-          copy[ik] = item[ik];
-        }
-        return copy;
-      });
+    /*
+     * 纯文本 KEY=VALUE 形态（siteFields.parseEnvVars 认的第三种形状）：
+     * 不是 JSON，走不到上面的 parse 分支，值会原样进搜索文本。
+     * 这个字段的 secretPaths 声明了「值敏感」→ 只留 `=` 前的键名（变量名照常能搜）。
+     */
+    const skipLeaf = arraySkip[k];
+    if (skipLeaf && skipLeaf.has('value') && typeof v === 'string' && !/^[[{]/.test(v.trim())) {
+      out[k] = v
+        .split(/\r?\n/)
+        .map((line: string) => {
+          const eq = line.indexOf('=');
+          return eq >= 0 ? line.slice(0, eq).trim() : line.trim();
+        })
+        .filter(Boolean);
+      continue;
+    }
+    /*
+     * 字典形状（siteFields.parseEnvVars 的 `{KEY: 值}` / `{KEY: {value, secret}}`）：
+     * 平铺那种 `{TOKEN: 'abc'}` 没有 secret 位，按 secretPaths 声明「值敏感」整个丢掉值。
+     */
+    if (skipLeaf && skipLeaf.has('value') && v && typeof v === 'object' && !Array.isArray(v)) {
+      out[k] = scrub(v, k, 'map');
       continue;
     }
 
-    // 顶层密码类字段
-    if (k === 'password' || k === 'secret' || k === 'token') continue;
-    out[k] = v;
+    out[k] = scrub(v, k);
   }
   return JSON.stringify(out);
 }
@@ -749,9 +818,9 @@ export default function CollectionPage({
       buildHayIndex(
         all,
         (r: any) => String(r && r.id ? r.id : ''),
-        (r: any) => (r ? recordHay(r, searchableText(r.data || {})) : '')
+        (r: any) => (r ? recordHay(r, searchableText(r.data || {}, (SECRET_KEYS as any)[conf.key] || [])) : '')
       ),
-    [all]
+    [all, conf.key]
   );
 
   /**
@@ -1342,7 +1411,12 @@ export default function CollectionPage({
       }
       const target = list.find((a) => a.isDefault) || list[0];
       if (target.password) return copy(target.password, true, '密码已复制，30 秒后自动清空');
-      if (target.account) return copy(target.account, false, '账号已复制');
+      /*
+       * P2-2：账号也是登录凭据的一半 —— AccountsEditor 里点账号复制一直走 secret=true
+       * （用户明确要求「账号与密码共用同一套定时清空机制」），这里以前漏了，传的是 false。
+       * 对齐后两处提示文案也一致。
+       */
+      if (target.account) return copy(target.account, true, '账号已复制，30 秒后自动清空');
       toast('这个账号没填账号或密码', 'warning');
       return;
     }
@@ -1355,10 +1429,14 @@ export default function CollectionPage({
        * 复制 cURL 要拼上当前环境（v0.81.0）：接口记录只存 /api/refund，
        * 直接复制出去的是半截地址，粘到终端必然 404。envUrlOf 拿不到地址时返回空串，
        * 这时退回记录里原有的 url —— 也就是老记录存整条地址的情况，行为不变。
+       *
+       * P2-2：cURL 里可能带着鉴权头 / 密码 / 密钥 —— 和详情页 copyAsFormat 同一个口径，
+       * 一律走 secret=true（主进程 30 秒后内容没变就清空剪贴板）。
        */
-      return copy(buildCurl(r, envUrlOf(r)), false, 'cURL 已复制');
+      return copy(buildCurl(r, envUrlOf(r)), true, 'cURL 已复制，30 秒后自动清空');
     }
-    return copy(recordToText(r, conf, linkMap), false, '整条已复制');
+    // P2-2：整条文本里有账号密码 / 变量值 —— 和详情页 copyAsFormat 对齐，走 secret=true
+    return copy(recordToText(r, conf, linkMap), true, '整条已复制，30 秒后自动清空');
   };
 
   /**

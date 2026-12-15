@@ -33,12 +33,19 @@ fs.mkdirSync(tmpRoot, { recursive: true });
 /* ------------------------------------------------------------------ *
  * 0. 桩：electron.safeStorage（DPAPI）
  * ------------------------------------------------------------------ */
+/**
+ * DPAPI 可用性开关（P3-3 用）：true = 正常（默认），false = 模拟「这台机器的
+ * safeStorage 用不了」。security.js 的 available() 就是读这个开关 ——
+ * 直接改 exports 上的 available 不起作用（encrypt 里调的是模块内部的函数引用），
+ * 只有桩住 electron.safeStorage 才对所有调用方都生效。
+ */
+let dpapiAvailable = true;
 const origLoad = Module._load;
 Module._load = function (request) {
   if (request === 'electron') {
     return {
       safeStorage: {
-        isEncryptionAvailable: () => true,
+        isEncryptionAvailable: () => dpapiAvailable,
         encryptString: (s) => Buffer.from('enc:' + s, 'utf8'),
         decryptString: (b) => {
           const text = b.toString('utf8');
@@ -338,6 +345,42 @@ function corruptDataRow(file, id, rawData) {
     check('decrypt 兼容旧用法：解不开仍返回空串', security.decrypt(alienCipher('ALIEN:secret')) === '');
     check('decryptResult：空值算成功', security.decryptResult('').ok === true && security.decryptResult(null).ok === true);
     check('decryptResult：没有前缀的明文原样返回（老数据）', security.decryptResult('plaintext').value === 'plaintext');
+  }
+
+  /* ================================================================== *
+   * 1.5 P3-3：safeStorage（DPAPI）不可用时**不许退化成 base64**
+   *
+   * 病历：encrypt() 在 isEncryptionAvailable() === false 时返回
+   * `raw:` + base64 —— 那层 base64 读一下就能解回明文，等于「套了密文壳、存的还是明文」。
+   * 现在的契约：不可用时**抛带 code 的错误**（ENCRYPT_UNAVAILABLE），不静默、不降级；
+   * 已经落成 `raw:` 的历史数据仍然读得出来（不动老用户的数据）。
+   * ================================================================== */
+  {
+    /* 通过桩开关模拟「这台机器 DPAPI 用不了」（走真实 available() → encrypt 路径） */
+    dpapiAvailable = false;
+    let encErr = null;
+    let encVal = null;
+    try {
+      encVal = security.encrypt('SHOULD_NOT_BE_STORED');
+    } catch (e) {
+      encErr = e;
+    }
+    check('P3-3：DPAPI 不可用时 encrypt 抛错（不再返回 raw: base64）', !!encErr && encErr.code === 'ENCRYPT_UNAVAILABLE', encErr && encErr.code);
+    check('P3-3：抛错时不返回任何「看着像密文」的值', encVal === null, encVal);
+    check('P3-3：错误文案说清「为了不存明文没保存」', !!encErr && /不存明文/.test(String(encErr.message || '')), encErr && encErr.message);
+    check(
+      'P3-3：canEncrypt() 给出可预检的结论（界面能提前提示）',
+      security.canEncrypt().ok === false && security.canEncrypt().code === 'ENCRYPT_UNAVAILABLE',
+      security.canEncrypt()
+    );
+
+    /* 历史 raw: 数据仍然读得出来（不因为收紧就毁掉老用户的数据） */
+    const legacyRaw = 'raw:' + Buffer.from('OLD_BASE64_DATA', 'utf8').toString('base64');
+    check('P3-3：历史上的 raw: 数据仍能解出来（不动老数据）', security.decryptResult(legacyRaw).value === 'OLD_BASE64_DATA', security.decryptResult(legacyRaw));
+
+    dpapiAvailable = true;
+    check('P3-3：DPAPI 恢复了就照常加密（没把正常路径弄坏）', String(security.encrypt('ok-plain')).indexOf('enc:') === 0, security.encrypt('ok-plain'));
+    check('P3-3：空值仍然返回空串（空密码不是「要存明文」）', security.encrypt('') === '', security.encrypt(''));
   }
 
   /* ================================================================== *
@@ -1737,6 +1780,276 @@ function corruptDataRow(file, id, rawData) {
     check('SettingsPage：超过 100 MB 提醒清理大文本字段', /DB_WARN_BYTES/.test(settingsSrc) && /库偏大，建议清理大文本字段/.test(settingsSrc));
     check('SettingsPage：库体积可以手动刷新（不是只在首屏取一次）', /onClick=\{refreshInfo\}/.test(settingsSrc));
     check('store.js：dbStats 用 PRAGMA 量体积（不是 db.export()，那会把整库复制一遍）', /PRAGMA page_count/.test(storeSrc) && !/function dbStats\(\)[\s\S]{0,600}db\.export\(\)/.test(storeSrc));
+  }
+
+  /* ================================================================== *
+   * 18.5 P2-7：日志有大小上限 + 写前脱敏（功能级，不只是源码正则）
+   * ================================================================== */
+  {
+    const logDir = path.join(tmpRoot, 'log-cap');
+    fs.mkdirSync(logDir, { recursive: true });
+    const logFile = path.join(logDir, 'debug.log');
+    const limit = store.LOG_MAX_BYTES;
+    check('P2-7：store 暴露 LOG_MAX_BYTES（上限只是配置项、不是写死在两处）', typeof limit === 'number' && limit > 0, limit);
+
+    /* 灌满：每行 1 KB、400 行 ≈ 400 KB > 256 KB 上限 */
+    const filler = 'x'.repeat(1000);
+    for (let i = 0; i < 400; i += 1) store.appendLogFile(logFile, 'line ' + i + ' ' + filler);
+    const sizeAfter = fs.statSync(logFile).size;
+    check('P2-7：写超过上限后日志被截断（不再无限增长）', sizeAfter <= limit, { sizeAfter, limit });
+    check('P2-7：截断后保留了最新内容（不是一清到底）', /line 399 /.test(fs.readFileSync(logFile, 'utf8')), 'old line only');
+    {
+      /* 从换行处切：截断后的每一行都该是完整行（以 `[时间戳]` 起头），不能有半截话 */
+      const linesAfterCut = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean);
+      check(
+        'P2-7：截断从换行处切（没有半截行）',
+        linesAfterCut.length > 0 && linesAfterCut.every((l) => /^\[\d{4}-\d\d-\d\dT/.test(l)),
+        linesAfterCut.slice(0, 2)
+      );
+    }
+
+    /* 脱敏：路径折叠 + 正则打码 */
+    store.appendLogFile(
+      logFile,
+      'FAIL at C:\\Users\\Alice\\AppData\\Roaming\\test-tool\\store.js:512 phone 13900001111 token sk-abcdefghijklmnop1234'
+    );
+    const tail = fs.readFileSync(logFile, 'utf8').split('\n').filter(Boolean).slice(-1)[0] || '';
+    check('P2-7：日志折叠了绝对路径（用户名不落盘）', tail.indexOf('Alice') < 0 && tail.indexOf('C:\\') >= 0, tail);
+    check('P2-7：日志打码了手机号 / sk- 密钥', tail.indexOf('13900001111') < 0 && tail.indexOf('sk-abcdefghijklmnop1234') < 0, tail);
+
+    /* 脱敏器被删 / 抛错时也不许把原文写进去（fail-closed 的后备） */
+    check('P2-7：scrubLogText 对空值不抛、回空串', store.scrubLogText('') === '' && store.scrubLogText(undefined) === '', '');
+  }
+
+  /* ================================================================== *
+   * 19. P0-1（字符串形态）：sites.accounts / variables 存成 JSON 字符串时
+   *     也必须加密、导出清空、v7 回扫扫得到
+   *
+   * 病历：前端 siteFields.tsx / AccountsEditor 把这两个字段存成 **JSON 字符串**
+   * （只有迁移 v5 搬过来的老记录才是数组）。原来的 applySecretPath / plainSecretPaths
+   * 都只认数组 → 「新建站点 → 填账号密码 → 保存」这条最日常的路径**明文入库**：
+   * 落盘可搜到明文、exportAll(false) 清不掉、v7 迁移扫不到。
+   * ================================================================== */
+  {
+    const dir = path.join(tmpRoot, 'p01-string-shape');
+    fs.mkdirSync(dir, { recursive: true });
+    await store.init(dir);
+
+    const PW = 'STR_PLAIN_PW_P01';
+    const TOK = 'STR_PLAIN_TOK_P01';
+    const saved = store.save({
+      collection: 'sites',
+      data: {
+        name: '字符串形态站点',
+        url: 'https://str-shape.test.local',
+        // 前端真实存盘形状：JSON 字符串
+        accounts: JSON.stringify([{ label: '管理员', account: 'admin', password: PW, isDefault: true, note: '', tags: [] }]),
+        variables: JSON.stringify([{ key: 'TOKEN', value: TOK, secret: true }])
+      },
+      tags: []
+    });
+    store.persist(); // 立刻落盘（不等 400ms 防抖；文件型驱动下就是 checkpoint）
+
+    /* ---- 19.1 落盘：三个文件（data.db / -wal / .prev）都不许有明文 ---- */
+    const dbFiles = [path.join(dir, 'data.db'), path.join(dir, 'data.db-wal'), path.join(dir, 'data.db.prev')].filter((f) =>
+      fs.existsSync(f)
+    );
+    let plainFound = [];
+    for (const f of dbFiles) {
+      const buf = fs.readFileSync(f);
+      if (buf.indexOf(Buffer.from(PW)) >= 0) plainFound.push(path.basename(f) + ':' + PW);
+      if (buf.indexOf(Buffer.from(TOK)) >= 0) plainFound.push(path.basename(f) + ':' + TOK);
+    }
+    check('P0-1 字符串形态：落盘文件里搜不到明文密码/token', plainFound.length === 0, plainFound);
+
+    /* ---- 19.2 落盘形态：仍是字符串（保形），但值已经是 enc: ---- */
+    {
+      const initSqlJs = require(path.join(proj, 'node_modules', 'sql.js'));
+      const SQL = await initSqlJs({
+        locateFile: (f) => path.join(path.dirname(require.resolve(path.join(proj, 'node_modules', 'sql.js'))), f)
+      });
+      const db = new SQL.Database(new Uint8Array(fs.readFileSync(path.join(dir, 'data.db'))));
+      const res = db.exec("SELECT data FROM records WHERE id = '" + saved.id + "'");
+      const diskData = res && res.length ? JSON.parse(res[0].values[0][0]) : {};
+      db.close();
+      check('P0-1 字符串形态：磁盘上 accounts 仍是 JSON 字符串（没被改成数组 → 界面读不到）', typeof diskData.accounts === 'string', typeof diskData.accounts);
+      const accParsed = JSON.parse(diskData.accounts || '[]');
+      check(
+        'P0-1 字符串形态：accounts[].password 已是 enc: 密文',
+        accParsed.length === 1 && String(accParsed[0].password).indexOf('enc:') === 0,
+        accParsed[0] && accParsed[0].password
+      );
+      const varsParsed = JSON.parse(diskData.variables || '[]');
+      check(
+        'P0-1 字符串形态：variables[].value 已是 enc: 密文',
+        varsParsed.length === 1 && String(varsParsed[0].value).indexOf('enc:') === 0,
+        varsParsed[0] && varsParsed[0].value
+      );
+      /* 读回来还是明文（加密/解密成对） */
+      const back = store.get(saved.id);
+      check('P0-1 字符串形态：存进去的密码原样读得回来（加密不是把人数据毁了）', JSON.parse(back.data.accounts)[0].password === PW, back.data.accounts);
+      check('P0-1 字符串形态：变量值原样读得回来', JSON.parse(back.data.variables)[0].value === TOK, back.data.variables);
+    }
+
+    /* ---- 19.3 导出（不含密钥）：字符串形态也要清空 ---- */
+    const exp = store.exportAll(false, 'sites');
+    const expRec = exp.records.find((r) => r.id === saved.id);
+    check(
+      'P0-1 字符串形态：exportAll(false) 把 accounts[].password 清空',
+      !!expRec && JSON.stringify(expRec.data).indexOf(PW) < 0,
+      expRec && expRec.data.accounts
+    );
+    check(
+      'P0-1 字符串形态：exportAll(false) 把 variables[].value 清空',
+      !!expRec && JSON.stringify(expRec.data).indexOf(TOK) < 0,
+      expRec && expRec.data.variables
+    );
+    check(
+      'P0-1 字符串形态：导出后账号名/变量名还在（别为了清空把整条抹掉）',
+      !!expRec && JSON.stringify(expRec.data).indexOf('admin') >= 0 && JSON.stringify(expRec.data).indexOf('TOKEN') >= 0,
+      expRec && expRec.data
+    );
+
+    /* ---- 19.4 迁移：plainSecretPaths 能扫到字符串形态的明文 ---- */
+    {
+      const rawStrShape = {
+        accounts: JSON.stringify([{ password: 'p' }, { password: 'enc:xx' }]),
+        variables: JSON.stringify([{ key: 'T', value: 'v' }])
+      };
+      const paths = migrations.plainSecretPaths(rawStrShape, ['accounts[].password', 'variables[].value']);
+      check('P0-1 字符串形态：plainSecretPaths 扫得到 accounts[].password', paths.indexOf('accounts[].password#0') >= 0, paths);
+      check('P0-1 字符串形态：plainSecretPaths 扫得到 variables[].value', paths.indexOf('variables[].value#0') >= 0, paths);
+      /* 已加密的不算明文；解析不了的整串按明文拦截（不静默跳过） */
+      const half = migrations.plainSecretPaths({ accounts: JSON.stringify([{ password: 'enc:x' }]) }, ['accounts[].password']);
+      check('P0-1 字符串形态：已加密的不再被算成明文', half.length === 0, half);
+      const broken = migrations.plainSecretPaths({ accounts: 'KEY=VALUE-not-json' }, ['accounts[].password']);
+      check('P0-1 字符串形态：解析不了的整串按明文拦截（不静默跳过）', broken.length === 1, broken);
+    }
+
+    /* ---- 19.5 端到端：v6 老库 + 字符串形态明文 → 打开库跑 v7 → 明文没了 ---- */
+    {
+      const v6dir = path.join(tmpRoot, 'p01-string-v7');
+      fs.mkdirSync(v6dir, { recursive: true });
+      seedDb(path.join(v6dir, 'data.db'), {
+        version: 6,
+        records: [
+          {
+            id: 'r_v6_str_plain',
+            collection: 'sites',
+            title: 'v6 字符串形态明文站',
+            data: {
+              name: 'v6 字符串形态明文站',
+              accounts: JSON.stringify([{ label: '默认账号', account: 'u1', password: 'V6_STR_PLAIN', isDefault: true }]),
+              variables: JSON.stringify([{ key: 'TK', value: 'V6_STR_TOK' }])
+            }
+          }
+        ],
+        recordColumns: ['id', 'collection', 'title', 'data', 'tags', 'favorite', 'created_at', 'updated_at', 'deleted_at']
+      });
+      const info2 = await store.init(v6dir);
+      check('P0-1 字符串形态：v6 库升上来跑了 v7', !!(info2.migration && info2.migration.ran.indexOf(7) >= 0), info2.migration);
+      const disk2 = fs.readFileSync(path.join(v6dir, 'data.db'));
+      check('P0-1 字符串形态：v7 之后磁盘上没有明文密码', disk2.indexOf(Buffer.from('V6_STR_PLAIN')) < 0, 'plaintext remains');
+      check('P0-1 字符串形态：v7 之后磁盘上没有明文 token', disk2.indexOf(Buffer.from('V6_STR_TOK')) < 0, 'plaintext remains');
+      const rec2 = store.get('r_v6_str_plain');
+      check(
+        'P0-1 字符串形态：v7 之后密码仍能正常解出来（数据没丢）',
+        !!rec2 && JSON.parse(rec2.data.accounts)[0].password === 'V6_STR_PLAIN',
+        rec2 && rec2.data.accounts
+      );
+
+      /* 幂等：再开一次不重复加密、不改坏 */
+      store.setMeta('schemaVersion', 6);
+      store.persist();
+      store.close();
+      const info3 = await store.init(v6dir);
+      check('P0-1 字符串形态：v7 重跑不报错（幂等）', !!(info3.migration && info3.migration.ran.indexOf(7) >= 0), info3.migration);
+      const rec3 = store.get('r_v6_str_plain');
+      check(
+        'P0-1 字符串形态：重跑后密码还是原值',
+        !!rec3 && JSON.parse(rec3.data.accounts)[0].password === 'V6_STR_PLAIN',
+        rec3 && rec3.data.accounts
+      );
+      const disk3 = fs.readFileSync(path.join(v6dir, 'data.db'));
+      check('P0-1 字符串形态：重跑后仍然没有明文', disk3.indexOf(Buffer.from('V6_STR_PLAIN')) < 0, 'plaintext remains');
+    }
+
+    /* ---- 19.6 字符串形态下「解不开的密文」契约仍然成立（P0-1 原本的语义不能被搬家弄丢） ---- */
+    {
+      const dirAlien = path.join(tmpRoot, 'p01-string-alien');
+      fs.mkdirSync(dirAlien, { recursive: true });
+      seedDb(path.join(dirAlien, 'data.db'), {
+        version: REAL_VERSION,
+        records: [
+          {
+            id: 'r_str_alien',
+            collection: 'sites',
+            title: '字符串形态 + 别人机器的密文',
+            data: {
+              name: '字符串形态 + 别人机器的密文',
+              accounts: JSON.stringify([
+                { label: '管理员', account: 'admin', password: alienCipher('ALIEN:P-admin'), isDefault: true },
+                { label: '普通', account: 'user', password: 'enc:' + Buffer.from('enc:readable-pwd', 'utf8').toString('base64') }
+              ])
+            }
+          }
+        ]
+      });
+      await store.init(dirAlien);
+      const recAlien = store.get('r_str_alien');
+      const accsAlien = JSON.parse(recAlien.data.accounts);
+      check('P0-1 字符串形态：解不开的那一个 password 被移除（不是变空串）', !('password' in accsAlien[0]), accsAlien[0]);
+      check('P0-1 字符串形态：同一条里能解开的照常给明文', accsAlien[1].password === 'readable-pwd', accsAlien[1]);
+      check(
+        'P0-1 字符串形态：记录上标了 __secretUnreadable',
+        Array.isArray(recAlien.__secretUnreadable) && recAlien.__secretUnreadable.indexOf('accounts[].password') >= 0,
+        recAlien.__secretUnreadable
+      );
+
+      /* 再保存一次（解不开的传 ''）→ 沿用原密文，不能抹成空串 */
+      store.save({
+        id: 'r_str_alien',
+        collection: 'sites',
+        tags: [],
+        data: {
+          name: '字符串形态 + 别人机器的密文',
+          accounts: JSON.stringify([
+            { label: '管理员', account: 'admin', password: '', isDefault: true },
+            { label: '普通', account: 'user', password: '', isDefault: false }
+          ])
+        }
+      });
+      store.persist();
+      const rawAlien = fs.readFileSync(path.join(dirAlien, 'data.db'));
+      check(
+        'P0-1 字符串形态：解不开的密文在原地保存后仍沿用原密文（没被抹掉）',
+        rawAlien.indexOf(Buffer.from(alienCipher('ALIEN:P-admin'))) >= 0,
+        'cipher lost'
+      );
+    }
+
+    /* ---- 19.7 整串形态（variables 存成 KEY=VALUE 纯文本）：整串加密，读回还是原文 ---- */
+    {
+      const dirWhole = path.join(tmpRoot, 'p01-whole-string');
+      fs.mkdirSync(dirWhole, { recursive: true });
+      await store.init(dirWhole);
+      const TEXT = 'token=WHOLE_SECRET_VALUE_P01\ntenant=1001';
+      const savedW = store.save({
+        collection: 'sites',
+        tags: [],
+        data: { name: '整串文本形态', url: 'https://x.test.local', variables: TEXT }
+      });
+      store.persist();
+      const diskW = fs.readFileSync(path.join(dirWhole, 'data.db'));
+      check('P0-1 整串形态：落盘不含明文（整串被加密，不是原样留着）', diskW.indexOf(Buffer.from('WHOLE_SECRET_VALUE_P01')) < 0, 'plaintext remains');
+      const backW = store.get(savedW.id);
+      check('P0-1 整串形态：读回来仍是原文本（界面 parseEnvVars 还认得出）', backW.data.variables === TEXT, backW.data.variables);
+      const expW = store.exportAll(false, 'sites').records.find((r) => r.id === savedW.id);
+      check('P0-1 整串形态：exportAll(false) 清空', !!expW && expW.data.variables === '', expW && expW.data.variables);
+      store.close();
+    }
+
+    store.close();
   }
 
   /* ================================================================== *

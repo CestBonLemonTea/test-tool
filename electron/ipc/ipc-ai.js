@@ -222,9 +222,16 @@ function register(deps) {
 
     const url = buildProbeUrl(cfg);
     const headers = { accept: 'application/json' };
+    /**
+     * 解出来的密钥既进请求头、也进 scrub 的白名单（P1-5）。
+     * 服务端回显 / 代理页可能把 Authorization 原样吐回来，这条 message 会直接显示在界面上，
+     * 所以和 explain / assertion / locator / cluster 那四处一样，先 scrub 再 clip。
+     */
+    let apiKey = '';
     if (needsKey(cfg)) {
       const key = readKey();
       if (!key) return { ok: false, code: 'no-key', message: '这个协议要 API Key，先填一个' };
+      apiKey = key;
       headers.authorization = 'Bearer ' + key;
     }
     const started = Date.now();
@@ -236,7 +243,7 @@ function register(deps) {
         return {
           ok: false,
           code: 'http-' + res.status,
-          message: '服务回了 HTTP ' + res.status + '（' + ms + 'ms）：' + clip(text, 160),
+          message: '服务回了 HTTP ' + res.status + '（' + ms + 'ms）：' + clip(scrub(text, apiKey), 160),
           ms
         };
       }
@@ -254,7 +261,7 @@ function register(deps) {
       if (name === 'TimeoutError' || name === 'AbortError') {
         return { ok: false, code: 'timeout', message: '超时（' + cfg.timeoutMs + 'ms 没回应）：地址可能不对，或者这台机器出不去', ms };
       }
-      return { ok: false, code: 'network', message: '连不上（' + ms + 'ms）：' + clip(e && e.message, 160), ms };
+      return { ok: false, code: 'network', message: '连不上（' + ms + 'ms）：' + clip(scrub(e && e.message, apiKey), 160), ms };
     }
   });
 
@@ -352,7 +359,8 @@ function register(deps) {
     /* ---- ⑥ 组装请求：单次、带超时、不重试 ---- */
     const messages = buildExplainMessages({
       collection: realCollection,
-      title: rec.title || (outgoing && outgoing.name) || '',
+      // P1-4：标题也是自由文本（客户名 / 内网地址 / 路径），过同一条强制脱敏出口
+      title: safeTitle(rec.title || (outgoing && outgoing.name) || ''),
       kind: outgoing && outgoing.kind,
       result: outgoing && outgoing.result,
       assertion: pickAssertion(outgoing),
@@ -578,7 +586,8 @@ function register(deps) {
     /* ---- ⑦ 组装请求：单次、带超时、不重试 ---- */
     const messages = buildAssertionMessages({
       collection: realCollection,
-      title: rec.title || (outgoing && outgoing.name) || '',
+      // P1-4：标题过强制脱敏出口（理由同 ai:explain）
+      title: safeTitle(rec.title || (outgoing && outgoing.name) || ''),
       method: outgoing && outgoing.method,
       url: outgoing && outgoing.url,
       status: resp.status,
@@ -1098,7 +1107,8 @@ function register(deps) {
     /* ---- ⑤ 组装请求：单次、带超时、不重试 ---- */
     const messages = buildClusterNoteMessages({
       lang: payload && payload.lang === 'java' ? 'java' : 'other',
-      reportName: String((payload && payload.reportName) || '').trim(),
+      // P1-4：报告名常是 `客户A-生产-172.16.3.4-压测` 这种，过同一条强制脱敏出口
+      reportName: safeTitle(String((payload && payload.reportName) || '').trim()),
       clusters: clusterList
     });
 
@@ -1283,6 +1293,27 @@ function throughTextOutlet(node, hits) {
     return out;
   }
   return node;
+}
+
+/**
+ * 单个文本字段走一遍「强制脱敏」出口（forPaste：maskText + maskPath）。
+ *
+ * P1-4 用它处理**记录标题 / 报告名**：`forRecord` 只处理 `rec.data`，
+ * 而标题是记录外层字段（`records.title`），压根不在 data 里 —— 于是
+ * 「客户A-生产-172.16.3.4-登录」这种标题原样进了 prompt。
+ *
+ * 不带 hits 计数：标题的脱敏不进审计（审计只记「这次发了多少处」，标题算进去会让
+ * meta.hits 和老口径对不上；用户看到的「已脱敏 N 处」说的是记录正文）。
+ * 传进来的字符串已经是脱敏后的再跑一次，结果不变且 hits 为空（幂等）。
+ *
+ * @param {any} title
+ * @returns {string} 永远返回字符串（非字符串入参 → 空串）
+ */
+function safeTitle(title) {
+  const s = String(title === undefined || title === null ? '' : title);
+  if (!s) return '';
+  const r = forPaste(s);
+  return String((r && r.data) || '');
 }
 
 /**

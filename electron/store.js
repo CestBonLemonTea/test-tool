@@ -528,6 +528,83 @@ function getPersistState() {
   };
 }
 
+/* ------------------------------------------------------------------ *
+ * 日志（P2-7）：debug.log 的大小上限 + 写前脱敏
+ *
+ * 两份日志的共同毛病：一直 append，从来没删过。debug.log 在作者机器上已经 12 KB，
+ * 用户跑一年就是几 MB 起步；更要紧的是**堆栈里带着绝对路径和调用参数**——
+ * 我们给窗口标题打码、给 AI 出口脱敏，结果自己把明文路径写进了同目录的日志里。
+ *
+ * 所以两条一起改：
+ *   ① 写前过脱敏（路径折叠 + 正则打码），日志里只留「谁出的错」，不留原值；
+ *   ② 超过上限就截断重写（保留最近一半），不轮转成十几个文件（用户找不到主文件）。
+ * ------------------------------------------------------------------ */
+
+/** debug.log 上限（字节）。超了就把内容砍掉前一半，留最新的一半 */
+const LOG_MAX_BYTES = 256 * 1024;
+
+/**
+ * 日志文本脱敏。
+ *
+ * 用 shared/redact 的 maskText + maskPath，而不是自己写一套正则：
+ *   那一份是「发模型 / 写日志 / 给 MCP」共用的唯一出口，词表和折叠规则都在那里。
+ * require 放在函数里（懒加载）：store 的模块加载被大量测试 require，
+ * 不想因为一条日志路径把 redact 也拽进加载链。
+ *
+ * @param {string} text
+ * @returns {string} 脱敏后的文本（脱敏器缺失时**仍然**折叠路径，宁可少脱一层也不错放）
+ */
+function scrubLogText(text) {
+  const raw = String(text === undefined || text === null ? '' : text);
+  if (!raw) return '';
+  try {
+    const redact = require('../shared/redact');
+    const masked = redact.maskText(raw);
+    const folded = redact.maskPath(masked && typeof masked.value === 'string' ? masked.value : raw);
+    return String(folded.value || '');
+  } catch (e) {
+    /* 脱敏器坏了也不能让日志写不出去，但也绝不把原文写进去 */
+    return raw.replace(/[A-Za-z]:[\\/][^\s"']*/g, '…');
+  }
+}
+
+/**
+ * 往某个日志文件追加一行（脱敏 + 大小上限）。
+ *
+ * 唯一实现：main.js 的 startup.log / debug.log 也走这里（`store.appendLogFile`）——
+ * 两个入口各写一份就是「改一处漏五处」，P0-1 那批形状漂移全是这么来的。
+ *
+ * 日志写不进去不影响主流程 —— 这一层的定位是「排查线索」，不是业务口径。
+ *
+ * @param {string} file 绝对路径
+ * @param {string} line 一行（不含时间戳、不含换行）
+ */
+function appendLogFile(file, line) {
+  if (!file) return;
+  const text = `[${new Date().toISOString()}] ${scrubLogText(line)}\n`;
+  try {
+    fs.appendFileSync(file, text);
+    /* 上限检查放在写完之后：写之前检查会超出一整行才回来，多不出一行的事 */
+    const st = fs.statSync(file);
+    if (st.size > LOG_MAX_BYTES) {
+      const buf = fs.readFileSync(file);
+      /* 留最新的一半，并且从换行处切 —— 从中间切会把一行 JSON / 堆栈劈成两半，
+         下次 grep 到的是半截话，比没有还难查 */
+      const cut = buf.slice(buf.length - Math.floor(LOG_MAX_BYTES / 2)).toString('utf8');
+      const nl = cut.indexOf('\n');
+      fs.writeFileSync(file, nl >= 0 ? cut.slice(nl + 1) : cut, 'utf8');
+    }
+  } catch (e) {
+    /* 日志本身写不进去也不能影响主流程 */
+  }
+}
+
+/** 往 debug.log 追加一行（dbPath 还没定就什么都不写 —— 那时也没有 data 目录可写） */
+function appendDebugLog(line) {
+  if (!dbPath) return;
+  appendLogFile(path.join(path.dirname(dbPath), 'debug.log'), line);
+}
+
 /** 记一次写盘失败（状态 + debug.log 双写；日志写不进去不影响主流程） */
 function notePersistFailure(e) {
   persistState.ok = false;
@@ -535,16 +612,14 @@ function notePersistFailure(e) {
   persistState.failures += 1;
   persistState.lastError = String((e && e.message) || e);
   persistState.pending = true;
-  try {
-    if (dbPath) {
-      fs.appendFileSync(
-        path.join(path.dirname(dbPath), 'debug.log'),
-        `[${new Date().toISOString()}] PERSIST_FAILED code=${(e && e.code) || '-'} failures=${persistState.failures} attempts=${persistState.attempts} ${(e && e.stack) || e}\n`
-      );
-    }
-  } catch (e2) {
-    /* 日志本身写不进去也不能影响主流程 */
-  }
+  /*
+   * 堆栈里有完整路径（可能还有调用参数）→ 走 appendDebugLog（脱敏 + 上限）。
+   * 注意 err.message 仍原样留在 persistState.lastError 里：那是**要回给界面**的
+   * 错误文案，脱敏了就分不清「磁盘满了」还是「没权限了」。
+   */
+  appendDebugLog(
+    `PERSIST_FAILED code=${(e && e.code) || '-'} failures=${persistState.failures} attempts=${persistState.attempts} ${(e && e.stack) || e}`
+  );
 }
 
 /**
@@ -1492,6 +1567,56 @@ function listBackups() {
 }
 
 /**
+ * 读一个「数组型 secret 字段」的实际容器（两种形状都吃）。
+ *
+ * 为什么要它（P0-1）：前端 `siteFields.tsx / AccountsEditor` 把 `accounts` / `variables`
+ * 存成 **JSON 字符串**，迁移 v5 搬过来的老记录是**数组**。原来的 applySecretPath 只认数组，
+ * 字符串一律 `return` —— 结果是「新建站点 → 填账号密码 → 保存」这条最日常的路径
+ * **密码明文入库**（无 enc: 前缀），导出「不含密钥」清不掉、v7 回扫扫不到。
+ *
+ * 所以这里把两种形状归一化成「一个数组 + 写回形态」，改完再原样写回：
+ *   shape='array'        → 本来就是数组，写回数组（老记录保持老形态）
+ *   shape='string'       → JSON 数组字符串，写回 JSON 字符串（前端要的形态）
+ *   shape='whole-string' → 非 JSON 的整串（`KEY=VALUE` 文本 / 解析不了的脏串）：
+ *                         没有可解析的结构 → 整串当一个值，**不静默跳过**
+ *   shape='empty'        → 空 / 空串（没什么可加密的，原样不动）
+ *   shape='none'         → 没有这个字段（或类型不认识）
+ *
+ * 为什么不做「统一改成数组」：界面 `parseAccounts(String(d.accounts||''))` 是按
+ * 字符串读的，把库里的形态换掉 = 界面读不到账号（[object Object] → 空列表）。
+ * 保形才是最小改动。
+ *
+ * @param {object} holder 承载 data 的对象
+ * @param {string} arrKey 字段名（accounts / variables …）
+ * @returns {{shape:string, arr:(any[]|null)}} arr 只在 shape 为 array/string 时有值
+ */
+function readSecretArray(holder, arrKey) {
+  const raw = holder ? holder[arrKey] : undefined;
+  if (Array.isArray(raw)) return { shape: 'array', arr: raw };
+  if (typeof raw === 'string') {
+    const text = raw.trim();
+    if (!text) return { shape: 'empty', arr: null };
+    if (text.charAt(0) === '[') {
+      try {
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) return { shape: 'string', arr: parsed };
+      } catch (e) {
+        /* 解析失败 → 落到下面的整串分支（按整串处理，不静默跳过） */
+      }
+    }
+    return { shape: 'whole-string', arr: null };
+  }
+  /* undefined / null / 非字符串的数字等：没有可处理的结构，原样不动 */
+  return { shape: 'none', arr: null };
+}
+
+/** 把改好的数组按「进来时的形态」写回（见 readSecretArray 的注释） */
+function writeSecretArray(holder, arrKey, shape, arr) {
+  if (!holder) return;
+  holder[arrKey] = shape === 'string' ? JSON.stringify(arr || []) : arr || [];
+}
+
+/**
  * 按路径读写嵌套字段。
  *
  * 支持两种路径：
@@ -1500,6 +1625,9 @@ function listBackups() {
  *
  * 为什么要这个：sites 的账号存在 `accounts` 数组里，
  * 密码是嵌套字段，原来的「只处理顶层 key」逻辑加密不到它 → 明文入库。
+ *
+ * P0-1：数组形态与 **JSON 字符串形态**（前端真实存盘形状）都要吃；
+ * 整串形态（`KEY=VALUE` 文本）把整串当一个值处理（加密 / 解密 / 清空都作用在整串上）。
  */
 function applySecretPath(obj, path, fn) {
   if (!obj || typeof obj !== 'object') return;
@@ -1508,13 +1636,19 @@ function applySecretPath(obj, path, fn) {
   const arrMatch = /^(\w+)\[\]\.(\w+)$/.exec(path);
   if (arrMatch) {
     const [, arrKey, subKey] = arrMatch;
-    const arr = obj[arrKey];
-    if (!Array.isArray(arr)) return;
-    for (const item of arr) {
+    const read = readSecretArray(obj, arrKey);
+    if (read.shape === 'none' || read.shape === 'empty') return;
+    if (read.shape === 'whole-string') {
+      // 整串形态：没有可解析的结构 → 整串就是那个「密钥值」，整串走 fn
+      if (String(obj[arrKey]).trim()) obj[arrKey] = fn(obj[arrKey]);
+      return;
+    }
+    for (const item of read.arr) {
       if (item && typeof item === 'object' && item[subKey] !== undefined) {
         item[subKey] = fn(item[subKey]);
       }
     }
+    writeSecretArray(obj, arrKey, read.shape, read.arr);
     return;
   }
 
@@ -1542,16 +1676,27 @@ function deserialize(collection, data) {
  *
  * 为什么不复用 applySecretPath：要让「这个值解不开」的那一个叶子被**单独删掉**
  * （同一条记录里别的账号密码是好的，不能跟着清），applySecretPath 只给值不给容器。
+ *
+ * P0-1：和 applySecretPath 同一套形状归一化 —— 字符串形态先解析成数组再遍历，
+ * 遍历完按**原形态**写回（前端读的是 JSON 字符串，改成数组就等于「账号全没了」）。
  */
 function eachSecretLeaf(obj, secretPath, fn) {
   if (!obj || typeof obj !== 'object') return;
   const arrMatch = /^(\w+)\[\]\.(\w+)$/.exec(secretPath);
   if (arrMatch) {
-    const arr = obj[arrMatch[1]];
-    if (!Array.isArray(arr)) return;
-    for (const item of arr) {
-      if (item && typeof item === 'object' && item[arrMatch[2]] !== undefined) fn(item, arrMatch[2]);
+    const arrKey = arrMatch[1];
+    const subKey = arrMatch[2];
+    const read = readSecretArray(obj, arrKey);
+    if (read.shape === 'none' || read.shape === 'empty') return;
+    if (read.shape === 'whole-string') {
+      // 整串形态：整串就是那个「密钥值」（和 applySecretPath 同一口径）
+      fn(obj, arrKey);
+      return;
     }
+    for (const item of read.arr) {
+      if (item && typeof item === 'object' && item[subKey] !== undefined) fn(item, subKey);
+    }
+    writeSecretArray(obj, arrKey, read.shape, read.arr);
     return;
   }
   if (obj[secretPath] !== undefined) fn(obj, secretPath);
@@ -1666,6 +1811,11 @@ function isUnreadableSecret(value) {
  *   - 传新值              → 用新值重新加密（serialize 已经做完了）
  *
  * 只在「编辑已有记录」时有意义：新记录没有原密文可沿用。
+ *
+ * P0-1：数组路径这里也要吃**字符串形态**（前端存的 JSON 字符串）。
+ * 之前 `Array.isArray(inArr)` 一判就把字符串形态整条跳过 —— 结果「换机器后解不开的
+ * 那一条密码，编辑一次就被抹成空串」，和顶层字段当初那个 P0-1 是同一个病。
+ * 三个侧（out / incoming / raw）都按各自原形态取数组，合并完再按 out 的形态写回。
  */
 function mergeSecretPath(out, incoming, raw, secretPath) {
   const arrMatch = /^(\w+)\[\]\.(\w+)$/.exec(secretPath);
@@ -1684,9 +1834,27 @@ function mergeSecretPath(out, incoming, raw, secretPath) {
   }
 
   const [, arrKey, subKey] = arrMatch;
-  const inArr = incoming ? incoming[arrKey] : null;
-  const rawArr = raw ? raw[arrKey] : null;
-  const outArr = out[arrKey];
+  const outRead = readSecretArray(out, arrKey);
+  const inRead = readSecretArray(incoming, arrKey);
+  const rawRead = readSecretArray(raw, arrKey);
+
+  /* 整串形态（没有可解析结构）：按「一个值」处理，与顶层字段同一条契约 */
+  if (outRead.shape === 'whole-string' || inRead.shape === 'whole-string' || rawRead.shape === 'whole-string') {
+    const rawVal = raw ? raw[arrKey] : undefined;
+    if (rawVal === undefined || rawVal === null || rawVal === '') return;
+    const hasIn = incoming && Object.prototype.hasOwnProperty.call(incoming, arrKey);
+    const inVal = hasIn ? incoming[arrKey] : undefined;
+    if (!hasIn || inVal === undefined || inVal === null) {
+      out[arrKey] = rawVal;
+      return;
+    }
+    if (String(inVal) === '' && isUnreadableSecret(rawVal)) out[arrKey] = rawVal;
+    return;
+  }
+
+  const inArr = inRead.arr;
+  const rawArr = rawRead.arr;
+  const outArr = outRead.arr;
   if (!Array.isArray(inArr) || !Array.isArray(rawArr) || !Array.isArray(outArr)) return;
 
   for (let i = 0; i < inArr.length; i++) {
@@ -1705,6 +1873,8 @@ function mergeSecretPath(out, incoming, raw, secretPath) {
     }
     if (String(inVal) === '' && isUnreadableSecret(rawVal)) outItem[subKey] = rawVal;
   }
+  /* 改完按 out 进来的形态写回（数组 → 数组，JSON 字符串 → JSON 字符串） */
+  writeSecretArray(out, arrKey, outRead.shape, outArr);
 }
 
 /**
@@ -4427,6 +4597,16 @@ module.exports = {
   schemaVersion,
   close,
   persist,
+  /**
+   * 日志（P2-7）：脱敏 + 大小上限的唯一实现。
+   * main.js 的 startup.log / debug.log 也走这里 —— 抄第二份就会漂移。
+   *   scrubLogText(text)        → 脱敏后的文本（路径折叠 + 正则打码，走 shared/redact）
+   *   appendLogFile(file, line) → 追加一行（写前脱敏、写完超限砍半）
+   *   LOG_MAX_BYTES             → 单份日志的字节上限（256 KB）
+   */
+  LOG_MAX_BYTES,
+  scrubLogText,
+  appendLogFile,
   get dbPath() {
     return dbPath;
   },

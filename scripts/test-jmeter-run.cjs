@@ -275,6 +275,80 @@ async function main() {
   }
 
   /* ======================================================================== *
+   * 6b. P2-3：压测日志落盘脱敏 + 可不落盘
+   *
+   * 原缺陷：jmeter-run.js 的 buildRunDir 起了 `jmeter-stdout.log` 的名字、exit 事件也报了路径，
+   * 但**从来没有人写它**（全仓搜不到落盘代码）—— 所以「JMeter 日志含请求/响应/断言原文」
+   * 这件事实际落在 JMeter 自己的 `jmeter-run.log`（`-j` 参数，由 JMeter 写，我们管不到内容）上。
+   * 现在补的这条：我们自己那份 stdout/stderr 镜像日志，落盘前一律过 maskText，
+   * 并给一个「整份不落盘」的开关（persistLog:false）。
+   * ======================================================================== */
+  {
+    /* 6b.1 纯函数：脱敏器本身 */
+    check(
+      'P2-3：scrubLogText 把手机号打成 ***',
+      jr.scrubLogText('resp phone 13812345678\n') === 'resp phone ***\n',
+      jr.scrubLogText('resp phone 13812345678\n')
+    );
+    check(
+      'P2-3：scrubLogText 把 sk- 密钥打成 ***',
+      jr.scrubLogText('header token sk-abcdefghijklmnop1234\n') === 'header token ***\n',
+      jr.scrubLogText('header token sk-abcdefghijklmnop1234\n')
+    );
+    check(
+      'P2-3：scrubLogText 把 URL 主机换成 host-N（协议/路径保留）',
+      /^https:\/\/host-\d+\/api\/refund\n$/.test(jr.scrubLogText('https://api.example.com/api/refund\n')),
+      jr.scrubLogText('https://api.example.com/api/refund\n')
+    );
+    check('P2-3：scrubLogText 对空/非串不炸', jr.scrubLogText('') === '' && jr.scrubLogText(null) === '', 'bad');
+
+    /* 6b.2 落盘器：写进去的是脱敏后的内容 */
+    const d = path.join(tmp, 'logscrub');
+    fs.mkdirSync(d, { recursive: true });
+    const f1 = path.join(d, 'stdout1.log');
+    const lg = jr.createStdoutLog({ filePath: f1 });
+    lg.write('Authorization: Basic dXNlcjpwYXNz\n');
+    lg.write('resp phone 13812345678 token sk-abcdefghijklmnop1234\n');
+    lg.close();
+    const text1 = fs.readFileSync(f1, 'utf8');
+    check('P2-3：落盘的 stdout 镜像里手机号已打码', /phone \*\*\*/.test(text1), text1.slice(0, 120));
+    check('P2-3：落盘的 stdout 镜像里 sk- 串已打码', /token \*\*\*/.test(text1), text1.slice(0, 120));
+    check('P2-3：落盘的 stdout 镜像里原始值搜不到', text1.indexOf('13812345678') < 0 && text1.indexOf('sk-abcdefghijklmnop1234') < 0, text1);
+
+    /* 6b.3 跨块：半个 token 在上一块，落盘前要先攒齐（否则脱不掉） */
+    const f2 = path.join(d, 'stdout2.log');
+    const lg2 = jr.createStdoutLog({ filePath: f2 });
+    lg2.write('phone 1381234');
+    lg2.write('5678 end\n');
+    lg2.close();
+    check(
+      'P2-3：跨块的手机号也打掉了（先按行攒齐再脱敏）',
+      fs.readFileSync(f2, 'utf8') === 'phone *** end\n',
+      JSON.stringify(fs.readFileSync(f2, 'utf8'))
+    );
+
+    /* 6b.4 不落盘：persistLog:false → 连文件都不建，回执里也没路径 */
+    const w = makeWorld('flow-nopersist');
+    const { runner, events, calls } = makeFakeRunner();
+    const r = runner.start({
+      jmxFile: w.jmxFile,
+      settings: { jmeterPath: w.bat, reportDir: w.reportRoot },
+      persistLog: false
+    });
+    check('P2-3：persistLog:false 时 start 回执里 stdout 路径是空串', r.ok && r.paths && r.paths.stdout === '', r && r.paths);
+    const cue = calls.spawn[0];
+    cue.onData({ stream: 'stdout', text: 'resp phone 13812345678\n' });
+    cue.onExit({ code: 0, signal: null });
+    const exit = events.filter((e) => e.channel === 'jmx:run-exit')[0];
+    check('P2-3：persistLog:false 时 exit 事件里 stdoutLog 是空串（不是路径）', exit && exit.payload.stdoutLog === '', exit && exit.payload.stdoutLog);
+    check(
+      'P2-3：persistLog:false 时输出目录里没有 jmeter-stdout.log',
+      !fs.existsSync(path.join(exit.payload.dir, 'jmeter-stdout.log')),
+      fs.existsSync(exit.payload.dir) ? fs.readdirSync(exit.payload.dir) : '(no dir)'
+    );
+  }
+
+  /* ======================================================================== *
    * 7. 完整流程（假 spawnRun）：事件形状、解析、取消、超时、忙
    * ======================================================================== */
   {
