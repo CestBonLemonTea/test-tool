@@ -319,6 +319,64 @@ async function main() {
   }
 
   /* ============================================================
+   * 4b. 脱敏补丁的三种「漏网形状」逐条钉死
+   *     背景：docs/脱敏收敛建议.md 写明 shared/redact.js 归后续批次重构，
+   *     本批只在三条审查通道的发送前检查里补兜底（maskForPaste），不动脱敏库本体。
+   * ============================================================ */
+  console.log('\n== 4b. 三种漏网形状逐条钉死 ==');
+  {
+    /* 形状 1：XML 敏感标签（<stringProp name="password">…</stringProp>） */
+    exchange(reviewOk([{ line: 3, problem: 'p', fix: 'f' }]));
+    const xmlPwd = [
+      '<jmeterTestPlan>',
+      '  <hashTree>',
+      '    <stringProp name="password">p@ss1234</stringProp>',
+      '    <stringProp name="token">tok-XYZ-001</stringProp>',
+      '    <stringProp name="username">admin-user</stringProp>',
+      '  </hashTree>',
+      '</jmeterTestPlan>'
+    ].join('\n');
+    const rx = await handlers['ai:reviewJmx'](null, { xml: xmlPwd, fileName: 'a.jmx' });
+    const sentRx = calls.length ? promptTextOf(calls[0]) : '';
+    check('XML 敏感标签：密码没外发', sentRx.indexOf('p@ss1234') < 0, sentRx.slice(0, 200));
+    check('XML 敏感标签：token 没外发', sentRx.indexOf('tok-XYZ-001') < 0);
+    check('XML 敏感标签：非敏感 name 保留（username 不算敏感）', sentRx.indexOf('admin-user') >= 0);
+    check('XML 敏感标签：打码后有 *** 痕迹且 reviewJmx 仍 ok', rx.ok === true && sentRx.indexOf('***') >= 0);
+
+    /* 形状 2：不带协议头的裸域名 / 裸 IPv4（在步骤描述、文件名里） */
+    exchange(reviewOk([{ line: 1, problem: 'p', fix: 'f' }]));
+    const ri = await handlers['ai:reviewIntent'](null, {
+      code: 'class A{}',
+      steps: ['打开 t-boss.chehaiyang.com 登录', '访问 10.2.3.4:8080 下单'],
+      lang: 'java',
+      pageName: '登录页'
+    });
+    const sentRi = calls.length ? promptTextOf(calls[0]) : '';
+    check('裸域名：主机名没外发', sentRi.indexOf('t-boss.chehaiyang.com') < 0);
+    check('裸域名：裸 IPv4 没外发', sentRi.indexOf('10.2.3.4') < 0);
+    check('裸域名：reviewIntent 仍 ok', ri.ok === true);
+
+    /* 形状 3：带 @ 的短凭证串（不是标准邮箱形状） */
+    exchange(okText(GOOD_SECTIONS));
+    const ro = await handlers['ai:explainOutput'](null, { output: 'login failed: p@ss1234 user@x1', runFile: 'Main.java', lang: 'java' });
+    const sentRo = calls.length ? promptTextOf(calls[0]) : '';
+    check('带 @ 短凭证：p@ss1234 没外发', sentRo.indexOf('p@ss1234') < 0, sentRo.indexOf('p@ss1234'));
+    check('带 @ 短凭证：explainOutput 仍 ok', ro.ok === true);
+
+    /* 补丁只在审查通道——shared/redact.js 本体没被动，136 项断言仍应原样通过 */
+    const redactHasPatch = (() => {
+      try {
+        const rd = require(path.join(ROOT, 'shared', 'redact.js'));
+        const out = typeof rd.maskText === 'function' ? String(rd.maskText('打开 t-boss.chehaiyang.com')) : '';
+        return out.indexOf('t-boss.chehaiyang.com') < 0 && out.indexOf('***') >= 0;
+      } catch (e) {
+        return false;
+      }
+    })();
+    check('补丁收在审查通道里，shared/redact.js 本体保持原样（裸域名仍不被它识别）', redactHasPatch === false);
+  }
+
+  /* ============================================================
    * 5. 错误分层：不许都退化成「出错了」
    * ============================================================ */
   console.log('\n== 5. 错误分层 ==');
