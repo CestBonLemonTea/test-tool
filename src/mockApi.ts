@@ -22,7 +22,7 @@ import { buildTemplate, templateFileName } from '../shared/importTemplate';
 import { TARGET_META } from '../shared/codegenTargetMeta';
 import { checkSync } from '../shared/jmxPresets';
 import { generateJmx } from '../shared/jmxgen';
-import { PROVIDERS, normalizeConfig, describeState, canCall } from '../shared/aiConfig';
+import { PROVIDERS, CAPABILITIES, normalizeConfig, describeState, canCall } from '../shared/aiConfig';
 /**
  * v0.99.0：预览的默认设置从**唯一事实源**派生，不再手抄一份字面量。
  *
@@ -953,8 +953,8 @@ const isTrashed = (id: string) => {
  * AI 接入的预览态：真机里配置存 meta、密钥加密存单独一个键。
  * 这里只记「有没有密钥」不记值，形状和真机 ai:config 的回执保持一致。
  */
-const aiMock = {
-  config: { enabled: false, provider: 'openai', baseUrl: '', model: '', timeoutMs: 8000 },
+const aiMock: any = {
+  config: { enabled: false, provider: 'openai', baseUrl: '', model: '', timeoutMs: 8000, capabilities: {} },
   hasKey: false
 };
 
@@ -967,13 +967,22 @@ function aiMockSnapshot() {
    */
   const cfg = normalizeConfig(aiMock.config);
   const input = { ...cfg, hasKey: aiMock.hasKey };
+  // perCapability：界面拿它决定每条能力的开关与超时（形状跟真机 ai:config 回执一致）
+  const perCapability: any = {};
+  for (const c of CAPABILITIES) {
+    perCapability[c.key] = {
+      enabled: cfg.capabilities[c.key] ? cfg.capabilities[c.key].enabled !== false : true,
+      timeoutMs: (cfg.capabilities[c.key] && cfg.capabilities[c.key].timeoutMs) || 0
+    };
+  }
   return {
     ...cfg,
     hasKey: aiMock.hasKey,
     secureAvailable: true,
     providers: PROVIDERS,
     state: describeState(input),
-    canCall: canCall(input)
+    canCall: canCall(input),
+    perCapability
   };
 }
 
@@ -1638,6 +1647,9 @@ const mockRunDirs: string[] = [];
       if (p.provider !== undefined) aiMock.config.provider = p.provider;
       if (p.baseUrl !== undefined) aiMock.config.baseUrl = String(p.baseUrl || '');
       if (p.model !== undefined) aiMock.config.model = String(p.model || '');
+      if (p.capabilities && typeof p.capabilities === 'object') {
+        aiMock.config.capabilities = Object.assign({}, aiMock.config.capabilities, p.capabilities);
+      }
       if (p.clearKey === true) aiMock.hasKey = false;
       else if (typeof p.apiKey === 'string' && p.apiKey.trim()) aiMock.hasKey = true;
       return { ok: true, error: '', config: aiMockSnapshot() };

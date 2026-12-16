@@ -66,7 +66,7 @@ export default function AiExplainPanel({ collection, recordId, recordTitle, kind
       try {
         const cfg = await api.aiConfig();
         if (!alive) return;
-        if (canCall(cfg)) {
+        if (canCall(cfg, 'explain')) {
           setAvail('yes');
         } else {
           setAvail('no');
@@ -103,7 +103,7 @@ export default function AiExplainPanel({ collection, recordId, recordTitle, kind
        * 关了就直接收起来 + 一句话说明，不发那次请求。
        */
       const cfg = await api.aiConfig().catch(() => null);
-      if (!cfg || !canCall(cfg)) {
+      if (!cfg || !canCall(cfg, 'explain')) {
         setAvail('no');
         toast(describeState(cfg || {}).text, 'warning');
         return;

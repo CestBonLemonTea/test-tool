@@ -1,4 +1,4 @@
-﻿/**
+/**
  * test-ai-config.cjs —— v0.83「AI 接入」配置（默认关闭）
  *
  * 用户的原话：「默认关闭，不配置就等同于现在的纯本地程序」，
@@ -114,6 +114,43 @@ console.log('\n== 3. 状态描述与「能不能发请求」 ==');
   check('关着时 canCall=false（哪怕配置齐全）', aiCfg.canCall({ enabled: false, provider: 'openai', baseUrl: 'https://x/v1', model: 'm', hasKey: true }) === false);
   check('开着但缺密钥 → canCall=false', aiCfg.canCall({ enabled: true, provider: 'openai', baseUrl: 'https://x/v1', model: 'm', hasKey: false }) === false);
   check('齐了 → canCall=true', aiCfg.canCall({ enabled: true, provider: 'openai', baseUrl: 'https://x/v1', model: 'm', hasKey: true }) === true);
+}
+
+/* ---------- 3b. 分级开关（v1.5.0）：7 条能力各管各的 ---------- */
+console.log('\n== 3b. 分级开关契约 ==');
+{
+  check('CAPABILITIES 一共 7 条', aiCfg.CAPABILITIES.length === 7, aiCfg.CAPABILITIES.map((c) => c.key));
+  check('7 个 key 与后端通道一一对应',
+    aiCfg.CAPABILITY_KEYS.join(',') === 'explain,assertions,locators,clusterNotes,intentReview,outputExplain,jmxReview',
+    aiCfg.CAPABILITY_KEYS);
+  check('每条都带中文名与说明', aiCfg.CAPABILITIES.every((c) => c.label && c.hint));
+
+  const base = { enabled: true, provider: 'openai', baseUrl: 'https://x/v1', model: 'm', hasKey: true, timeoutMs: 8000 };
+  check('没写 capabilities = 全部开着（兼容老配置）',
+    aiCfg.CAPABILITY_KEYS.every((k) => aiCfg.capabilityEnabled(aiCfg.normalizeConfig(base), k) === true));
+  check('canCall 不传能力 → 只看总闸（老调用点不受影响）', aiCfg.canCall(base) === true);
+  check('canCall 传能力 → 该能力关着就 false',
+    aiCfg.canCall({ ...base, capabilities: { explain: { enabled: false } } }, 'explain') === false);
+  check('capabilityEnabled：关掉 explain，别的照旧开',
+    aiCfg.capabilityEnabled(aiCfg.normalizeConfig({ ...base, capabilities: { explain: { enabled: false } } }), 'assertions') === true);
+  check('不认识的能力名一律按关处理（宁可关错不放开）',
+    aiCfg.capabilityEnabled(aiCfg.normalizeConfig(base), 'nope') === false);
+  check('enabled 只认严格 false（"false" 字符串不算关）→ 还是开',
+    aiCfg.capabilityEnabled(aiCfg.normalizeConfig({ ...base, capabilities: { explain: { enabled: 'false' } } }), 'explain') === true);
+
+  // timeoutMs：每条可单独设，全局仍是默认
+  const t = aiCfg.normalizeConfig({ ...base, timeoutMs: 8000, capabilities: { intentReview: { enabled: true, timeoutMs: 30000 } } });
+  check('capabilityTimeout：该能力有自己超时就用它', aiCfg.capabilityTimeout(t, 'intentReview') === 30000, aiCfg.capabilityTimeout(t, 'intentReview'));
+  check('capabilityTimeout：没设就回落全局 timeoutMs', aiCfg.capabilityTimeout(t, 'explain') === 8000, aiCfg.capabilityTimeout(t, 'explain'));
+  check('capabilityTimeout 夹到 1000~60000',
+    aiCfg.capabilityTimeout(aiCfg.normalizeConfig({ ...base, capabilities: { explain: { enabled: true, timeoutMs: 999999 } } }), 'explain') === 60000
+    && aiCfg.capabilityTimeout(aiCfg.normalizeConfig({ ...base, capabilities: { explain: { enabled: true, timeoutMs: 5 } } }), 'explain') === 1000);
+  check('capabilityTimeout 不认识的能力名 → 回落全局', aiCfg.capabilityTimeout(t, 'nope') === 8000);
+
+  // normalizeCapabilities 只留认识的 key，丢掉脏数据
+  const dirty = aiCfg.normalizeCapabilities({ explain: { enabled: false }, bogus: { enabled: false }, assertions: 'yes' });
+  check('normalizeCapabilities 丢掉不认识的能力名', !('bogus' in dirty), Object.keys(dirty));
+  check('normalizeCapabilities 把脏值（非对象）整个丢掉，不炸', !('assertions' in dirty), Object.keys(dirty));
 }
 
 /* ---------- 4. IPC：默认态 ---------- */

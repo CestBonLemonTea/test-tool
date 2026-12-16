@@ -4,6 +4,27 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.5.0 的行为变化（AI 能力分级开关）**：
+
+**一、设置页多了一块「能力开关」**
+
+- 「设置 → AI 接入」下 7 条能力各一个开关 + 一个超时输入：失败原因解释 / 断言建议 / 元素定位建议 / 压测报告解读 / 代码意图审查 / 调试输出解释 / JMX 脚本审查
+- 默认全开（老配置不用重配）；关掉某条，它对应的按钮和面板不渲染，后端通道回 `capability-off` 且不发任何请求
+- 每条能力可单独设超时（1~60 秒，留空跟随全局 8 秒）
+
+**二、按能力 key 合并保存**
+
+- 只改某一条的开关，不会冲掉别的能力，也不会把同一条的超时弄丢
+
+**三、契约**
+
+- `shared/aiConfig.js`：`CAPABILITIES` / `CAPABILITY_KEYS` / `capabilityEnabled` / `capabilityTimeout` / `normalizeCapabilities`；`canCall(input, capability?)` 第二个参数可选，老调用点不受影响
+- `ai:config` 回执多一份 `perCapability: { key: { enabled, timeoutMs, canCall } }`
+
+**测试**：unit 123 套件 / 11,037 项（5 项显式跳过，共 11,042 项）；`npm run check` 10 类 0 错 0 警
+
+---
+
 **v1.4.0 的行为变化（第一批只读 AI 辅助能力：意图审查 / 输出解释 / JMX 审查）**：
 
 **一、代码生成页 · 意图审查（`ai:reviewIntent`）**

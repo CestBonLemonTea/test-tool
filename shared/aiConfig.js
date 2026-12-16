@@ -36,11 +36,82 @@ const DEFAULTS = {
   provider: 'openai',
   baseUrl: '',
   model: '',
-  timeoutMs: 8000
+  timeoutMs: 8000,
+  capabilities: {}
 };
 
 const TIMEOUT_MIN = 1000;
 const TIMEOUT_MAX = 60000;
+
+/**
+ * 按能力分级开关（v1.5.0）。
+ *
+ * 设计取舍：
+ *   · 没写过的能力 = 开着（`enabled` 默认 true）。老配置升级上来不用迁移，
+ *     升级完 7 条能力全开，跟原来行为一致；
+ *   · 只有显式 `enabled:false` 才算关。关掉某条能力后，后端 `canCall` 直接拒，
+ *     前端按钮那块整个不渲染 —— 跟总开关关着时候的表现一模一样；
+ *   · 超时：没填 / 非法就回落到全局 `timeoutMs`（保持老行为）。
+ */
+const CAPABILITIES = [
+  { key: 'explain', label: '失败原因解释', hint: '接口记录 · 响应示例下面的「AI 解释」' },
+  { key: 'assertions', label: '断言建议', hint: '接口记录 · 响应示例下面的「AI 断言建议」' },
+  { key: 'locators', label: '元素定位建议', hint: '页面元素编辑器的「AI 定位建议」' },
+  { key: 'clusterNotes', label: '压测报告解读', hint: '报告分析页的「AI 解读」' },
+  { key: 'intentReview', label: '代码意图审查', hint: '代码生成 · 积木视图底栏「AI 审查意图」' },
+  { key: 'outputExplain', label: '调试输出解释', hint: '代码调试 · 输出区「AI 解释输出」' },
+  { key: 'jmxReview', label: 'JMX 脚本审查', hint: '脚本生成 · JMX 预览区「AI 审查 JMX」' }
+];
+
+const CAPABILITY_KEYS = CAPABILITIES.map((c) => c.key);
+
+function capabilityInfo(key) {
+  return CAPABILITIES.find((c) => c.key === key) || null;
+}
+
+/** 某条能力当前是开是关；未知能力 key 一律按「关」处理（别把未登记的 key 放出去） */
+function capabilityEnabled(cfg, key) {
+  if (!capabilityInfo(key)) return false;
+  const list = (cfg && cfg.capabilities) || {};
+  const item = list[key];
+  if (!item || typeof item !== 'object') return true;
+  return item.enabled !== false;
+}
+
+/** 某条能力生效的超时：自己的填了就用自己的（夹在 1000~60000），没填回落到全局 */
+function capabilityTimeout(cfg, key) {
+  const list = (cfg && cfg.capabilities) || {};
+  const item = list[key];
+  const own = item && typeof item === 'object' ? item.timeoutMs : undefined;
+  const n = Number(own);
+  if (own !== undefined && own !== null && own !== '' && Number.isFinite(n) && n > 0) {
+    return Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, Math.round(n)));
+  }
+  return caseTimeout(cfg);
+}
+
+function caseTimeout(cfg) {
+  const n = Number(cfg && cfg.timeoutMs);
+  return Number.isFinite(n) && n > 0 ? Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, Math.round(n))) : DEFAULTS.timeoutMs;
+}
+
+/** 把界面/库里那团 capabilities 收拾成 { key: {enabled:boolean, timeoutMs:number|undefined} } */
+function normalizeCapabilities(raw) {
+  const out = {};
+  const src = raw && typeof raw === 'object' ? raw : {};
+  for (const c of CAPABILITIES) {
+    const item = src[c.key];
+    if (item && typeof item === 'object') {
+      const obj = { enabled: item.enabled !== false };
+      const n = Number(item.timeoutMs);
+      if (item.timeoutMs !== undefined && item.timeoutMs !== null && item.timeoutMs !== '' && Number.isFinite(n) && n > 0) {
+        obj.timeoutMs = Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, Math.round(n)));
+      }
+      out[c.key] = obj;
+    }
+  }
+  return out;
+}
 
 function providerInfo(value) {
   const hit = PROVIDERS.find((p) => p.value === value);
@@ -61,7 +132,7 @@ function normalizeConfig(raw) {
   const timeoutMs = Number.isFinite(n) && n > 0
     ? Math.min(TIMEOUT_MAX, Math.max(TIMEOUT_MIN, Math.round(n)))
     : DEFAULTS.timeoutMs;
-  return { enabled: src.enabled === true, provider, baseUrl, model, timeoutMs };
+  return { enabled: src.enabled === true, provider, baseUrl, model, timeoutMs, capabilities: normalizeCapabilities(src.capabilities) };
 }
 
 /** 这个协议要不要密钥（Ollama 本机不需要）。 */
@@ -116,11 +187,17 @@ function describeState(input) {
   return { tone: 'ok', text: '已启用：' + providerInfo(c.provider).label + ' · ' + c.model };
 }
 
-/** 能不能真的发请求：三个条件同时满足才算。 */
-function canCall(input) {
+/**
+ * 能不能真的发请求：总开关 + 三项配置齐全。
+ * 传了 `capability` 就再叠一层：那条能力自己关着 → 一律 false（后端拒、前端整块不渲染）。
+ */
+function canCall(input, capability) {
   const c = normalizeConfig(input);
   const hasKey = !!(input && input.hasKey);
-  return !!(c.enabled && c.baseUrl && c.model && (!needsKey(c) || hasKey));
+  const base = !!(c.enabled && c.baseUrl && c.model && (!needsKey(c) || hasKey));
+  if (!base) return false;
+  if (capability === undefined) return true;
+  return capabilityEnabled(c, capability);
 }
 
 module.exports = {
@@ -128,6 +205,12 @@ module.exports = {
   DEFAULTS,
   TIMEOUT_MIN,
   TIMEOUT_MAX,
+  CAPABILITIES,
+  CAPABILITY_KEYS,
+  capabilityInfo,
+  capabilityEnabled,
+  capabilityTimeout,
+  normalizeCapabilities,
   providerInfo,
   normalizeConfig,
   needsKey,

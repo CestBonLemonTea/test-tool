@@ -33,6 +33,11 @@
 const security = require('../security');
 const {
   PROVIDERS,
+  CAPABILITIES,
+  CAPABILITY_KEYS,
+  capabilityInfo,
+  capabilityEnabled,
+  capabilityTimeout,
   normalizeConfig,
   providerInfo,
   needsKey,
@@ -192,16 +197,44 @@ function register(deps) {
   }
 
   function snapshot() {
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
+    /* 每条能力单独一条回执：界面拿它决定「这按钮渲不渲染」「超时显示多少」 */
+    const perCapability = {};
+    for (const c of CAPABILITIES) {
+      perCapability[c.key] = {
+        enabled: capabilityEnabled(cfg, c.key),
+        timeoutMs: capabilityTimeout(cfg, c.key),
+        canCall: canCall({ ...cfg, hasKey }, c.key)
+      };
+    }
     return {
       ...cfg,
       hasKey,
       secureAvailable: security.available(),
       providers: PROVIDERS,
+      capabilities: cfg.capabilities,
       state: describeState({ ...cfg, hasKey }),
-      canCall: canCall({ ...cfg, hasKey })
+      canCall: canCall({ ...cfg, hasKey }),
+      perCapability
     };
+  }
+
+  /**
+   * 某条能力被关掉时的统一文案。走的是**配置里的开关**（不是报错）：
+   * 用户自己关的，说清楚「去哪打开」，别让他以为是坏了。
+   */
+  function capabilityOffText(key) {
+    const info = capabilityInfo(key);
+    return (info ? '「' + info.label + '」' : '这条 AI 能力') + '已在「设置 → AI 接入」里关掉了：想用就回去把对应开关打开（不用别的 AI 能力时，关掉它也能少一份外发）';
+  }
+
+  /**
+   * 给「这条能力」套上它自己的超时：超出 global 的由各通道自己传下去。
+   * 浅拷贝一份 cfg —— 不改调用方的 cfg，几张面板各用各的超时互不影响。
+   */
+  function forCapability(cfg, key) {
+    return Object.assign({}, cfg, { timeoutMs: capabilityTimeout(cfg, key) });
   }
 
   handle('ai:config', async () => {
@@ -218,12 +251,23 @@ function register(deps) {
   handle('ai:save', async (e, payload = {}) => {
     assertUnlocked();
     const prev = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    /**
+     * 能力表按 key 合并：老配置里已经关掉的能力，不能因为这次只改了一条而丢；
+     * 同一条能力里只改 enabled 时，它自己的 timeoutMs 也要留着。
+     */
+    const mergedCaps = Object.assign({}, prev.capabilities || {});
+    if (payload.capabilities && typeof payload.capabilities === 'object') {
+      for (const k of Object.keys(payload.capabilities)) {
+        mergedCaps[k] = Object.assign({}, mergedCaps[k] || {}, payload.capabilities[k] || {});
+      }
+    }
     const next = normalizeConfig({
       enabled: payload.enabled === undefined ? prev.enabled : payload.enabled === true,
       provider: payload.provider === undefined ? prev.provider : payload.provider,
       baseUrl: payload.baseUrl === undefined ? prev.baseUrl : payload.baseUrl,
       model: payload.model === undefined ? prev.model : payload.model,
-      timeoutMs: payload.timeoutMs === undefined ? prev.timeoutMs : payload.timeoutMs
+      timeoutMs: payload.timeoutMs === undefined ? prev.timeoutMs : payload.timeoutMs,
+      capabilities: mergedCaps
     });
     if (next.enabled && next.baseUrl) {
       const urlCheck = checkBaseUrl(next.baseUrl);
@@ -246,7 +290,7 @@ function register(deps) {
    */
   handle('ai:test', async () => {
     assertUnlocked();
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
     if (!cfg.enabled) return { ok: false, code: 'not-configured', message: '还没开启 AI 接入，先打开上面的开关' };
     if (!cfg.baseUrl) return { ok: false, code: 'not-configured', message: '还没填服务地址' };
@@ -388,7 +432,7 @@ function register(deps) {
     const collection = String((payload && payload.collection) || '').trim();
     const id = String((payload && payload.id) || '').trim();
 
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
 
     /** 没发请求就结束的路径（不落审计：一个字都没出去，没什么可记的） */
@@ -404,6 +448,10 @@ function register(deps) {
     if (!canCall({ ...cfg, hasKey })) {
       return stop('not-configured', describeState({ ...cfg, hasKey }).text);
     }
+    if (!capabilityEnabled(cfg, 'explain')) return stop('capability-off', capabilityOffText('explain'));
+
+    /* 这条能力自己可能有更大的超时（慢模型 / 长响应），之后发请求都用它 */
+    cfg = forCapability(cfg, 'explain');
 
     /* ---- ② 主进程自己读库 ---- */
     if (!id) return stop('no-record', '这条记录已经不在了（没带 id），刷新一下列表再试');
@@ -612,7 +660,7 @@ function register(deps) {
     const collection = String((payload && payload.collection) || '').trim();
     const id = String((payload && payload.id) || '').trim();
 
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
 
     /** 没发请求就结束的路径（不落审计：一个字都没出去，没什么可记的） */
@@ -628,6 +676,9 @@ function register(deps) {
     if (!canCall({ ...cfg, hasKey })) {
       return stop('not-configured', describeState({ ...cfg, hasKey }).text);
     }
+    if (!capabilityEnabled(cfg, 'assertions')) return stop('capability-off', capabilityOffText('assertions'));
+
+    cfg = forCapability(cfg, 'assertions');
 
     /* ---- ② 主进程自己读库 ---- */
     if (!id) return stop('no-record', '这条记录已经不在了（没带 id），刷新一下列表再试');
@@ -840,7 +891,7 @@ function register(deps) {
     assertUnlocked();
 
     const started = Date.now();
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
     const warnings = [];
     const hits = [];
@@ -862,6 +913,9 @@ function register(deps) {
     if (!canCall({ ...cfg, hasKey })) {
       return stop('not-configured', describeState({ ...cfg, hasKey }).text);
     }
+    if (!capabilityEnabled(cfg, 'locators')) return stop('capability-off', capabilityOffText('locators'));
+
+    cfg = forCapability(cfg, 'locators');
 
     /* ---- ② 没有 HTML 片段就别问：没有片段，模型只能凭空编一个选择器 ---- */
     const rawHtml = payload && payload.html;
@@ -1075,7 +1129,7 @@ function register(deps) {
     assertUnlocked();
 
     const started = Date.now();
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
     const warnings = [];
     const hits = [];
@@ -1093,6 +1147,9 @@ function register(deps) {
     if (!canCall({ ...cfg, hasKey })) {
       return stop('not-configured', describeState({ ...cfg, hasKey }).text);
     }
+    if (!capabilityEnabled(cfg, 'clusterNotes')) return stop('capability-off', capabilityOffText('clusterNotes'));
+
+    cfg = forCapability(cfg, 'clusterNotes');
 
     /* ---- ② 入参：只有聚合摘要。空 / 非法就直说，一个请求都不发 ---- */
     const rawClusters = payload && Array.isArray(payload.clusters) ? payload.clusters : [];
@@ -1386,7 +1443,7 @@ function register(deps) {
     assertUnlocked();
 
     const started = Date.now();
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
     const warnings = [];
     const hits = [];
@@ -1400,6 +1457,8 @@ function register(deps) {
       );
 
     if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    if (!capabilityEnabled(cfg, 'intentReview')) return stop('capability-off', capabilityOffText('intentReview'));
+    cfg = forCapability(cfg, 'intentReview');
 
     const rawCode = payload && payload.code;
     if (typeof rawCode !== 'string' || !rawCode.trim()) {
@@ -1503,7 +1562,7 @@ function register(deps) {
 
     const started = Date.now();
     const emptySections = () => ({ causes: [], next: [], unsure: [] });
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
     const warnings = [];
     const hits = [];
@@ -1517,6 +1576,8 @@ function register(deps) {
       );
 
     if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    if (!capabilityEnabled(cfg, 'outputExplain')) return stop('capability-off', capabilityOffText('outputExplain'));
+    cfg = forCapability(cfg, 'outputExplain');
 
     const rawOutput = payload && payload.output;
     if (typeof rawOutput !== 'string' || !rawOutput.trim()) {
@@ -1607,7 +1668,7 @@ function register(deps) {
     assertUnlocked();
 
     const started = Date.now();
-    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
     const hasKey = !!store.getMeta(SECRET_KEY, '');
     const warnings = [];
     const hits = [];
@@ -1621,6 +1682,8 @@ function register(deps) {
       );
 
     if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    if (!capabilityEnabled(cfg, 'jmxReview')) return stop('capability-off', capabilityOffText('jmxReview'));
+    cfg = forCapability(cfg, 'jmxReview');
 
     const rawXml = payload && payload.xml;
     if (typeof rawXml !== 'string' || !rawXml.trim()) {

@@ -59,7 +59,7 @@ export default function AiOutputExplainPanel(props: AiOutputExplainPanelProps) {
       try {
         const cfg = await api.aiConfig();
         if (!alive) return;
-        if (canCall(cfg)) {
+        if (canCall(cfg, 'outputExplain')) {
           setAvail('yes');
         } else {
           setAvail('no');
@@ -87,7 +87,7 @@ export default function AiOutputExplainPanel(props: AiOutputExplainPanelProps) {
     setOpen(true);
     try {
       const cfg = await api.aiConfig().catch(() => null);
-      if (!cfg || !canCall(cfg)) {
+      if (!cfg || !canCall(cfg, 'outputExplain')) {
         setAvail('no');
         toast(describeState(cfg || {}).text, 'warning');
         return;

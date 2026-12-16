@@ -58,6 +58,8 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
   const [result, setResult] = useState<ReviewResult | null>(null);
   const [startedAt, setStartedAt] = useState(0);
   const [open, setOpen] = useState(true);
+  // 这条审查通道对应哪条能力开关：意图审查 / JMX 审查各关各的
+  const capKey: 'intentReview' | 'jmxReview' = variant === 'jmx' ? 'jmxReview' : 'intentReview';
   const busy = useRef(false);
 
   useEffect(() => {
@@ -69,7 +71,7 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
       try {
         const cfg = await api.aiConfig();
         if (!alive) return;
-        if (canCall(cfg)) {
+        if (canCall(cfg, capKey)) {
           setAvail('yes');
         } else {
           setAvail('no');
@@ -97,7 +99,7 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
     setOpen(true);
     try {
       const cfg = await api.aiConfig().catch(() => null);
-      if (!cfg || !canCall(cfg)) {
+      if (!cfg || !canCall(cfg, capKey)) {
         setAvail('no');
         toast(describeState(cfg || {}).text, 'warning');
         return;

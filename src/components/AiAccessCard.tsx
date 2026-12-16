@@ -1,7 +1,8 @@
-﻿import React, { useEffect, useState } from 'react';
-import { Alert, Button, Input, Select, Switch, Tag } from 'antd';
+import React, { useEffect, useState } from 'react';
+import { Alert, Button, Input, InputNumber, Select, Switch, Tag } from 'antd';
 import api from '../api';
 import { toast } from '../msg';
+import { CAPABILITIES } from '../../shared/aiConfig';
 
 /**
  * 「AI 接入」配置卡片（v0.83 起）。
@@ -25,6 +26,8 @@ export default function AiAccessCard() {
   const [busy, setBusy] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<any>(null);
+  /** 每条能力：{ [key]: { enabled, timeoutMs } }。timeoutMs 留空 = 用全局默认 */
+  const [caps, setCaps] = useState<Record<string, { enabled: boolean; timeoutMs: number | null }>>({});
 
   const apply = (c: any) => {
     if (!c) return;
@@ -34,6 +37,17 @@ export default function AiAccessCard() {
     setBaseUrl(c.baseUrl || '');
     setModel(c.model || '');
     setKeyInput('');
+    /* 服务端回的是 normalize 过的能力表：没写的 key 一律按「开」显示 */
+    const nextCaps: Record<string, { enabled: boolean; timeoutMs: number | null }> = {};
+    const got = (c && c.capabilities) || {};
+    for (const item of CAPABILITIES) {
+      const raw = got[item.key] && typeof got[item.key] === 'object' ? got[item.key] : {};
+      nextCaps[item.key] = {
+        enabled: raw.enabled !== false,
+        timeoutMs: raw.timeoutMs === undefined || raw.timeoutMs === null ? null : Number(raw.timeoutMs)
+      };
+    }
+    setCaps(nextCaps);
   };
 
   useEffect(() => {
@@ -96,6 +110,19 @@ export default function AiAccessCard() {
   };
 
   const toneColor: Record<string, string> = { off: 'default', warn: 'orange', ok: 'green' };
+
+  /**
+   * 改一条能力（开关 / 超时）。
+   * 只有真的改到了东西才保存；单条能力用 partial patch 发过去，
+   * 后端会把它和已有能力表合并（不会把别的能力的设置冲掉）。
+   */
+  const updateCap = (key: string, patch: { enabled?: boolean; timeoutMs?: number | null }) => {
+    setCaps((prev) => {
+      const cur = prev[key] || { enabled: true, timeoutMs: null };
+      return { ...prev, [key]: { ...cur, ...patch } };
+    });
+    save({ capabilities: { [key]: { ...(caps[key] || { enabled: true, timeoutMs: null }), ...patch } } }, true);
+  };
 
   return (
     <div id="sec-ai" className="tool-card" style={{ marginBottom: 14 }}>
@@ -211,6 +238,52 @@ export default function AiAccessCard() {
         <span className="muted" style={{ fontSize: 12 }}>
           单次请求、8 秒超时、不重试；没开开关点不动。
         </span>
+      </div>
+
+      {/* ---- 能力开关（v1.5.0）：7 条 AI 能力各管各的，关掉的那条在任何页面都不出现 ---- */}
+      <div style={{ marginTop: 18 }}>
+        <div className="tool-card-title" style={{ fontSize: 13 }}>
+          能力开关
+        </div>
+        <div className="muted" style={{ fontSize: 12, marginBottom: 8 }}>
+          总开关开着时，下面的能力才会生效；关掉某一条，它对应的按钮和面板都不出现，也不会发那次请求。
+          超时留空 = 跟随全局 8 秒（每条能力 1~60 秒）。
+        </div>
+        {CAPABILITIES.map((item) => {
+          const c = caps[item.key] || { enabled: true, timeoutMs: null };
+          return (
+            <div
+              key={item.key}
+              style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 8 }}
+            >
+              <span style={{ minWidth: 110 }}>{item.label}</span>
+              <Switch
+                checked={c.enabled}
+                onChange={(v) => updateCap(item.key, { enabled: v })}
+                aria-label={item.label}
+              />
+              <span className="muted" style={{ fontSize: 12, flex: 1 }}>
+                {item.hint}
+              </span>
+              <span className="muted" style={{ fontSize: 12 }}>
+                超时
+              </span>
+              <InputNumber
+                size="small"
+                min={1}
+                max={60}
+                step={1}
+                style={{ width: 84 }}
+                value={c.timeoutMs === null ? undefined : c.timeoutMs}
+                placeholder="8"
+                onChange={(v) => updateCap(item.key, { timeoutMs: v === null ? null : Number(v) })}
+              />
+              <span className="muted" style={{ fontSize: 12 }}>
+                秒
+              </span>
+            </div>
+          );
+        })}
       </div>
 
       {testResult ? (

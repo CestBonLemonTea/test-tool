@@ -463,7 +463,11 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
     if (typeof fn !== 'function') return undefined;
     Promise.resolve(fn())
       .then((res: any) => {
-        if (alive && res && res.canCall === true) setAiLocatorReady(true);
+        /* v1.5.0 起「元素定位建议」有自己的开关：总闸开了、这条能力也开着，入口才出现 */
+        if (alive && res && res.canCall === true) {
+          const cap = res.perCapability && res.perCapability.locators;
+          if (!cap || cap.enabled !== false) setAiLocatorReady(true);
+        }
       })
       .catch(() => {
         /* 读不到配置就当没配好：不渲染入口，不报错 */

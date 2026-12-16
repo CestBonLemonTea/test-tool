@@ -162,7 +162,7 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle, on
       try {
         const cfg = await api.aiConfig();
         if (!alive) return;
-        if (canCall(cfg)) {
+        if (canCall(cfg, 'assertions')) {
           setAvail('yes');
         } else {
           setAvail('no');
@@ -197,7 +197,7 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle, on
     try {
       /* 点之前再判一次：用户可能刚在设置页把开关关了，而这块是切记录时才重读配置的 */
       const cfg = await api.aiConfig().catch(() => null);
-      if (!cfg || !canCall(cfg)) {
+      if (!cfg || !canCall(cfg, 'assertions')) {
         setAvail('no');
         toast(describeState(cfg || {}).text, 'warning');
         return;

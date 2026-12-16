@@ -235,7 +235,7 @@ export default function AiClusterNotesPanel({ clusters, reportName, onNotes }: A
       try {
         const cfg = await api.aiConfig();
         if (!alive) return;
-        if (canCall(cfg)) {
+        if (canCall(cfg, 'clusterNotes')) {
           setAvail('yes');
         } else {
           setAvail('no');
@@ -272,7 +272,7 @@ export default function AiClusterNotesPanel({ clusters, reportName, onNotes }: A
     try {
       /* 点之前再判一次：用户可能刚在设置页把开关关了，而这块是换报告时才重读配置的 */
       const cfg = await api.aiConfig().catch(() => null);
-      if (!cfg || !canCall(cfg)) {
+      if (!cfg || !canCall(cfg, 'clusterNotes')) {
         setAvail('no');
         toast(describeState(cfg || {}).text, 'warning');
         return;
