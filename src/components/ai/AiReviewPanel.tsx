@@ -3,6 +3,7 @@ import { Button } from 'antd';
 import api from '../../api';
 import { toast } from '../../msg';
 import { canCall, describeState } from '../../../shared/aiConfig';
+import { aiConfigVersion, subscribeAiConfigChanged } from './aiCapabilityEvents';
 import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import { buildReviewText, errorTextOf, formatWhen, normalizeReview, type ReviewKind, type ReviewResult } from './reviewText';
@@ -62,6 +63,13 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
   const capKey: 'intentReview' | 'jmxReview' = variant === 'jmx' ? 'jmxReview' : 'intentReview';
   const busy = useRef(false);
 
+  // 配置版本：设置页保存 AI 配置后 +1，正在展示的审查面板据此立刻重查一次开关，被关掉就马上收起。
+  const [cfgVer, setCfgVer] = useState(0);
+  useEffect(() => {
+    const off = subscribeAiConfigChanged(() => setCfgVer(aiConfigVersion()));
+    return off;
+  }, []);
+
   useEffect(() => {
     let alive = true;
     setResult(null);
@@ -88,7 +96,7 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
     return () => {
       alive = false;
     };
-  }, [inputKey]);
+  }, [inputKey, cfgVer]);
 
   async function run() {
     if (busy.current) return;

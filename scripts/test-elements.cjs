@@ -371,6 +371,14 @@ function loadTsxModule(file, extraStubs) {
        * 它的行为（命中唯一一个才可采纳 / 会话复用）归 test-ai-locator.cjs。
        */
       './ai/AiLocatorPanel': () => ({ __esModule: true, default: () => null }),
+      // v1.5.1：编辑器多引了能力变更事件（订阅/广播），本套件只验元素→代码，给最小桩即可
+      './ai/aiCapabilityEvents': () => ({
+        __esModule: true,
+        AI_CONFIG_CHANGED_EVENT: 'ai-config:changed',
+        aiConfigVersion: () => 0,
+        broadcastAiConfigChanged: () => {},
+        subscribeAiConfigChanged: () => () => {}
+      }),
       /**
        * CodegenPage 这一轮补了三种页面状态（空态 / 错误态 / 加载骨架），
        * 都是纯展示组件：本套件验的是「元素 → 代码」的生成逻辑，不是它们长什么样，

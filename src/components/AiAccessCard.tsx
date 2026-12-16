@@ -3,6 +3,7 @@ import { Alert, Button, Input, InputNumber, Select, Switch, Tag } from 'antd';
 import api from '../api';
 import { toast } from '../msg';
 import { CAPABILITIES } from '../../shared/aiConfig';
+import { broadcastAiConfigChanged } from './ai/aiCapabilityEvents';
 
 /**
  * 「AI 接入」配置卡片（v0.83 起）。
@@ -83,7 +84,11 @@ export default function AiAccessCard() {
       });
       if (r && r.config) apply(r.config);
       if (r && r.ok === false) toast(r.error || '保存没成功', 'error');
-      else if (!silent) toast('已保存');
+      else {
+        // v1.5.1：保存（含能力开关）成功后广播一次，已经开着的 AI 面板立刻重判开关、被关就收起
+        broadcastAiConfigChanged();
+        if (!silent) toast('已保存');
+      }
       return r;
     } catch (e: any) {
       toast(e && e.message ? e.message : '保存失败', 'error');

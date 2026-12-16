@@ -4,6 +4,7 @@ import { CopyOutlined } from '@ant-design/icons';
 import api from '../../api';
 import { toast } from '../../msg';
 import { canCall, describeState } from '../../../shared/aiConfig';
+import { aiConfigVersion, subscribeAiConfigChanged } from './aiCapabilityEvents';
 import AiExplainBody from './AiExplainBody';
 import { buildExplainText, filledSections, normalizeExplain, type ExplainResult } from './explainText';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
@@ -52,10 +53,18 @@ export default function AiExplainPanel({ collection, recordId, recordTitle, kind
   const [open, setOpen] = useState(true);
   /** 防连点：setState 是异步的，光靠 disabled 挡不住同一帧里的第二次点击 */
   const busy = useRef(false);
+  /** 配置版本号：设置页保存 AI 配置后 +1，已经开着的面板据此立刻重判一次开关 */
+  const [cfgVer, setCfgVer] = useState(0);
+
+  useEffect(() => {
+    const off = subscribeAiConfigChanged(() => setCfgVer(aiConfigVersion()));
+    return off;
+  }, []);
 
   /**
    * 换记录 / 第一次进详情 → 重新判一次「配没配」，顺便把上一条的结果清掉。
    * 依赖里带 recordId：用户可能正配着 AI，切回来就必须按新状态重判。
+   * v1.5.1：配置一改（cfgVer 变）也立刻重判 —— 关掉能力时已打开的面板立刻收起。
    */
   useEffect(() => {
     let alive = true;
@@ -88,7 +97,7 @@ export default function AiExplainPanel({ collection, recordId, recordTitle, kind
     return () => {
       alive = false;
     };
-  }, [collection, recordId]);
+  }, [collection, recordId, cfgVer]);
 
   const run = useCallback(async () => {
     if (busy.current) return;

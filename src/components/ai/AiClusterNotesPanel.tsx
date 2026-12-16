@@ -4,6 +4,7 @@ import { CopyOutlined } from '@ant-design/icons';
 import api from '../../api';
 import { toast } from '../../msg';
 import { canCall, describeState } from '../../../shared/aiConfig';
+import { aiConfigVersion, subscribeAiConfigChanged } from './aiCapabilityEvents';
 import { fmtTime } from '../../utils';
 import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
@@ -224,6 +225,12 @@ export default function AiClusterNotesPanel({ clusters, reportName, onNotes }: A
   onNotesRef.current = onNotes;
 
   const signature = signatureOf(clusters);
+  /** 配置版本号：设置页保存 AI 配置后 +1，已经开着的面板据此立刻重判一次开关 */
+  const [cfgVer, setCfgVer] = useState(0);
+  useEffect(() => {
+    const off = subscribeAiConfigChanged(() => setCfgVer(aiConfigVersion()));
+    return off;
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -260,7 +267,7 @@ export default function AiClusterNotesPanel({ clusters, reportName, onNotes }: A
          否则再切回来会看到一批对不上当前卡片的旧注脚。 */
       onNotesRef.current(null);
     };
-  }, [signature, reportName]);
+  }, [signature, reportName, cfgVer]);
 
   const run = useCallback(async () => {
     if (busy.current) return;

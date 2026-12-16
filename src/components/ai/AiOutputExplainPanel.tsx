@@ -3,6 +3,7 @@ import { Button } from 'antd';
 import api from '../../api';
 import { toast } from '../../msg';
 import { canCall, describeState } from '../../../shared/aiConfig';
+import { aiConfigVersion, subscribeAiConfigChanged } from './aiCapabilityEvents';
 import AiExplainBody from './AiExplainBody';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import { buildExplainText, errorTextOf, filledSections, normalizeExplain, type ExplainResult } from './explainText';
@@ -49,6 +50,12 @@ export default function AiOutputExplainPanel(props: AiOutputExplainPanelProps) {
   const [startedAt, setStartedAt] = useState(0);
   const [open, setOpen] = useState(true);
   const busy = useRef(false);
+  /** 配置版本号：设置页保存 AI 配置后 +1，已经开着的面板据此立刻重判一次开关 */
+  const [cfgVer, setCfgVer] = useState(0);
+  useEffect(() => {
+    const off = subscribeAiConfigChanged(() => setCfgVer(aiConfigVersion()));
+    return off;
+  }, []);
 
   useEffect(() => {
     let alive = true;
@@ -76,7 +83,7 @@ export default function AiOutputExplainPanel(props: AiOutputExplainPanelProps) {
     return () => {
       alive = false;
     };
-  }, [inputKey]);
+  }, [inputKey, cfgVer]);
 
   async function run() {
     if (busy.current) return;

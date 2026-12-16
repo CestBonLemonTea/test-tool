@@ -4,6 +4,7 @@ import { CheckCircleFilled, ClockCircleOutlined, QuestionCircleOutlined } from '
 import api from '../../api';
 import { toast } from '../../msg';
 import { canCall, describeState } from '../../../shared/aiConfig';
+import { aiConfigVersion, subscribeAiConfigChanged } from './aiCapabilityEvents';
 import { fmtTime } from '../../utils';
 import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
@@ -150,6 +151,12 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle, on
   const busy = useRef(false);
   /** 交接步骤 key 的序号：连点两次也不会撞出重复 key */
   const seq = useRef(0);
+  /** 配置版本号：设置页保存 AI 配置后 +1，已经开着的面板据此立刻重判一次开关 */
+  const [cfgVer, setCfgVer] = useState(0);
+  useEffect(() => {
+    const off = subscribeAiConfigChanged(() => setCfgVer(aiConfigVersion()));
+    return off;
+  }, []);
 
   /** 换记录 / 第一次进详情 → 重新判一次「配没配」，顺手清掉上一条的结果与勾选 */
   useEffect(() => {
@@ -184,7 +191,7 @@ export default function AiAssertionPanel({ collection, recordId, recordTitle, on
     return () => {
       alive = false;
     };
-  }, [collection, recordId]);
+  }, [collection, recordId, cfgVer]);
 
   const run = useCallback(async () => {
     if (busy.current) return;

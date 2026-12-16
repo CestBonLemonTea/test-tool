@@ -360,6 +360,14 @@ try {
     }),
     // v0.87.0：编辑器多了「AI 定位建议」入口（模型通道 + 校验会话都不在本套件范围）
     './ai/AiLocatorPanel': () => ({ __esModule: true, default: () => null }),
+    // v1.5.1：编辑器多引了能力变更事件（订阅/广播），本套件不验它，给最小桩即可
+    './ai/aiCapabilityEvents': () => ({
+      __esModule: true,
+      AI_CONFIG_CHANGED_EVENT: 'ai-config:changed',
+      aiConfigVersion: () => 0,
+      broadcastAiConfigChanged: () => {},
+      subscribeAiConfigChanged: () => () => {}
+    }),
     // v0.54.1：编辑器多了「codegen 录制」入口，用不到解析器，给最小桩即可
     '../utils/playwrightSnippet': () => ({
       __esModule: true,

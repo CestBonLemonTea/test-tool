@@ -5,6 +5,7 @@ import { LOCATOR_MODES, previewLocatorCode } from '../../shared/locatorModes';
 import api from '../api';
 import SniffPanel, { type SniffBrowser, type SniffPhase, type SniffTarget } from './SniffPanel';
 import AiLocatorPanel from './ai/AiLocatorPanel';
+import { aiConfigVersion, subscribeAiConfigChanged } from './ai/aiCapabilityEvents';
 import { elementNameIssue, elementIdentifier, isLegalIdentifier, parsePlaywrightSnippet } from '../utils/playwrightSnippet';
 import { DIALOG_W } from '../dialogWidth';
 import type { ChainItem } from '../utils/playwrightSnippet';
@@ -457,16 +458,32 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
   const [aiLocatorReady, setAiLocatorReady] = useState(false);
   const [aiLocatorOpen, setAiLocatorOpen] = useState(false);
 
+  /* v1.5.1：设置页改完 AI 配置后会广播一次；这里跟着重判，
+     能力被关掉时入口立刻消失、已打开的面板也一起关掉 */
+  const [aiCfgVer, setAiCfgVer] = useState(0);
+  useEffect(() => {
+    const off = subscribeAiConfigChanged(() => setAiCfgVer(aiConfigVersion()));
+    return off;
+  }, []);
+
   useEffect(() => {
     let alive = true;
     const fn = (api as any).aiConfig;
     if (typeof fn !== 'function') return undefined;
     Promise.resolve(fn())
       .then((res: any) => {
+        if (!alive) return;
         /* v1.5.0 起「元素定位建议」有自己的开关：总闸开了、这条能力也开着，入口才出现 */
-        if (alive && res && res.canCall === true) {
+        const ok = res && res.canCall === true && (() => {
           const cap = res.perCapability && res.perCapability.locators;
-          if (!cap || cap.enabled !== false) setAiLocatorReady(true);
+          return !cap || cap.enabled !== false;
+        })();
+        if (ok) {
+          setAiLocatorReady(true);
+        } else {
+          /* 关了 / 没配：入口收起来，已经打开的面板也一起关掉 */
+          setAiLocatorReady(false);
+          setAiLocatorOpen(false);
         }
       })
       .catch(() => {
@@ -475,7 +492,7 @@ export default function PageElementsEditor({ value, onChange, placeholder, pageU
     return () => {
       alive = false;
     };
-  }, []);
+  }, [aiCfgVer]);
 
   /**
    * 采纳一条 AI 候选：往草稿里**插一行**，其余行一个字节不动。

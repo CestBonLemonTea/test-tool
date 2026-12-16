@@ -194,6 +194,8 @@ const unit = [
   'test-ai-review-ui.cjs',
   // v1.5.0：AI 能力分级开关（7 条各关各的 / 按 key 合并 / 每条自己的超时 / 面板按能力判断）
   'test-ai-capabilities.cjs',
+  // v1.5.1：关掉能力时前端已打开面板立刻收起（事件通道 / 卡片广播时机 / 5 面板订阅 / canCall 真实判定）
+  'test-ai-capability-live.cjs',
   // v1.3.2：筛选浮层的 antd 废弃属性收口 + 可达性（aria-haspopup 常驻 / aria-controls 只展开时挂）
   'test-filter-popover.cjs',
   // v1.3.2：工具行 48px 契约（TS 常量 / CSS height / 表头让位三处同源，反向也有断言）
