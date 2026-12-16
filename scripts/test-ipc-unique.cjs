@@ -53,7 +53,7 @@ const ELECTRON_DIR = path.join(__dirname, '..', 'electron');
 /* v0.86.0：加 ai:suggestAssertions → 140 + 1 = 141 */
 /* v0.87.0：加 ai:clusterNotes（阶段 5 压测报告解读）→ 141 + 1 = 142
  * v0.87.0：再加 ai:suggestLocators（阶段 4 元素定位建议）→ 142 + 1 = 143 */
-const EXPECTED_CHANNELS = 144;
+const EXPECTED_CHANNELS = 147;
 
 /**
  * 递归列出 electron/ 下所有 .js。
@@ -118,7 +118,7 @@ for (const file of listJs(ELECTRON_DIR)) {
 }
 
 check('没有重复的 IPC 通道', dups.length === 0, dups);
-check('方法总数 = ' + EXPECTED_CHANNELS + '（收敛前后一致：144 个能力一个没少）', seen.size === EXPECTED_CHANNELS, seen.size);
+check('方法总数 = ' + EXPECTED_CHANNELS + '（收敛前后一致：147 个能力一个没少）', seen.size === EXPECTED_CHANNELS, seen.size);
 
 /* 反向验证：故意造一个重复能被抓出来 */
 {

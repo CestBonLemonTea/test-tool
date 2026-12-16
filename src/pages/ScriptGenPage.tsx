@@ -33,6 +33,7 @@ import { SCENARIOS, applyScenario, checkSync } from '../../shared/jmxPresets';
 import * as JMX_ELEMENTS from '../../shared/jmxElements';
 import { nativeOf } from '../../shared/scriptTemplates';
 import { TOOLS } from '../../shared/collections';
+import AiReviewPanel from '../components/ai/AiReviewPanel';
 import type { OnNavigate } from '../route';
 
 /**
@@ -1707,6 +1708,12 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
                   action={{ label: '生成预览', onClick: doGenJmx }}
                 />
               )}
+
+              {/*
+                只读 AI「JMX 审查」（第一批只读 AI）：拿这份 jmx 预览只读问一次模型。
+                只读、不写库、不改脚本；面板自己判可用性、自己报错，这里不碰它的状态。
+              */}
+              {jmxCode ? <AiReviewPanel variant="jmx" xml={jmxCode} fileName={jmxFile} /> : null}
             </div>
           </div>
         </div>

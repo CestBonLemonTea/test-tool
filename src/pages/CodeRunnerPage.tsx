@@ -29,6 +29,7 @@ import {
 } from '../../shared/scriptTemplates';
 import ScriptTemplatesDrawer from '../components/ScriptTemplatesDrawer';
 import CodeEditor, { editorLangFor } from '../components/CodeEditor';
+import AiOutputExplainPanel from '../components/ai/AiOutputExplainPanel';
 import { createLineBuffer, DEFAULT_LINE_CAP } from '../features/runner/lineBuffer';
 import type { RunnerLine } from '../features/runner/lineBuffer';
 import OutputConsole from '../features/runner/OutputConsole';
@@ -1140,6 +1141,21 @@ export default function CodeRunnerPage() {
       >
         <OutputConsole lines={output} running={running} dropped={droppedLines} />
       </div>
+
+      {/*
+        只读 AI「输出解释」（第一批只读 AI）：把当前这段运行输出连同退出码 / 耗时
+        交给模型解释一次。只有真的跑出了输出才出现——没输出时「解释空气」没意义。
+        面板自己判可用性、自己报错；这里不碰它的状态。
+      */}
+      {output.length ? (
+        <AiOutputExplainPanel
+          output={output.map((l) => l.text).join('\n')}
+          runFile={runFile}
+          lang={editorLang}
+          exitCode={result ? result.code : undefined}
+          ms={result ? result.duration : undefined}
+        />
+      ) : null}
 
       {/*
         完整模板库（和脚本生成页共用同一个抽屉，数据同一份）。

@@ -380,6 +380,24 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
   check('probe 与 downloadSegment 各有一份 idle 计时器（互不借用）',
     /const resetIdle\s*=/.test(probeBody) && /const resetIdle\s*=/.test(segBody),
     (probeBody.match(/const resetIdle/g) || []).length + ' / ' + (segBody.match(/const resetIdle/g) || []).length);
+
+  /*
+   * v1.3.11 真实 bug（debug.log 的 ERR_STREAM_DESTROYED）：
+   * 超时 / 取消后 done() 会 destroy 写流，但 res 的 data 回调只判了 cancelled、
+   * 没判 settled/destroyed，后面再来一块数据就往死流上写；而且 ws 没挂 error 监听，
+   * 未处理的 'error' 事件直接冒成 uncaughtException 弹窗。
+   */
+  check('downloadSegment 的写流挂了 error 监听',
+    /ws\.on\('error'/.test(segBody),
+    'ws 没有 error 监听 —— 写流报错会冒成 uncaughtException');
+
+  check('downloadSegment 的 data 回调有 settled / destroyed 守卫',
+    /if\s*\(\s*settled\s*\|\|\s*cancelled\s*\|\|\s*!ws\s*\|\|\s*ws\.destroyed\s*\)\s*return/.test(segBody),
+    'data 回调没有判 settled/destroyed —— 向已销毁的流写入会抛 ERR_STREAM_DESTROYED');
+
+  check('downloadSegment 的 res end 回调判了 settled / destroyed',
+    /res\.on\('end'[\s\S]{0,120}if\s*\(\s*settled\s*\|\|\s*!ws\s*\|\|\s*ws\.destroyed\s*\)\s*return/.test(segBody),
+    'res end 回调没有守卫 —— 超时后比的 end 仍会去 end 已销毁的流');
 }
 
 const failed = results.filter((r) => !r.ok);

@@ -218,6 +218,14 @@ contextBridge.exposeInMainWorld('api', {
    *             只回注脚、不写库、不改聚类结论（聚类是既有算法算的，注脚只是批注）。
    *             没有失败聚类就直接回 no-clusters，一个请求都不发。
    * 关闭状态下这七个里也只有 aiConfig 会被调用，不会发生任何网络请求。
+   *
+   * 第一批只读审查（v1.4.0，三个都只回结果、不写库）：
+   * aiReviewIntent({ code, steps, lang?, pageName? })：入参是生成好的代码与意图步骤文本，主进程
+   *             逐个字符串过 forPaste 再截断；返回 { ok, code, message, issues:[{line,problem,fix}], meta:{…} }。
+   * aiExplainOutput({ output, runFile?, lang?, exitCode?, ms? })：返回
+   *             { ok, code, message, sections:{causes,next,unsure}, meta:{…} }。
+   * aiReviewJmx({ xml, fileName? })：返回 { ok, code, message, issues:[{line,problem,fix}], meta:{…} }。
+   *             issues 为空时 ok 仍为 true（模型认为没缺陷）。
    */
   aiConfig: () => invoke('ai:config'),
   aiSave: (payload) => invoke('ai:save', payload),
@@ -226,6 +234,9 @@ contextBridge.exposeInMainWorld('api', {
   aiSuggestAssertions: (payload) => invoke('ai:suggestAssertions', payload),
   aiSuggestLocators: (payload) => invoke('ai:suggestLocators', payload),
   aiClusterNotes: (payload) => invoke('ai:clusterNotes', payload),
+  aiReviewIntent: (payload) => invoke('ai:reviewIntent', payload),
+  aiExplainOutput: (payload) => invoke('ai:explainOutput', payload),
+  aiReviewJmx: (payload) => invoke('ai:reviewJmx', payload),
 
   // ---- Allure 报告 ----
   allureScan: (root) => invoke('allure:scan', { root }),

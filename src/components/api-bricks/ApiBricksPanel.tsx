@@ -43,6 +43,16 @@ try {
 }
 
 /**
+ * 只读 AI「意图审查」面板：同 CodeBlockLazy，受保护 require，理由一样。
+ */
+let AiReviewPanelLazy: any = null;
+try {
+  AiReviewPanelLazy = require('../ai/AiReviewPanel').default;
+} catch (e) {
+  AiReviewPanelLazy = null;
+}
+
+/**
  * 「接口流程（积木）」面板（三栏：积木库 / 已选步骤 / 生成结果）。
  *
  * ============================================================
@@ -1076,6 +1086,16 @@ export default function ApiBricksPanel(props: Props) {
               拼好步骤后，方法体会实时出现在这里
             </div>
           )}
+
+          {AiReviewPanelLazy && shown ? (
+            <AiReviewPanelLazy
+              variant="intent"
+              code={shown}
+              steps={steps.map(summarizeStep)}
+              lang={lang}
+              pageName=""
+            />
+          ) : null}
 
           <div
             style={{

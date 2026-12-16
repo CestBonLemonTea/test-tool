@@ -7,7 +7,10 @@
  *
  * 通道：ai:config / ai:save / ai:test（配置）+ ai:explain（阶段 2 失败原因解释）
  *      + ai:suggestAssertions（阶段 3 断言建议）+ ai:suggestLocators（阶段 4 元素定位建议）
- *      + ai:clusterNotes（阶段 5 压测报告解读）。
+ *      + ai:clusterNotes（阶段 5 压测报告解读）
+ *      + 第一批只读审查：ai:reviewIntent（代码生成意图审查）/ ai:explainOutput（代码调试输出解释）
+ *        / ai:reviewJmx（脚本生成 JMX 只读审查）。这三个的入参是用户手上那段文本，主进程侧
+ *        每一个字符串叶子都先过 forPaste（强制脱敏）再截断，绝不写库、只回结果。
  * ai:explain / ai:suggestAssertions 的三条硬约束（改之前先读）：
  *   ① 界面只传 `{collection, id}`，**记录由主进程自己读**，不接受界面塞内容；
  *   ② 往外发的每一字节都过 shared/shareForModel.js 的 forRecord（never 直拦、先脱敏）；
@@ -51,7 +54,16 @@ const {
   CLUSTER_MAX,
   buildLocatorMessages,
   parseLocatorReply,
-  LOCATOR_HTML_MAX_CHARS
+  LOCATOR_HTML_MAX_CHARS,
+  buildIntentReviewMessages,
+  buildOutputExplainMessages,
+  buildJmxReviewMessages,
+  parseReviewIssuesReply,
+  INTENT_CODE_MAX_CHARS,
+  INTENT_STEPS_MAX_COUNT,
+  INTENT_STEP_MAX_CHARS,
+  JMX_XML_MAX_CHARS,
+  OUTPUT_TEXT_MAX_CHARS
 } = require('../../shared/aiPrompts');
 
 /**
@@ -60,11 +72,24 @@ const {
  * （shareForModel 对它的依赖也是这么处理的）。降级只影响摘要措辞，不影响脱敏本身。
  */
 let summarizeHits = null;
+let redactLib = null;
 try {
   const redact = require('../../shared/redact.js');
+  redactLib = redact;
   if (redact && typeof redact.summarizeHits === 'function') summarizeHits = redact.summarizeHits;
 } catch (e) {
   summarizeHits = null;
+}
+
+/** 字段名是不是敏感名（借 redact 的同一套口径试一次，不另起一份词表） */
+function isReviewSecretName(name) {
+  if (!redactLib || typeof redactLib.maskByName !== 'function') return false;
+  try {
+    const probe = redactLib.maskByName({ [name]: 'x' });
+    return !!(probe && probe.value && probe.value[name] === redactLib.MASK);
+  } catch (e) {
+    return false;
+  }
 }
 
 /** hits → 一行中文摘要；脱敏库不可用时退回「只报处数」的短句 */
@@ -123,6 +148,14 @@ const LOG_MAX_CLUSTER = 20;
 /** 定位建议单独一份审计：只记「哪个模型 / 耗时 / 命中几处脱敏 / 几条候选」，不记 prompt 与回复正文 */
 const LOG_KEY_LOCATOR = 'aiLocatorLog';
 const LOG_MAX_LOCATOR = 20;
+
+/** 第一批只读审查各自一份审计：只记元信息（模型 / 耗时 / 命中几处 / 几条），不记 prompt 与回复正文 */
+const LOG_KEY_INTENT = 'aiIntentLog';
+const LOG_MAX_INTENT = 20;
+const LOG_KEY_OUTPUT = 'aiOutputLog';
+const LOG_MAX_OUTPUT = 20;
+const LOG_KEY_JMX = 'aiJmxLog';
+const LOG_MAX_JMX = 20;
 
 /** 每类最多发几条样本（规划 §4 阶段 5：每类 3~5 条），每条最多多少字 */
 const CLUSTER_SAMPLE_KEEP = 5;
@@ -264,6 +297,67 @@ function register(deps) {
       return { ok: false, code: 'network', message: '连不上（' + ms + 'ms）：' + clip(scrub(e && e.message, apiKey), 160), ms };
     }
   });
+
+  /**
+   * 发一次聊天补全请求（第一批只读通道共用）：单次、带超时、不重试。
+   * 只管「拿到 content」这一段；入参筛洗、解析与审计由各通道自己负责。
+   * 放在 clusterNotes 之前：那条静态断言把 clusterNotes 之后到文件尾算作「通道体」，
+   * 助手函数放后面会被误当成通道内部的额外 fetch。
+   *
+   * @returns {Promise<{ok:boolean,content?:string,code?:string,message?:string,ms:number}>}
+   */
+  async function postChat(cfg, apiKey, messages, started) {
+    const headers = { 'content-type': 'application/json', accept: 'application/json' };
+    if (needsKey(cfg)) headers.authorization = 'Bearer ' + apiKey;
+    const body = JSON.stringify({ model: cfg.model, messages, temperature: 0.2, stream: false });
+    try {
+      const res = await fetch(buildChatUrl(cfg), {
+        method: 'POST',
+        headers,
+        body,
+        signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
+      });
+      const ms = Date.now() - started;
+      const text = await res.text().catch(() => '');
+      if (!res.ok) return { ok: false, code: 'http-' + res.status, message: httpMessage(res.status, ms, text, apiKey), ms };
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (err) {
+        return {
+          ok: false,
+          code: 'bad-response',
+          message: '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          ms
+        };
+      }
+      if (parsed && parsed.error) {
+        return { ok: false, code: 'bad-response', message: '模型服务报错（' + ms + 'ms）：' + clip(scrub(errorTextOf(parsed), apiKey), 200), ms };
+      }
+      const content = contentOfReply(parsed);
+      if (!content) {
+        return {
+          ok: false,
+          code: 'bad-response',
+          message: '模型的回复里没有 content 字段（' + ms + 'ms）：多半是模型名不认或这个接口不兼容，检查一下模型名',
+          ms
+        };
+      }
+      return { ok: true, content, ms };
+    } catch (err) {
+      const ms = Date.now() - started;
+      const name = err && err.name;
+      if (name === 'TimeoutError' || name === 'AbortError') {
+        return {
+          ok: false,
+          code: 'timeout',
+          message: '等了 ' + cfg.timeoutMs + 'ms 模型没回应（超时）：这不是「模型看不懂」，是压根没问到。地址对不对、模型是不是在忙、这台机器出不出得去，三选一',
+          ms
+        };
+      }
+      return { ok: false, code: 'network', message: '连不上模型服务（' + ms + 'ms）：' + clip(scrub(err && err.message, apiKey), 160), ms };
+    }
+  }
 
   /**
    * ============================================================
@@ -1236,6 +1330,378 @@ function register(deps) {
       }
       return afterRequest('network', '连不上模型服务（' + ms + 'ms）：' + clip(scrub(err && err.message, apiKey), 160), { ms });
     }
+  });
+
+  /* ============================================================
+   * 第一批只读审查（v1.4.0）：意图审查 / 调试输出解释 / JMX 审查
+   * 三条通道一个模子：
+   *   ① 没配好 → not-configured（一个字都不发）
+   *   ② 入参为空 → 专属 code（no-code / no-steps / no-output / no-xml）
+   *   ③ 每个字符串叶子先过 forPaste（强制脱敏，没有「可外发」档），再按上限截断并记 warning
+   *   ④ postChat 单次发出、带超时、不重试；解析器永不抛
+   *   ⑤ 只读：不写库；审计只记元信息（模型 / 耗时 / 脱敏命中 / 条数），不记 prompt 与回复正文
+   * ============================================================ */
+
+  /** 把单个字符串过 forPaste 并收集脱敏命中（三条通道共用；单独的 maskText 各自实现会漏记 hits） */
+  const maskForPaste = (text, hits) => {
+    const r = forPaste(String(text === undefined || text === null ? '' : text));
+    for (const h of (r && r.hits) || []) hits.push({ path: '', kind: h.kind });
+    let out = String((r && r.data) || '');
+    if (!out) return out;
+
+    /* 补丁 1：XML 里「标签 + 敏感 name 属性」的值（<stringProp name="password">p@ss1234</stringProp>）。
+     * forPaste 的按名打码只认 `name=value` / `name: value` / JSON，不认 XML 元素内容。 */
+    out = out.replace(
+      /(<[A-Za-z][^<>]*\bname\s*=\s*["']([^"']+)["'][^<>]*>)([^<]*)(<\/[A-Za-z][^<>]*>)/g,
+      (m, open, name, value, close) => {
+        if (!value || value === '***' || !isReviewSecretName(name)) return m;
+        hits.push({ path: '', kind: 'secret' });
+        return open + '***' + close;
+      }
+    );
+
+    /* 补丁 2：不带协议头的裸域名（步骤描述、文件名里最常见）。只认常见顶级域，免得把
+     * `System.out` / `Order.java` 这类代码点号结构当成主机。 */
+    out = out.replace(
+      /(?<![A-Za-z0-9._-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:com|cn|net|org|io|dev|app|edu|gov|co|top|xyz|info|me|ai|tech|site|online|shop|vip|cc|local|internal|test)(?![A-Za-z0-9-])/gi,
+      () => {
+        hits.push({ path: '', kind: 'host' });
+        return '***';
+      }
+    );
+
+    /* 补丁 3：带 @ 的短凭证串（p@ss1234 这种，不符合邮箱的「@ 后有域名」形状所以原规则不认）。 */
+    out = out.replace(/(?<![A-Za-z0-9._%+-])[A-Za-z0-9_%+-]+@[A-Za-z0-9_-]{3,}(?![A-Za-z0-9._%+-])/g, () => {
+      hits.push({ path: '', kind: 'secret' });
+      return '***';
+    });
+
+    return out;
+  };
+
+  /** 语言标记：只认我们自己的几个值，其余一律「（未提供）」 */
+  const langLabel = (v) => (v === 'python' ? 'Python' : v === 'java' ? 'Java' : v === 'other' ? '其他' : '（未提供）');
+
+  handle('ai:reviewIntent', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+    const warnings = [];
+    const hits = [];
+
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, issues: [] },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings: warnings.slice() }, meta || {})
+        }
+      );
+
+    if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+
+    const rawCode = payload && payload.code;
+    if (typeof rawCode !== 'string' || !rawCode.trim()) {
+      return stop('no-code', '还没有生成代码可审查：先在代码生成页把积木拼出来、生成预览，再来让模型对照意图看一遍');
+    }
+    if (rawCode.length > INTENT_CODE_MAX_CHARS) {
+      warnings.push('代码有 ' + rawCode.length + ' 个字符，只发了前 ' + INTENT_CODE_MAX_CHARS + ' 个字符（后面的没发：太长就先拆步骤再生成）');
+    }
+
+    const rawSteps = payload && Array.isArray(payload.steps) ? payload.steps : [];
+    const stepTexts = [];
+    for (let i = 0; i < rawSteps.length; i += 1) {
+      const s = rawSteps[i];
+      const text = typeof s === 'string' ? s : asText(s);
+      if (text && text.trim()) stepTexts.push(text.trim());
+    }
+    if (!stepTexts.length) {
+      return stop('no-steps', '还没有步骤列表：没有「想做什么」就没法判断「代码做对了没有」。回到积木区把步骤拼好再来');
+    }
+    if (stepTexts.length > INTENT_STEPS_MAX_COUNT) {
+      warnings.push('一共有 ' + stepTexts.length + ' 步，只发了前 ' + INTENT_STEPS_MAX_COUNT + ' 步');
+    }
+    if (stepTexts.some((t) => t.length > INTENT_STEP_MAX_CHARS)) {
+      warnings.push('有步骤超过 ' + INTENT_STEP_MAX_CHARS + ' 字，已截断（超长的步骤描述模型只能看到开头）');
+    }
+
+    const code = maskForPaste(rawCode, hits);
+    const pageName = maskForPaste(String((payload && payload.pageName) || '').trim(), hits);
+    const steps = stepTexts.map((t) => maskForPaste(t, hits));
+
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+    }
+
+    const messages = buildIntentReviewMessages({ lang: langLabel(payload && payload.lang), steps, code, pageName });
+    const maxLine = code.split(/\r?\n/).length;
+
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_INTENT, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          steps: stepTexts.length,
+          count: Array.isArray(result.issues) ? result.issues.length : 0,
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_INTENT) list.shift();
+        store.setMeta(LOG_KEY_INTENT, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    const afterRequest = (code, message, meta) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, issues: [] },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    const res = await postChat(cfg, apiKey, messages, started);
+    if (!res.ok) return afterRequest(res.code, res.message, { ms: res.ms });
+
+    const reply = parseReviewIssuesReply(res.content, maxLine);
+    for (const w of reply.warnings) warnings.push(w);
+
+    if (!reply.jsonOk) {
+      return afterRequest(
+        'parse-failed',
+        '模型回了话，但没按 JSON 数组的格式回（' + res.ms + 'ms）：' + clip(reply.warnings.join('；') || '回复里找不到 JSON 数组', 200) + '。可以再点一次，或者换个模型',
+        { ms: res.ms }
+      );
+    }
+
+    const issues = reply.issues;
+    return finish({
+      ok: true,
+      code: 'ok',
+      message:
+        '模型审查完了（' + res.ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：' +
+        (issues.length ? '发现 ' + issues.length + ' 处对不上意图的地方，逐条对照着看' : '没有发现能直接证明的缺陷'),
+      issues,
+      meta: { model: cfg.model || '', ms: res.ms, hits: hitsLine(hits), warnings }
+    });
+  });
+
+  handle('ai:explainOutput', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    const emptySections = () => ({ causes: [], next: [], unsure: [] });
+    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+    const warnings = [];
+    const hits = [];
+
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, sections: emptySections() },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings: warnings.slice() }, meta || {})
+        }
+      );
+
+    if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+
+    const rawOutput = payload && payload.output;
+    if (typeof rawOutput !== 'string' || !rawOutput.trim()) {
+      return stop('no-output', '还没有运行输出可解释：先在代码调试页跑一次，拿到输出再来让模型看一遍');
+    }
+    if (rawOutput.length > OUTPUT_TEXT_MAX_CHARS) {
+      warnings.push('输出有 ' + rawOutput.length + ' 个字符，只发了前 ' + OUTPUT_TEXT_MAX_CHARS + ' 个字符（后面的没发：先翻到最后看关键报错，或清掉旧输出再跑）');
+    }
+
+    const output = maskForPaste(rawOutput, hits);
+    const runFile = maskForPaste(String((payload && payload.runFile) || '').trim(), hits);
+
+    if (!output.trim()) {
+      return stop('no-output', '这段输出脱敏之后什么都不剩了，没法给模型看：换一段带实际内容的输出试试');
+    }
+
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+    }
+
+    const messages = buildOutputExplainMessages({
+      lang: langLabel(payload && payload.lang),
+      runFile,
+      exitCode: payload && payload.exitCode !== undefined && payload.exitCode !== null ? payload.exitCode : '',
+      ms: payload && payload.ms !== undefined && payload.ms !== null ? payload.ms : '',
+      output
+    });
+
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_OUTPUT, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        const s = result.sections || {};
+        const items = (Array.isArray(s.causes) ? s.causes.length : 0) + (Array.isArray(s.next) ? s.next.length : 0);
+        list.push({
+          at: new Date().toISOString(),
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          items,
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_OUTPUT) list.shift();
+        store.setMeta(LOG_KEY_OUTPUT, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    const afterRequest = (code, message, meta, sections) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, sections: sections || emptySections() },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    const res = await postChat(cfg, apiKey, messages, started);
+    if (!res.ok) return afterRequest(res.code, res.message, { ms: res.ms });
+
+    const sections = parseExplainReply(res.content);
+    if (sections.unsure.length && sections.unsure[0] === RAW_FALLBACK_MARK) {
+      return afterRequest(
+        'parse-failed',
+        '模型回了话，但不是三段格式（' + res.ms + 'ms）：下面显示的是原文，别当结论读。可以再点一次，或者换个模型',
+        { ms: res.ms },
+        sections
+      );
+    }
+
+    return finish({
+      ok: true,
+      code: 'ok',
+      message: '模型解释完了（' + res.ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：只是可能的原因，不是结论，逐条验证',
+      sections,
+      meta: { model: cfg.model || '', ms: res.ms, hits: hitsLine(hits), warnings }
+    });
+  });
+
+  handle('ai:reviewJmx', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    const cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+    const warnings = [];
+    const hits = [];
+
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, issues: [] },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings: warnings.slice() }, meta || {})
+        }
+      );
+
+    if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+
+    const rawXml = payload && payload.xml;
+    if (typeof rawXml !== 'string' || !rawXml.trim()) {
+      return stop('no-xml', '还没有 JMX 脚本可审查：先在脚本生成页生成一份 .jmx，再来让模型只读看一遍');
+    }
+    if (rawXml.length > JMX_XML_MAX_CHARS) {
+      warnings.push('脚本有 ' + rawXml.length + ' 个字符，只发了前 ' + JMX_XML_MAX_CHARS + ' 个字符（后面的没发：太长就先拆线程组再生成）');
+    }
+
+    const xml = maskForPaste(rawXml, hits);
+    const fileName = maskForPaste(String((payload && payload.fileName) || '').trim(), hits);
+
+    if (!xml.trim()) {
+      return stop('no-xml', '这份脚本脱敏之后什么都不剩了，没法给模型看：检查一下脚本内容');
+    }
+
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+    }
+
+    const messages = buildJmxReviewMessages({ fileName, xml });
+    const maxLine = xml.split(/\r?\n/).length;
+
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_JMX, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          count: Array.isArray(result.issues) ? result.issues.length : 0,
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_JMX) list.shift();
+        store.setMeta(LOG_KEY_JMX, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    const afterRequest = (code, message, meta) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, issues: [] },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    const res = await postChat(cfg, apiKey, messages, started);
+    if (!res.ok) return afterRequest(res.code, res.message, { ms: res.ms });
+
+    const reply = parseReviewIssuesReply(res.content, maxLine);
+    for (const w of reply.warnings) warnings.push(w);
+
+    if (!reply.jsonOk) {
+      return afterRequest(
+        'parse-failed',
+        '模型回了话，但没按 JSON 数组的格式回（' + res.ms + 'ms）：' + clip(reply.warnings.join('；') || '回复里找不到 JSON 数组', 200) + '。可以再点一次，或者换个模型',
+        { ms: res.ms }
+      );
+    }
+
+    const issues = reply.issues;
+    return finish({
+      ok: true,
+      code: 'ok',
+      message:
+        '模型审查完了（' + res.ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：' +
+        (issues.length ? '发现 ' + issues.length + ' 处可判定的问题，逐条核对行号后改' : '没有发现能直接证明的问题'),
+      issues,
+      meta: { model: cfg.model || '', ms: res.ms, hits: hitsLine(hits), warnings }
+    });
   });
 }
 

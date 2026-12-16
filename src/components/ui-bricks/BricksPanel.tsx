@@ -27,6 +27,18 @@ try {
 } catch (e) {
   CodeBlockLazy = null;
 }
+
+/**
+ * 只读 AI「意图审查」面板（第一批只读 AI）：同 CodeBlockLazy，用受保护 require ——
+ * 几个套件的 require 桩里没登记它，静态 import 会让它们在载入阶段崩。
+ * 真打包时 esbuild 不看 try/catch，照样打进去。
+ */
+let AiReviewPanelLazy: any = null;
+try {
+  AiReviewPanelLazy = require('../ai/AiReviewPanel').default;
+} catch (e) {
+  AiReviewPanelLazy = null;
+}
 import {
   POM_MODE_OPTIONS,
   POM_MODE_HINTS,
@@ -1025,6 +1037,16 @@ export default function BricksPanel(props: Props) {
               拼好步骤后，方法体会实时出现在这里
             </div>
           )}
+
+          {AiReviewPanelLazy && shown ? (
+            <AiReviewPanelLazy
+              variant="intent"
+              code={shown}
+              steps={steps.map(summarizeStep)}
+              lang={lang}
+              pageName={pageName}
+            />
+          ) : null}
 
           <div
             style={{

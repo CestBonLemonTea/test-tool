@@ -189,6 +189,9 @@ const unit = [
   'test-jmx-ai-notes.cjs',
   // v0.87.0：阶段 4 元素定位建议（ai:suggestLocators 片段走 forPaste / no-candidate 与 parse-failed 分开 / 候选清洗 / 只读 / 审计不落正文 / 界面「命中唯一一个才可采纳」）
   'test-ai-locator.cjs',
+  // 第一批只读 AI：意图审查 / 输出解释 / JMX 审查（三条新通道 + 只读断言）
+  'test-ai-review.cjs',
+  'test-ai-review-ui.cjs',
   // v1.3.2：筛选浮层的 antd 废弃属性收口 + 可达性（aria-haspopup 常驻 / aria-controls 只展开时挂）
   'test-filter-popover.cjs',
   // v1.3.2：工具行 48px 契约（TS 常量 / CSS height / 表头让位三处同源，反向也有断言）

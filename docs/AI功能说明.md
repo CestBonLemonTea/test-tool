@@ -641,6 +641,22 @@ USER:   报告：2026-12-13 下单压测
 
 ---
 
+## 5.5 第一批只读审查（v1.4.0）
+
+在原有四个能力之外，v1.4.0 新增三条**只读**通道，全部沿用「三道闸门 → 强制脱敏 → 发请求 → 审计只记元信息」的写法：
+
+| 通道 | 页面入口 | 发出去的内容 | 回来的东西 |
+|---|---|---|---|
+| `ai:reviewIntent` | 代码生成 → 积木视图预览底栏「AI 审查意图」 | 步骤列表 + 生成代码（`{lang, steps, code, pageName}`） | 问题清单：行号 + 问题 + 建议（最多 5 条，无问题回 `[]`） |
+| `ai:explainOutput` | 代码调试 → 输出区「AI 解释输出」 | 运行输出 + 文件名 + 语言 + 退出码 + 耗时（`{output, runFile, lang, exitCode, ms}`） | 三段：`可能原因` / `下一步查什么` / `我不确定的地方` |
+| `ai:reviewJmx` | 脚本生成 → JMX 预览区「AI 审查 JMX」 | JMX XML + 文件名（`{xml, fileName}`） | 问题清单：行号 + 问题 + 建议（行号越界会被丢掉并提示） |
+
+- 三条通道发出去之前统一先过 `shared/shareForModel.js`，另补本地兜底：XML 敏感标签（如 `<stringProp name="password">`）按属性名打码、无协议头的裸域名打码、带 `@` 的短凭证串打码
+- 错误码沿用全局三类（`not-configured` / `blocked` / `timeout` / `network`），另有 `no-code` / `no-steps` / `no-output` / `no-xml` / `parse-failed`
+- 只读：不改代码、不写记录；面板 `canCall` 为假时给 `AiUnavailableHint` 提示条，不静默消失
+
+---
+
 ## 6. 已知短板
 
 1. **没有按能力分级开关**：只有全局 `enabled`。只想用「失败解释」不想用「断言建议」做不到。

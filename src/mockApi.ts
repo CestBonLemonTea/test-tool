@@ -1866,6 +1866,145 @@ const mockRunDirs: string[] = [];
       };
     },
 
+    /**
+     * aiReviewIntent —— 第一批只读 AI（代码生成意图审查，**mock**）
+     *
+     * 入参空时回 no-code / no-steps，与真机同一套 code；成功回 2 条写死的示例问题。
+     */
+    aiReviewIntent: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          issues: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const code = String((payload && payload.code) || '');
+      if (!code.trim()) {
+        return {
+          ok: false,
+          code: 'no-code',
+          message: '还没有生成代码可审查（预览模式）：先在积木区拼好步骤、生成预览再来',
+          issues: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      if (!Array.isArray(payload && payload.steps) || !payload.steps.length) {
+        return {
+          ok: false,
+          code: 'no-steps',
+          message: '还没有步骤列表（预览模式）：没有想做什么就没法判断对错',
+          issues: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的 2 条示例问题，不是真模型给的（0ms）',
+        issues: [
+          { line: 1, problem: '步骤里要填「用户名」，代码里看不到对应的 fill（示例）', fix: '在点登录前补一条 fill 用户名（示例）' },
+          { line: 2, problem: '意图里要求断言登录后跳转，代码里没有这一句（示例）', fix: '补一条断言 URL 的 step（示例）' }
+        ],
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这 2 条问题是人写死的示例，没有发任何请求']
+        }
+      };
+    },
+
+    /**
+     * aiExplainOutput —— 第一批只读 AI（代码调试输出解释，**mock**）
+     *
+     * 入参空时回 no-output；成功回三段写死的示例。
+     */
+    aiExplainOutput: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          sections: { causes: [], next: [], unsure: [] },
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const output = String((payload && payload.output) || '');
+      if (!output.trim()) {
+        return {
+          ok: false,
+          code: 'no-output',
+          message: '还没有运行输出可解释（预览模式）：先在代码调试页跑一次再来',
+          sections: { causes: [], next: [], unsure: [] },
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的三段示例，不是真模型给的（0ms）',
+        sections: {
+          causes: ['可能是目标元素没找到：输出里出现 TimeoutError 等定位失败（示例）', '运行文件可能没跑到最后一步（示例）'],
+          next: ['去页面确认元素定位器还在不在（示例）', '用 --headed 再跑一次看卡在哪一步（示例）'],
+          unsure: ['示例里没有真实堆栈行号，需要真跑一次才能定位（示例）']
+        },
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这三段解释是人写死的示例，没有发任何请求']
+        }
+      };
+    },
+
+    /**
+     * aiReviewJmx —— 第一批只读 AI（脚本生成 JMX 审查，**mock**）
+     *
+     * 入参空时回 no-xml；成功回 2 条写死的示例问题。
+     */
+    aiReviewJmx: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          issues: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const xml = String((payload && payload.xml) || '');
+      if (!xml.trim()) {
+        return {
+          ok: false,
+          code: 'no-xml',
+          message: '还没有 JMX 脚本可审查（预览模式）：先在脚本生成页生成一份 .jmx 再来',
+          issues: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的 2 条示例问题，不是真模型给的（0ms）',
+        issues: [
+          { line: 0, problem: '某个线程组的循环次数为 0，跑起来等于空转（示例）', fix: '确认线程组 loopCount 是否应为 -1（无限）或具体次数（示例）' },
+          { line: 0, problem: '断言引用了变量，但前置提取器不存在（示例）', fix: '补一个正则提取器或改成固定值（示例）' }
+        ],
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这 2 条问题是人写死的示例，没有发任何请求']
+        }
+      };
+    },
+
     /* ---- Allure 报告（mock）---- */
     allureScan: async () => ({ ok: true, dirs: ['D:/mock/Project/example/allure-results'] }),
     allurePickDir: async () => ({ ok: false, canceled: true }),

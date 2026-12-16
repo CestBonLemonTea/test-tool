@@ -1061,6 +1061,261 @@ function parseLocatorReply(text) {
   return { candidates, warnings, jsonOk: true };
 }
 
+/* ============================================================
+ * 6. 第一批只读 AI 审查（块生成意图审查 / 代码调试输出解释 / JMX 审查）
+ * ============================================================
+ * 三套都只读：输出来源都是前端传进来的文本（调用方已脱敏），本文件不接触任何磁盘。
+ * 解析器一律「永不抛」，给不出就返回空数组 + warnings。
+ */
+
+/** 意图审查 / JMX 审查的条数上限（规划 1b：最多 5 条可判定缺陷） */
+const REVIEW_MAX_COUNT = 5;
+const REVIEW_ITEM_MAX_CHARS = 400;
+const INTENT_CODE_MAX_CHARS = 12000;
+const INTENT_STEPS_MAX_COUNT = 30;
+const INTENT_STEP_MAX_CHARS = 300;
+const JMX_XML_MAX_CHARS = 12000;
+const OUTPUT_TEXT_MAX_CHARS = 8000;
+
+const INTENT_SYSTEM_PROMPT = [
+  '你是一名自动化测试工程师的助手，只看得到「用户想要的步骤列表（意图）」和「生成的 Playwright 代码」。',
+  '你的任务：找出代码没有忠实实现意图的**可判定缺陷**，不是给风格建议。',
+  '',
+  '输出格式（必须严格照做，不要开场白、不要解释、不要结语）：',
+  '只输出一个 JSON 数组，每一项是一个对象，字段就是这三个：',
+  '{"line":"代码行号（从 1 开始的整数）","problem":"这一步哪里不符合意图","fix":"怎么改（一句可执行的话）"}',
+  '最多 5 条。只保留你能从「意图 + 代码」直接证明的问题，宁少不滥。',
+  '完全没有问题时只输出空数组 []。',
+  '',
+  '硬性禁令（违反任何一条，这次回答就作废）：',
+  '1. 不许挑风格 / 命名 / 注释 / 格式的毛病（缩进、好名字、补注释都不算缺陷）。',
+  '2. 不许复述整段代码，也不许凭空编造代码里没出现的函数或行号。',
+  '3. 不许编造意图里没有的信息；缺步骤就看不出对错，放进「无问题」而不是瞎猜。',
+  '4. 代码里的 `***` / `host-1` 是脱敏后的值，不要猜原文，也不要因此说代码不能用。',
+  '5. 行号必须落在给出的代码范围内；说不清行号就不要提这一条。',
+  '',
+  '语言：中文。语气：同事之间说话，短句。'
+].join('\n');
+
+/**
+ * 组装「意图审查」messages。
+ * @param {{lang?: string, steps?: any[], code?: string, pageName?: string}} [input]
+ *        steps 是意图列表（字符串或对象，调用方应已转成可读文本），code 已脱敏
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildIntentReviewMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const rawSteps = Array.isArray(src.steps) ? src.steps : [];
+  const steps = rawSteps.slice(0, INTENT_STEPS_MAX_COUNT).map((s, i) => {
+    const text = typeof s === 'string' ? s.trim() : textOf(s);
+    return (i + 1) + '. ' + clip(text || '（空步骤）', INTENT_STEP_MAX_CHARS);
+  });
+  const code = clip(String(src.code === undefined || src.code === null ? '' : src.code), INTENT_CODE_MAX_CHARS);
+
+  const lines = [];
+  lines.push('下面是一次「代码生成」的意图审查请求（已脱敏）。请按系统消息的 JSON 数组格式列出缺陷。');
+  lines.push('');
+  lines.push('语言：' + (textOf(src.lang) || '（未提供）'));
+  lines.push('页面名称：' + (textOf(src.pageName) || '（未提供）'));
+  lines.push('');
+  lines.push('用户想要的步骤（共 ' + rawSteps.length + ' 步，最多列出前 ' + INTENT_STEPS_MAX_COUNT + ' 步）：');
+  if (steps.length) for (const s of steps) lines.push(s);
+  else lines.push('（没有步骤列表：无法判断意图是否被实现，这时只输出 []）');
+  lines.push('');
+  lines.push('生成的代码（已脱敏）：');
+  lines.push(code || '（代码为空）');
+
+  return [
+    { role: 'system', content: INTENT_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+const OUTPUT_EXPLAIN_SYSTEM_PROMPT = [
+  '你是一名测试工程师的助手，只看得到一段「代码调试」的运行输出（已脱敏），包含退出码、耗时和输出文本。',
+  '你的任务是帮人判断「这次运行为什么输出成这样 / 为什么失败」，而不是替人下结论。',
+  '',
+  '输出格式（必须严格照做，不要开场白、寒暄、总结、结尾祝福）：',
+  '正好三段，段的顺序和标题一字不差：',
+  '## ' + SECTION_TITLES.causes,
+  '## ' + SECTION_TITLES.next,
+  '## ' + SECTION_TITLES.unsure,
+  '每一段的内容都是一行一条的列表，每行以 "- " 开头。每段 1~5 条；确实没有内容写 "- 没有"。',
+  '',
+  '硬性禁令（违反任何一条，这次回答就作废）：',
+  '1. 不许下结论式判定（「就是环境问题」「一定是网络抖动」）。只许写「可能是……」并紧跟一句怎么验证。',
+  '2. 不许复述整段输出原文；引用只到关键行 / 关键词级别。引用行时说明是第几行。',
+  '3. 不许编造输出里没出现的信息；输出里没写的放进第三段并说明「输出里没有」。',
+  '4. 退出码为 0 且输出看起来正常时，照实说「没有明显错误」，不要硬找原因凑数。',
+  '5. 输出里的 `***` / `host-1` 是脱敏后的值，不要猜原文。',
+  '',
+  '语言：中文。语气：同事之间说话，短句，别写论文。'
+].join('\n');
+
+/**
+ * 组装「代码调试输出解释」messages。
+ * @param {{lang?: string, runFile?: string, exitCode?: number|string, ms?: number|string,
+ *          output?: string}} [input]
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildOutputExplainMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const lines = [];
+  lines.push('下面是一次代码调试的运行结果（已脱敏），请按系统消息里的三段格式解释。');
+  lines.push('');
+  lines.push('语言：' + (textOf(src.lang) || '（未提供）'));
+  lines.push('运行文件：' + (textOf(src.runFile) || '（未提供）'));
+  const hasExit = src.exitCode !== undefined && src.exitCode !== null && String(src.exitCode).trim() !== '';
+  lines.push('退出码：' + (hasExit ? textOf(src.exitCode) : '（没有退出码：可能被取消、超时或还没跑完）'));
+  lines.push('耗时：' + (textOf(src.ms) ? textOf(src.ms) + 'ms' : '（未提供）'));
+  lines.push('');
+  lines.push('运行输出（已脱敏，可能已截断）：');
+  lines.push(clip(textOf(src.output) || '（输出为空）', OUTPUT_TEXT_MAX_CHARS));
+
+  return [
+    { role: 'system', content: OUTPUT_EXPLAIN_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+const JMX_SYSTEM_PROMPT = [
+  '你是一名性能测试工程师的助手，只看得到一份已经脱敏的 JMeter 脚本（.jmx，XML 文本）。',
+  '你的任务：只读审查这份脚本里**可判定的问题**，不是重写脚本、不是点评风格。',
+  '',
+  '输出格式（必须严格照做，不要开场白、不要解释、不要结语）：',
+  '只输出一个 JSON 数组，每一项是一个对象，字段就是这三个：',
+  '{"line":"问题所在行号（XML 里的行号，从 1 开始的整数，不知道就给 0）","problem":"问题是什么、为什么可能导致结果不对","fix":"怎么改（一句可执行的话）"}',
+  '最多 5 条。只保留能从给出的 XML 直接证明的问题，宁少不滥。完全没有问题只输出 []。',
+  '',
+  '重点看这几类（能判定才写）：',
+  "- 恒真/恒假的判断（如 Groovy 里 bool('false') 当字符串用总是真）；",
+  '- 空转的线程组 / 采样器（没有请求、或循环次数为 0 却不自知）；',
+  '- 断言与请求顺序错位、或断言引用不存在的变量；',
+  '- 定时器 / 等待时长明显异常（如固定等 3000ms 以上）；',
+  '- 明文写死的敏感值（密码、token）。',
+  '',
+  '硬性禁令：',
+  '1. 不许挑 XML 缩进、命名、注释等风格问题。',
+  '2. 不许编造 XML 里没出现的元素或属性。',
+  '3. `***` / `host-1` 是脱敏后的值，不要猜原文。',
+  '4. 说不清位置就不要写行号；拿不准就不要提这一条。',
+  '',
+  '语言：中文。语气：同事之间说话，短句。'
+].join('\n');
+
+/**
+ * 组装「JMX 只读审查」messages。
+ * @param {{fileName?: string, xml?: string}} [input]
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildJmxReviewMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const lines = [];
+  lines.push('下面是一份 JMeter 脚本（已脱敏，可能已截断），请按系统消息的 JSON 数组格式列出问题。');
+  lines.push('');
+  lines.push('文件名：' + (textOf(src.fileName) || '（未提供）'));
+  lines.push('');
+  lines.push('脚本 XML（已脱敏）：');
+  lines.push(clip(textOf(src.xml) || '（XML 为空）', JMX_XML_MAX_CHARS));
+
+  return [
+    { role: 'system', content: JMX_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+/**
+ * 解析「问题清单」类回复（意图审查 / JMX 审查共用）。
+ * 认：裸数组 / {issues|findings|items:[…]}；每条 {line, problem|why, fix}。
+ * 行号：非负整数（0 表示未知 / 不适用）；超过 maxLine 的（maxLine>0 时）判无效丢弃。
+ * 永不抛异常。
+ *
+ * @param {string} text
+ * @param {number} [maxLine] 给出的代码 / XML 最大行数；<=0 表示不校验上界
+ * @returns {{issues:Array<{line:number,problem:string,fix:string}>, warnings:string[], jsonOk:boolean}}
+ */
+function parseReviewIssuesReply(text, maxLine) {
+  const issues = [];
+  const warnings = [];
+  try {
+    if (typeof text !== 'string' || !text.trim()) {
+      warnings.push('模型没有返回任何内容（回复是空的），这次没有审查结论');
+      return { issues, warnings, jsonOk: false };
+    }
+    const jsonText = extractJsonText(text);
+    if (!jsonText) {
+      warnings.push('回复里找不到 JSON 数组（模型写的是散文或列表，不是约定的格式），这次没有审查结论');
+      return { issues, warnings, jsonOk: false };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      warnings.push('回复里的 JSON 解析不出来（' + clip(String((e && e.message) || e), 80) + '），这次没有审查结论');
+      return { issues, warnings, jsonOk: false };
+    }
+    let list = null;
+    if (Array.isArray(parsed)) list = parsed;
+    else if (parsed && typeof parsed === 'object') {
+      for (const key of ['issues', 'findings', 'problems', 'items']) {
+        if (Array.isArray(parsed[key])) {
+          list = parsed[key];
+          break;
+        }
+      }
+    }
+    if (!list) {
+      warnings.push('回复是 JSON，但里面没有数组（期望一个数组，每项是一条问题）');
+      return { issues, warnings, jsonOk: false };
+    }
+    if (!list.length) {
+      warnings.push('模型给的是空数组：它认为没有可判定的缺陷');
+      return { issues, warnings, jsonOk: true };
+    }
+    const bound = typeof maxLine === 'number' && isFinite(maxLine) && maxLine > 0 ? Math.floor(maxLine) : 0;
+    for (let i = 0; i < list.length; i += 1) {
+      if (issues.length >= REVIEW_MAX_COUNT) {
+        warnings.push('超过 ' + REVIEW_MAX_COUNT + ' 条的部分丢掉（模型一次给了 ' + list.length + ' 条）');
+        break;
+      }
+      const raw = list[i];
+      const tag = '第 ' + (i + 1) + ' 条';
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        warnings.push(tag + '不是一个对象（期望 {"line","problem","fix"}），已丢掉');
+        continue;
+      }
+      const lineRaw = raw.line !== undefined ? raw.line : raw.lineNo;
+      const lineNum = Number(lineRaw);
+      if (!isFinite(lineNum) || lineNum < 0 || Math.floor(lineNum) !== lineNum) {
+        warnings.push(tag + '的 line「' + clip(String(lineRaw === undefined ? '（空）' : lineRaw), 20) + '」不是非负整数行号，已丢掉');
+        continue;
+      }
+      if (bound && lineNum > bound) {
+        warnings.push(tag + '的行号 ' + lineNum + ' 超出给出的范围（1~' + bound + '），已丢掉');
+        continue;
+      }
+      const problem = shortText(raw.problem !== undefined ? raw.problem : raw.why, REVIEW_ITEM_MAX_CHARS);
+      const fix = shortText(raw.fix !== undefined ? raw.fix : raw.suggestion, REVIEW_ITEM_MAX_CHARS);
+      if (!problem) {
+        warnings.push(tag + '没有写 problem（问题是什么），已丢掉');
+        continue;
+      }
+      if (!fix) {
+        warnings.push(tag + '没有写 fix（怎么改），已丢掉');
+        continue;
+      }
+      issues.push({ line: lineNum, problem, fix });
+    }
+    if (!issues.length) {
+      warnings.push('模型回了 ' + list.length + ' 条，但一条都没通过检查（上面逐条写了原因）');
+    }
+  } catch (e) {
+    warnings.push('解析回复时出了意外（' + clip(String((e && e.message) || e), 80) + '），这次没有审查结论');
+    return { issues, warnings, jsonOk: false };
+  }
+  return { issues, warnings, jsonOk: true };
+}
+
 /*
  * assertionToBrick 也已搬到 shared/assertionBricks.js（界面只用它，不该被提示词拖累体积），
  * 这里从上面那个 require 里再导出一次，保持 require 方一行都不用改。
@@ -1097,5 +1352,19 @@ module.exports = {
   LOCATOR_HTML_MAX_CHARS,
   LOCATOR_SYSTEM_PROMPT,
   buildLocatorMessages,
-  parseLocatorReply
+  parseLocatorReply,
+  /* ---- 第一批只读审查（意图审查 / 代码调试输出解释 / JMX 审查） ---- */
+  REVIEW_MAX_COUNT,
+  INTENT_CODE_MAX_CHARS,
+  INTENT_STEPS_MAX_COUNT,
+  INTENT_STEP_MAX_CHARS,
+  JMX_XML_MAX_CHARS,
+  OUTPUT_TEXT_MAX_CHARS,
+  INTENT_SYSTEM_PROMPT,
+  OUTPUT_EXPLAIN_SYSTEM_PROMPT,
+  JMX_SYSTEM_PROMPT,
+  buildIntentReviewMessages,
+  buildOutputExplainMessages,
+  buildJmxReviewMessages,
+  parseReviewIssuesReply
 };

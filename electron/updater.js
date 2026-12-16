@@ -696,15 +696,30 @@ function downloadSegment(url, start, end, filePath, onBytes) {
         return done({ ok: false, received: 0, message: `HTTP ${res.statusCode}` });
       }
       ws = fs.createWriteStream(filePath, { flags: 'r+', start });
+      // 写流自己出错（磁盘满 / 被杀软锁住 / 超时后 destroy 又收到写入）也必须落地，
+      // 否则未处理的 'error' 会把主进程带走（debug.log 里那条 ERR_STREAM_DESTROYED）
+      ws.on('error', (e) => done({ ok: false, received, message: String((e && e.message) || e) }));
       res.on('data', (chunk) => {
         resetIdle();
-        if (cancelled) return;
+        // settled：超时 / 取消已经 destroy 过写流，后面再来的 data 一律不碰它
+        if (settled || cancelled || !ws || ws.destroyed) return;
         const buf = Buffer.from(chunk);
         received += buf.length;
-        ws.write(buf);
+        try {
+          ws.write(buf);
+        } catch (e) {
+          return done({ ok: false, received, message: String((e && e.message) || e) });
+        }
         if (onBytes) onBytes(buf.length);
       });
-      res.on('end', () => ws.end(() => done({ ok: true, received })));
+      res.on('end', () => {
+        if (settled || !ws || ws.destroyed) return;
+        try {
+          ws.end(() => done({ ok: true, received }));
+        } catch (e) {
+          done({ ok: false, received, message: String((e && e.message) || e) });
+        }
+      });
       res.on('error', (e) => done({ ok: false, received, message: String((e && e.message) || e) }));
     });
     req.on('error', (e) => done({ ok: false, received, message: String((e && e.message) || e) }));
