@@ -1,12 +1,14 @@
 'use strict';
 /**
- * 「流程模板草稿（只读 AI）」界面侧的纯逻辑 + 接线守卫。
+ * 「流程模板草稿（AI）」界面侧的纯逻辑 + 接线守卫。
  *
  * 守四块：
  *   1. flowDraftText.ts 的纯逻辑 —— 错误码分层文案、草稿整形不吃 meta、
  *      复制文本第一行写明「模型生成，以人判断为准」、actionId 与 params 都是 JSON 字符串；
- *   2. AiFlowDraftPanel.tsx 的边界 —— 只读（无写库接口 / 无 fetch / 不 import shared/aiPrompts）、
- *      不弹 Modal、只用 useState/useRef/useEffect、复制按钮纯文字、调 aiDraftFlow 且 capKey=flowDraft；
+ *      v1.7.0 起还有 buildFlowRecordFromDraft：草稿 → flows 记录数据（只认 ui、只认清单里的动作、参数白名单）；
+ *   2. AiFlowDraftPanel.tsx 的边界 —— 不 fetch、不 import shared/aiPrompts、不弹 Modal、
+ *      只用 useState/useRef/useEffect、复制按钮纯文字、调 aiDraftFlow 且 capKey=flowDraft；
+ *      v1.7.0 起唯一写库点是一条 flows 记录，且必须先过页内确认条（不自动保存）；
  *   3. 能力开关 shared/aiConfig 里 flowDraft 真的登记了，关掉时 canCall 为假；
  *   4. CollectionPage（实际列表页在 src/components，不在 src/pages）真的 import 并渲染了面板，
  *      有「AI 草拟流程」入口，且原有「新增」→「更多」按钮顺序没被动过。
@@ -47,6 +49,7 @@ function loadFlowDraftText() {
   const mod = { exports: {} };
   const req = (id) => {
     if (id === './explainText') return explainMod.exports;
+    if (id === '../../../shared/uiActions') return require(path.join(ROOT, 'shared', 'uiActions.js'));
     return require(id);
   };
   new Function('require', 'module', 'exports', out.code)(req, mod, mod.exports);
@@ -54,7 +57,7 @@ function loadFlowDraftText() {
 }
 
 const M = loadFlowDraftText();
-const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, buildFlowDraftText } = M;
+const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, buildFlowDraftText, buildFlowRecordFromDraft } = M;
 
 /* ============================================================
  * 1. errorTextOf：每个错误码都说清是哪一类、下一步干嘛
@@ -175,20 +178,102 @@ const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, build
 }
 
 /* ============================================================
- * 4. 组件源码边界：只读、不走裸网、不弹窗、只用三个基础钩子
+ * 1b. buildFlowRecordFromDraft：草稿 → flows 记录数据（v1.7.0）
+ * ============================================================ */
+{
+  const uiDraft = {
+    name: ' 登录流程 ',
+    kind: 'ui',
+    pageName: ' 登录页 ',
+    note: ' 先打开再输入 ',
+    steps: [
+      { actionId: 'goto', action: '打开地址', params: { url: ' https://example.com ', unknownKey: 'x' } },
+      { actionId: 'made-up-action', action: '模型编的', params: {} },
+      { actionId: 'click', action: '点击元素', params: { el: ' 登录按钮 ' } }
+    ]
+  };
+  const ok = buildFlowRecordFromDraft(uiDraft);
+  check('ui 草稿能产出 ok:true 且 stepCount=2（未知动作丢掉）', ok.ok === true && ok.stepCount === 2, ok);
+  check('流程名去空白，空名回落「AI 草稿流程」', ok.ok === true && ok.name === '登录流程', ok.ok && ok.name);
+  const emptyName = buildFlowRecordFromDraft({ name: '  ', kind: 'ui', pageName: '', note: '', steps: [{ actionId: 'goto', params: { url: '/x' } }] });
+  check('name 为空时回落「AI 草稿流程」', emptyName.ok === true && emptyName.name === 'AI 草稿流程' && emptyName.data.name === 'AI 草稿流程', emptyName);
+  check('data 是 flows 记录应有的形状（kind:ui / pageId 空 / pomMode:none / 其余空串）',
+    ok.ok === true && ok.data.kind === 'ui' && ok.data.pageId === '' && ok.data.pomMode === 'none' && ok.data.pomClass === '' && ok.data.pomVar === '' && ok.data.pageName === '登录页' && ok.data.note === '先打开再输入', ok.ok && ok.data);
+  check('data.steps 是 JSON 字符串，只含 actionId 与 params',
+    ok.ok === true && typeof ok.data.steps === 'string' && (() => {
+      const arr = JSON.parse(ok.data.steps);
+      return Array.isArray(arr) && arr.length === 2 && arr[0].actionId === 'goto' && arr[1].actionId === 'click'
+        && arr[0].params.url === 'https://example.com' && arr[0].params.unknownKey === undefined && arr[1].params.el === '登录按钮'
+        && Object.keys(arr[0]).join(',') === 'actionId,params';
+    })(), ok.ok && ok.data.steps);
+
+  const apiDraft = buildFlowRecordFromDraft({ name: '接口流程', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'goto', params: { url: '/a' } }] });
+  check('api 草稿明确拒绝（not-ui），不硬拼接口流程记录', apiDraft.ok === false && apiDraft.code === 'not-ui' && /接口流程/.test(apiDraft.message), apiDraft);
+  const noSteps = buildFlowRecordFromDraft({ name: 'x', kind: 'ui', pageName: '', note: '', steps: [] });
+  check('空步骤草稿拒绝（no-known-steps），不建空壳流程', noSteps.ok === false && noSteps.code === 'no-known-steps', noSteps);
+  const unknownOnly = buildFlowRecordFromDraft({ name: 'x', kind: 'ui', pageName: '', note: '', steps: [{ actionId: 'nope', params: {} }, { actionId: '', params: {} }] });
+  check('全是未知动作时拒绝（no-known-steps）', unknownOnly.ok === false && unknownOnly.code === 'no-known-steps', unknownOnly);
+  check('null / 非对象草稿拒绝（no-steps）且不抛', (() => { const a = buildFlowRecordFromDraft(null); const b = buildFlowRecordFromDraft('x'); return a.ok === false && a.code === 'no-steps' && b.ok === false && b.code === 'no-steps'; })());
+  const dirty = buildFlowRecordFromDraft({
+    name: '脏参数', kind: 'ui', pageName: '', note: '',
+    steps: [{ actionId: 'goto', params: { url: { nested: 1 }, extra: 1 } }, { actionId: 'click', params: { el: '' } }]
+  });
+  check('对象值 / 空白字符串参数丢掉，不写进记录', dirty.ok === true && (() => {
+    const arr = JSON.parse(dirty.data.steps);
+    return arr.length === 2 && Object.keys(arr[0].params).length === 0 && Object.keys(arr[1].params).length === 0;
+  })(), dirty.ok && dirty.data.steps);
+
+  const many = [];
+  for (let i = 0; i < 40; i += 1) many.push({ actionId: 'goto', params: { url: '/p' + i } });
+  const capped = buildFlowRecordFromDraft({ name: '长流程', kind: 'ui', pageName: '', note: '', steps: many });
+  check('超过 30 步的截到 30 步（FLOW_RECORD_MAX_STEPS）', capped.ok === true && capped.stepCount === 30 && JSON.parse(capped.data.steps).length === 30, capped.ok && capped.stepCount);
+
+  const fromNormalized = normalizeFlowDraft({ ok: true, code: 'ok', message: '', draft: uiDraft, meta: {} });
+  const viaNormalized = buildFlowRecordFromDraft(fromNormalized.draft);
+  check('normalizeFlowDraft 产出的草稿可直接喂给 buildFlowRecordFromDraft', viaNormalized.ok === true && viaNormalized.stepCount === 2, viaNormalized.ok && viaNormalized.stepCount);
+}
+
+/* ============================================================
+ * 4. 组件源码边界：不走裸网、不弹窗、只用三个基础钩子、唯一写库点要确认
  * ============================================================ */
 {
   const panel = fs.readFileSync(PANEL_SRC, 'utf8');
   const textMod = fs.readFileSync(TEXT_SRC, 'utf8');
-  const both = [['AiFlowDraftPanel', panel], ['flowDraftText', textMod]];
 
-  for (const [name, src] of both) {
-    check(name + ' 不写库（无 saveRecord / records:）', !/saveRecord|\brecords:/.test(src));
+  for (const [name, src] of [['AiFlowDraftPanel', panel], ['flowDraftText', textMod]]) {
     check(name + ' 不出现 fetch', !/\bfetch\b/.test(src));
     check(name + ' 不 import shared/aiPrompts', !/shared\/aiPrompts|aiPrompts\.js/.test(src));
     check(name + ' 不弹 Modal', !/\bModal\b/.test(src));
   }
-  check('AiFlowDraftPanel 不直接调任何写库 API（save/create/update/delete/persist）', !/\bapi\.(save|create|update|delete|persist|import|sync)/i.test(panel));
+  check('flowDraftText 纯逻辑模块不含任何写库调用', !/saveRecord|\brecords:|\bapi\.(save|create|update|delete|persist)/.test(textMod));
+  check('AiFlowDraftPanel 唯一的写库调用是 api.saveRecord（且只写 flows）', (() => {
+    const saves = panel.match(/\bapi\.(saveRecord|createRecord|updateRecord|deleteRecord|save|create|update|delete|persist)\b/g) || [];
+    return saves.length === 1 && saves[0] === 'api.saveRecord'
+      && /await api\.saveRecord\(\{\s*collection:\s*'flows',\s*data:\s*build\.data,\s*tags:\s*\[\]\s*\}\)/.test(panel);
+  })(), panel.match(/\bapi\.\w*[Ss]ave\w*\([^)]*\)/g));
+  check('写库发生在「确认新建」处理函数 confirmCreate 里，而不是 run() 草拟后自动写', (() => {
+    const fnAt = panel.indexOf('async function confirmCreate()');
+    const saveAt = panel.indexOf("api.saveRecord({ collection: 'flows'");
+    const runAt = panel.indexOf('async function run()');
+    const confirmAt = panel.indexOf('async function run()') >= 0 ? panel.indexOf('async function confirmCreate()') : -1;
+    return fnAt > 0 && saveAt > fnAt && runAt > 0 && saveAt > runAt && confirmAt > runAt
+      && panel.slice(runAt, confirmAt).indexOf('saveRecord') < 0;
+  })());
+  check('新建前必须经过页内确认条：三态 confirming / creating / created', /const \[confirming, setConfirming\] = useState\(false\);/.test(panel) && /const \[creating, setCreating\] = useState\(false\);/.test(panel) && /const \[created, setCreated\] = useState\(false\);/.test(panel));
+  check('「按草稿新建流程…」按钮只切到确认态，不直接写库', /<Button size="small" onClick=\{\(\) => setConfirming\(true\)\}>\s*按草稿新建流程…\s*<\/Button>/.test(panel));
+  check('确认条文案写清将新建的流程名、步数、写入后的可见性', /将新建流程模板「\{draftBuild\.name\}」（\{draftBuild\.stepCount\} 步）。写入后可在列表里查看、编辑或删除。/.test(panel));
+  check('确认条有「确认新建」（loading=creating）与「取消」两个按钮',
+    /<Button size="small" type="primary" loading=\{creating\} onClick=\{confirmCreate\}>\s*确认新建\s*<\/Button>/.test(panel)
+    && /onClick=\{\(\) => setConfirming\(false\)\}[\s\S]{0,120}取消/.test(panel));
+  check('confirmCreate 用 createBusy 防连点（进入先判、finally 复位）', /const createBusy = useRef\(false\);/.test(panel) && /if \(createBusy\.current\) return;/.test(panel) && /createBusy\.current = true;/.test(panel) && /createBusy\.current = false;/.test(panel));
+  check('写库前用 buildFlowRecordFromDraft 再算一遍，不 ok 就 toast 警告并收起确认条', /const build = buildFlowRecordFromDraft\(cur\);/.test(panel) && /if \(!build\.ok\)\s*\{[\s\S]{0,120}toast\(build\.message, 'warning'\);[\s\S]{0,60}setConfirming\(false\);[\s\S]{0,20}return;/.test(panel));
+  check('新建成功：setCreated(true) + toast 带流程名', /setCreated\(true\);/.test(panel) && /toast\('已新建流程模板「' \+ build\.name \+ '」'\);/.test(panel));
+  check('新建失败：toast 报错并保留确认条（不 setCreated）', /catch \(e: any\) \{\s*toast\('新建流程失败：' \+ \(e && e\.message \? e\.message : String\(e\)\), 'error'\);/.test(panel));
+  check('created 之后不再给「按草稿新建流程…」按钮，改为提示已新建', /created \? \(\s*<span style=\{\{ fontWeight: 600 \}\}>\s*已新建流程模板「\{draftBuild\.name\}」/.test(panel));
+  check('api 草稿 / 无可用步骤不给新建按钮，改为展示 build 的 message', /draftBuild && draftBuild\.ok \? \(/.test(panel) && /draftBuild \? draftBuild\.message : ''/.test(panel));
+  check('新草稿 / 换流程类型时重置 confirming 与 created', (panel.match(/setConfirming\(false\);\s*setCreated\(false\);/g) || []).length >= 2);
+  check('props 有 onCreated 回调，成功后调用且刷新失败不影响结果', /onCreated\?: \(\) => void \| Promise<void>;/.test(panel) && /if \(props\.onCreated\) await props\.onCreated\(\);/.test(panel) && /\/\* 刷新失败不影响已写入的结果/.test(panel));
+  check('没有用 Modal.confirm 之类的弹窗兜底', !/confirm\(/.test(panel.replace(/confirming|confirmCreate|confirming/g, '')) && !/Modal\./.test(panel));
 
   check('AiFlowDraftPanel 调 api.aiDraftFlow', /api\.aiDraftFlow\(/.test(panel));
   check('aiDraftFlow 入参含 description / kind / pageName', /api\.aiDraftFlow\(\{\s*description:\s*desc,\s*kind,\s*pageName\s*\}\)/.test(panel), (panel.match(/api\.aiDraftFlow\([^)]*\)/) || [''])[0]);
@@ -204,7 +289,7 @@ const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, build
   check('只用 useState / useRef / useEffect 三个钩子', /import React, \{ useEffect, useRef, useState \} from 'react';/.test(panel) && !/\b(useMemo|useCallback|useReducer|useLayoutEffect|useDeferredValue|useContext)\b/.test(panel));
   check('输入框用 antd 的 Input.TextArea（一句描述）', /<Input\.TextArea/.test(panel) && /aria-label="流程描述"/.test(panel));
   check('按钮文案「让模型草拟」', />\s*让模型草拟\s*<\/Button>/.test(panel));
-  check('界面明确写出「只是草稿，不会自动保存」', panel.includes('只是草稿，不会自动保存'));
+  check('界面明确写出「草稿不会自动保存，确认后才写入流程模板」', panel.includes('草稿不会自动保存；逐条核对无误后，点下方按钮并在确认条里确认才会写入流程模板。'));
   check('展示 draft 的名称 / 类型 / 页面 / 备注', /draft\.name/.test(panel) && /draft\.kind/.test(panel) && /draft\.pageName/.test(panel) && /draft\.note/.test(panel));
   check('逐步展示 actionId + action + params 键值对', /s\.actionId/.test(panel) && /s\.action\b/.test(panel) && /Object\.keys\(s\.params\)/.test(panel) && /formatParamValue\(s\.params\[k\]\)/.test(panel));
   check('展示 meta.hits（外发前已脱敏）与 meta.warnings', /meta\.hits/.test(panel) && /meta\.warnings/.test(panel) && /外发前已脱敏/.test(panel) && /warnings\.map/.test(panel));
@@ -240,7 +325,7 @@ const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, build
   check('新增一个布尔 state flowDraftOpen 控制显隐', /const \[flowDraftOpen, setFlowDraftOpen\] = useState\(false\);/.test(page));
   check('只在流程模板集合（conf.key === flows）显示入口', /conf\.key === 'flows' \? \([\s\S]{0,320}AI 草拟流程[\s\S]{0,80}\) : null/.test(page), 'entry not gated by flows');
   check('入口按钮文案是「AI 草拟流程」，点击切换 state（可展开可收起）', /<Button\b[^>]*onClick=\{\(\) => setFlowDraftOpen\(\(v\) => !v\)\}[^>]*>[\s\S]{0,40}?AI 草拟流程[\s\S]{0,20}?<\/Button>/.test(page), (page.match(/<Button[\s\S]{0,240}AI 草拟流程[\s\S]{0,20}?<\/Button>/) || [''])[0]);
-  check('页内 inline 渲染 AiFlowDraftPanel（kind="ui" pageName=""），受 flowDraftOpen 控制', /conf\.key === 'flows' && flowDraftOpen \? \(\s*<AiFlowDraftPanel kind="ui" pageName="" \/>\s*\) : null/.test(page), (page.match(/conf\.key === 'flows' && flowDraftOpen[\s\S]{0,120}/) || [''])[0]);
+  check('页内 inline 渲染 AiFlowDraftPanel（kind="ui" pageName="" + onCreated 刷新），受 flowDraftOpen 控制', /conf\.key === 'flows' && flowDraftOpen \? \(\s*<AiFlowDraftPanel\s+kind="ui"\s+pageName=""\s+onCreated=\{async \(\) => \{\s*await loadAll\(\);\s*onCounts\(\);\s*\}\}\s*\/>\s*\) : null/.test(page), (page.match(/conf\.key === 'flows' && flowDraftOpen[\s\S]{0,220}/) || [''])[0]);
   check('AiFlowDraftPanel 没有放进弹窗/抽屉里（就是页内直接渲染）', !new RegExp('<Modal[^>]*>[\\s\\S]{0,400}<AiFlowDraftPanel').test(page));
 
   // 只看 PageShell 的 actions 区块，别被注释 / 其它位置出现的同名文字带偏

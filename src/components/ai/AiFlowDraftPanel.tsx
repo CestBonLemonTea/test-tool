@@ -8,6 +8,7 @@ import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import {
   buildFlowDraftText,
+  buildFlowRecordFromDraft,
   errorTextOf,
   formatParamValue,
   normalizeFlowDraft,
@@ -21,7 +22,8 @@ import {
  * 五条规矩跟 AiReviewPanel 一致：
  *   1. 没配好就整个不渲染（unknown 不画灰按钮；判过不可用给 AiUnavailableHint 说明原因）；
  *   2. 挂载时、以及设置页保存 AI 配置后都重判一次能力开关，关掉就立刻换成提示条；
- *   3. 纯只读：唯一的出口是「复制草稿」把文字放进剪贴板，不保存、不写库、不改模板；
+ *   3. 草拟本身不写库；v1.7.0 起 UI 草稿可以「按草稿新建流程」—— 必须用户点按钮、再在页内
+ *      确认条点「确认新建」才会写一条 flows 记录，不自动保存；接口草稿仍只给复制；
  *   4. 不弹对话框、不跳页：结果原地展开，按钮进 loading，另有 busy 标记防连点；
  *   5. 错误分层说人话，主进程给的 message 原文照显，脱敏摘要与降级提醒不吞。
  *
@@ -36,6 +38,8 @@ export type AiFlowDraftPanelProps = {
   kind?: FlowDraftKind;
   /** 画给模型看的页面名（选填） */
   pageName?: string;
+  /** 用户确认新建流程成功后回调（列表页用来刷新列表和计数） */
+  onCreated?: () => void | Promise<void>;
 };
 
 /** 不可用时的原因：能分清「总开关没开」「缺配置」「这条能力被关掉」 */
@@ -69,6 +73,11 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
   const [result, setResult] = useState<FlowDraftResult | null>(null);
   const [startedAt, setStartedAt] = useState(0);
   const busy = useRef(false);
+  // 按草稿新建流程：页内二次确认 → 写一条 flows 记录 → 防重复
+  const [confirming, setConfirming] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [created, setCreated] = useState(false);
+  const createBusy = useRef(false);
 
   // 配置版本：设置页保存 AI 配置后 +1，这里据此立刻重判一次能力开关
   const [cfgVer, setCfgVer] = useState(0);
@@ -105,6 +114,8 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
   // 换流程类型 / 页面时，上一条草稿不再对应当前对象，先清掉免得看串
   useEffect(() => {
     setResult(null);
+    setConfirming(false);
+    setCreated(false);
   }, [kind, pageName]);
 
   async function run() {
@@ -118,6 +129,8 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
     const at = Date.now();
     setLoading(true);
     setResult(null);
+    setConfirming(false);
+    setCreated(false);
     try {
       let cfg: any = null;
       try {
@@ -154,6 +167,35 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
     }
   }
 
+  async function confirmCreate() {
+    if (createBusy.current) return;
+    const cur = result && result.ok === true ? result.draft : null;
+    const build = buildFlowRecordFromDraft(cur);
+    if (!build.ok) {
+      toast(build.message, 'warning');
+      setConfirming(false);
+      return;
+    }
+    createBusy.current = true;
+    setCreating(true);
+    try {
+      await api.saveRecord({ collection: 'flows', data: build.data, tags: [] });
+      setConfirming(false);
+      setCreated(true);
+      toast('已新建流程模板「' + build.name + '」');
+      try {
+        if (props.onCreated) await props.onCreated();
+      } catch (e) {
+        /* 刷新失败不影响已写入的结果，列表手动刷新也能看到 */
+      }
+    } catch (e: any) {
+      toast('新建流程失败：' + (e && e.message ? e.message : String(e)), 'error');
+    } finally {
+      createBusy.current = false;
+      setCreating(false);
+    }
+  }
+
   if (avail !== 'yes') {
     if (avail === 'unknown') return null;
     return <AiUnavailableHint reason={why || { kind: 'off' }} what={'让模型草拟' + capLabel} />;
@@ -162,6 +204,7 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
   const hasDesc = !!description.trim();
   const draft = result ? result.draft : null;
   const hasDraft = !!result && result.ok === true && !!draft;
+  const draftBuild = hasDraft && draft ? buildFlowRecordFromDraft(draft) : null;
   const meta = (result && result.meta) || {};
   const hits = String(meta.hits || '').trim();
   const warnings = (meta.warnings || []).map((w) => String(w || '').trim()).filter(Boolean);
@@ -185,7 +228,7 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
           让模型草拟
         </Button>
         <span className="ai-review-hint">
-          用一句话描述想做的流程 · 只读草稿，不会自动保存
+          用一句话描述想做的流程 · 草稿不会自动保存，要建流程需你点确认
         </span>
         {hasDraft ? (
           /* 纯文字按钮：不挂图标，复制出去的只是纯文本 */
@@ -232,7 +275,7 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
             {draft ? (
               <div className="ai-flow-draft" aria-label="只读流程草稿">
                 <div className="ai-review-note" style={{ fontWeight: 600 }}>
-                  只是草稿，不会自动保存；请逐条核对后再自己处理。
+                  草稿不会自动保存；逐条核对无误后，点下方按钮并在确认条里确认才会写入流程模板。
                 </div>
                 <div className="ai-review-fix">流程名：{draft.name || '（模型没起名）'}</div>
                 <div className="ai-review-fix">类型：{draft.kind === 'api' ? '接口流程（api）' : 'UI 流程（ui）'}</div>
@@ -270,6 +313,43 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
                   <div className="ai-review-empty">
                     模型这次没拆出可用的步骤，换个说法再试一次吧。
                   </div>
+                )}
+              </div>
+            ) : null}
+
+            {hasDraft && draft ? (
+              <div className="ai-review-note" style={{ marginTop: 8 }}>
+                {draftBuild && draftBuild.ok ? (
+                  created ? (
+                    <span style={{ fontWeight: 600 }}>
+                      已新建流程模板「{draftBuild.name}」，可在下方列表查看、编辑或删除。
+                    </span>
+                  ) : confirming ? (
+                    <>
+                      <div>
+                        将新建流程模板「{draftBuild.name}」（{draftBuild.stepCount} 步）。写入后可在列表里查看、编辑或删除。
+                      </div>
+                      <div style={{ marginTop: 6 }}>
+                        <Button size="small" type="primary" loading={creating} onClick={confirmCreate}>
+                          确认新建
+                        </Button>
+                        <Button
+                          size="small"
+                          style={{ marginLeft: 8 }}
+                          disabled={creating}
+                          onClick={() => setConfirming(false)}
+                        >
+                          取消
+                        </Button>
+                      </div>
+                    </>
+                  ) : (
+                    <Button size="small" onClick={() => setConfirming(true)}>
+                      按草稿新建流程…
+                    </Button>
+                  )
+                ) : (
+                  draftBuild ? draftBuild.message : ''
                 )}
               </div>
             ) : null}

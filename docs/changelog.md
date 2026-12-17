@@ -4,6 +4,13 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.7.0 的行为变化（按草稿新建流程：首个写入口，先确认后写入）**：
+
+- 流程模板列表页「AI 草拟流程」面板：UI 草稿下方新增「按草稿新建流程…」→ 页内确认条（写明流程名 / 步数 / 写入后的可见性）→ 点「确认新建」才写一条 `flows` 记录；成功 toast + 列表刷新，同一条草稿不可重复建
+- `flowDraftText.ts` 新增 `buildFlowRecordFromDraft()`：只认 UI 草稿（接口流程草稿返回 `not-ui` 明确拒绝）；动作 ID 必须在 `shared/uiActions` 里还在；参数只留动作定义里的 key、空值 / 对象脏值丢；最多 30 步；一步不剩返回 `no-known-steps`
+- 备注：后端零改动（`ai:draftFlow` 仍只读）；写库只有渲染进程一处 `api.saveRecord({ collection: 'flows', ... })`，且只在确认后
+- 测试：`scripts/test-ai-flow-draft-ui.cjs` 89 → 114 项；测试数见 release-notes v1.7.0
+
 **v1.6.0 的行为变化（第二批只读 AI：配置检查 / 流程草稿 / 压测脚本页建议）**：
 
 - 新增 `ai:reviewConfig`（配置页「AI 检查配置」面板）：config.yaml + 可选 testng.xml → 按 yaml / testng 分段的问题清单（段名 + 行号 + 问题 + 怎么改，最多 5 条）；错误码含 `no-config`

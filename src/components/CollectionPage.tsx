@@ -2590,7 +2590,14 @@ export default function CollectionPage({
       }
     >
       {conf.key === 'flows' && flowDraftOpen ? (
-        <AiFlowDraftPanel kind="ui" pageName="" />
+        <AiFlowDraftPanel
+          kind="ui"
+          pageName=""
+          onCreated={async () => {
+            await loadAll();
+            onCounts();
+          }}
+        />
       ) : null}
       {/*
         单栏（v1.3.0）：右栏没了 —— 详情早在 v1.1.0 就搬进居中窗口，右栏最后只剩
