@@ -63,8 +63,8 @@ const FLOW_DRAFT_ERROR_TEXT: Record<string, { title: string; hint: string }> = {
     hint: '再点一次试试；每次都这样，多半是这个模型不擅长按约定的 JSON 回草稿，换一个模型看看。'
   },
   'bad-response': {
-    title: '通道回了，但不是一份能看的草稿',
-    hint: '草稿结构缺了或者类型不对。再点一次；一直都这样就看一眼主进程日志。'
+    title: '模型这次没给出能用的回复',
+    hint: '上面那行原文写了它回了什么（不是 JSON、空响应、或服务端报错）。再点一次；每次都这样，先看原文，再换个模型试试。'
   },
   exception: {
     title: '调用通道时出了意外',

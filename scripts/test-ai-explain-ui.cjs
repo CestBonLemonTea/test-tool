@@ -124,6 +124,8 @@ const { SECTION_DEFS, errorTextOf, readSections, filledSections, buildExplainTex
   check('没有哪个退化成「出错了 / 未知错误」', degenerate.length === 0, degenerate);
   check('每个 code 都给了「先干嘛」', emptyHint.length === 0, emptyHint);
   check('http 系列把状态码写进标题', errorTextOf('http-503').title.indexOf('503') > 0, errorTextOf('http-503').title);
+  check('bad-response 的提示不再提三段（不是 JSON / 空响应 / 服务端报错都在这个码上）', errorTextOf('bad-response').title.indexOf('三段') < 0 && errorTextOf('bad-response').hint.indexOf('三段') < 0 && /原文/.test(errorTextOf('bad-response').hint), errorTextOf('bad-response'));
+  check('parse-failed 的提示不再提三段（三条通道共用同一句）', errorTextOf('parse-failed').title.indexOf('三段') < 0 && errorTextOf('parse-failed').hint.indexOf('三段') < 0, errorTextOf('parse-failed'));
 
   const unknown = errorTextOf('这个码我没见过');
   check('认不出的 code 也不给「出错了」，而是给一句能照做的话', !/出错了/.test(unknown.title) && unknown.hint.length > 6, unknown);

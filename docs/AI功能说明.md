@@ -714,6 +714,20 @@ v1.7.0 把「AI 草拟流程」的 UI 草稿接到写库上——只跨半步：
 - 后端零改动：`ai:draftFlow` 仍是只读通道；写库只发生在渲染进程这一处 `api.saveRecord({ collection: 'flows', data, tags: [] })`
 - 能力开关仍是 `flowDraft` 那一条：关掉后整个面板变成提示条，新建入口跟着消失
 
+## 5.9 报错提示口径（v1.7.1）
+
+v1.7.1 起，所有 AI 按钮的「模型回了但用不了」类报错按来源分开说，不再互相借用格式提示：
+
+| 错误码 | 什么情况 | 用户看到什么 |
+|---|---|---|
+| `timeout` | 请求超时，或响应体读到一半超时 | 「模型还没把话说完」，建议到设置里调大这条能力的超时时间 |
+| `network` | 请求没发到服务端，或响应体读到一半断线 | 原文错误（已脱敏、截断），提示再点一次或查网络 / 代理 |
+| `bad-response` | HTTP 200 但响应体为空 | 「不是地址或密钥的问题，多半是模型服务抖了一下」 |
+| `bad-response` | 响应体不是 JSON | 「地址可能填到了网页或代理页上」+ 原文开头 |
+| `parse-failed` | 模型给了回复，但解析不出该能力要的结构 | 各能力自己的说法（如「模型回的话没按约定格式来」「解析不出注脚」），不再借用别的能力的格式要求 |
+
+对应实现：`electron/ipc/ipc-ai.js` 的 `readReplyBody` / `readFailReply` / `badBodyMessage`（probe、`postChat` 与 4 个独立 fetch 通道全部接入）；前端各能力的错误文案表（`explainText.ts` / `assertionText.ts` / `flowDraftText.ts` / `AiClusterNotesPanel.tsx` / `AiConfigCheckPanel.tsx`）。
+
 ---
 
 ## 6. 已知短板

@@ -511,6 +511,28 @@ check('网络错误与超时的文案不是同一句', ne.message !== to.message
     const blank = await run(replyOk('   '));
     check('content 是空白 → 也判 bad-response（不当成成功）', blank.code === 'bad-response', blank.code);
 
+    /* 响应头到了、正文读到一半出事：不许再被 catch 成空串误报「不是 JSON」 */
+    const readTimeout = await run(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      }
+    }));
+    check('正文读到一半超时 → code=timeout（不误报不是 JSON）', readTimeout.code === 'timeout' && /超时/.test(readTimeout.message) && !/不是 JSON/.test(readTimeout.message), readTimeout);
+
+    const readBreak = await run(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw new Error('socket hang up');
+      }
+    }));
+    check('正文读到一半断线 → code=network 且说清卡在读响应', readBreak.code === 'network' && /读到一半/.test(readBreak.message), readBreak);
+
+    const emptyBody = await run(async () => ({ ok: true, status: 200, text: async () => '' }));
+    check('HTTP 200 空响应 → bad-response 且明说「空响应」', emptyBody.code === 'bad-response' && /空响应/.test(emptyBody.message) && /不是地址或密钥的问题/.test(emptyBody.message), emptyBody);
+
     const apiErr = await run(async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ error: { message: 'model not found' } }) }));
     check('响应体带 error → bad-response 且带上服务端那句话', apiErr.code === 'bad-response' && /model not found/.test(apiErr.message), apiErr);
 

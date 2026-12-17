@@ -232,8 +232,8 @@ const ASSERT_ERROR_TEXT: Record<string, { title: string; hint: string }> = {
     hint: '这次回复不合格，不当候选读（下面那段只用于排查）。再点一次一般就好；每次都这样说明这个模型跟这套提示词不合。'
   },
   'bad-response': {
-    title: '对方回了，但不是候选断言该有的结构',
-    hint: '候选得是数组、每条带 kind / path / expect / reason / confidence。换个模型试试；每次都这样就查 AI 通道日志。'
+    title: '模型这次没给出能用的回复',
+    hint: '上面那行原文写了它回了什么（不是 JSON、空响应、或服务端报错）。再点一次；每次都这样，先看原文，再换个模型试试。'
   }
 };
 

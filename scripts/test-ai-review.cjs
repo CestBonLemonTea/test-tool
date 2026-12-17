@@ -402,6 +402,46 @@ async function main() {
     exchange(() => Promise.reject(Object.assign(new Error('aborted'), { name: 'AbortError' })));
     const e5 = await handlers['ai:reviewJmx'](null, { xml: '<jmeterTestPlan/>' });
     check('超时 / 中断 → code=timeout 且 ok=false', e5.ok === false && e5.code === 'timeout', e5);
+
+    /* 响应头到了、正文读到一半出事：不许再被 catch 成空串误报「不是 JSON」 */
+    exchange(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw Object.assign(new Error('The operation was aborted due to timeout'), { name: 'TimeoutError' });
+      }
+    }));
+    const rto1 = await handlers['ai:explainOutput'](null, { output: 'boom' });
+    check(
+      'postChat 正文读到一半超时 → code=timeout（不误报不是 JSON）',
+      rto1.ok === false && rto1.code === 'timeout' && /超时/.test(rto1.message) && !/不是 JSON/.test(rto1.message),
+      rto1
+    );
+    const rto2 = await handlers['ai:reviewIntent'](null, { code: 'class A{}', steps: ['点登录'] });
+    check('reviewIntent 正文读到一半超时 → code=timeout', rto2.ok === false && rto2.code === 'timeout' && /超时/.test(rto2.message), rto2);
+
+    exchange(async () => ({
+      ok: true,
+      status: 200,
+      text: async () => {
+        throw new Error('socket hang up');
+      }
+    }));
+    const rbrk1 = await handlers['ai:reviewJmx'](null, { xml: '<jmeterTestPlan/>' });
+    check(
+      'postChat 正文读到一半断线 → code=network 且说清卡在读响应',
+      rbrk1.ok === false && rbrk1.code === 'network' && /读到一半/.test(rbrk1.message),
+      rbrk1
+    );
+
+    exchange(async () => ({ ok: true, status: 200, text: async () => '' }));
+    const rempty1 = await handlers['ai:reviewIntent'](null, { code: 'class A{}', steps: ['点登录'] });
+    check(
+      'HTTP 200 空响应 → bad-response 且明说「空响应」，不怪地址',
+      rempty1.ok === false && rempty1.code === 'bad-response' && /空响应/.test(rempty1.message) && /不是地址或密钥的问题/.test(rempty1.message),
+      rempty1
+    );
+    check('空响应的审计也记下来', (meta.get('aiIntentLog', []) || []).some((x) => x && x.code === 'bad-response'), meta.get('aiIntentLog', []).slice(-2));
   }
 
   /* ============================================================

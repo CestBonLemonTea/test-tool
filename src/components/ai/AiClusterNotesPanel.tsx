@@ -103,8 +103,8 @@ const ERROR_TEXT: Record<string, { title: string; hint: string }> = {
     hint: '查两件事：服务地址填的对不对、这台机器能不能访问那个地址（公司网络、代理、本机 Ollama 有没有起来）。'
   },
   'bad-response': {
-    title: '对方回了，但不是预期的那份结构',
-    hint: '回复里没有 content 字段，多半是模型名写错或者这个接口不兼容。换个模型试试。'
+    title: '模型这次没给出能用的回复',
+    hint: '上面那行原文写了它回了什么（不是 JSON、空响应、或服务端报错）。再点一次；每次都这样，先看原文，再换个模型试试。'
   },
   'parse-failed': {
     title: '模型回的话解析不出注脚',

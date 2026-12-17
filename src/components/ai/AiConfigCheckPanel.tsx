@@ -75,8 +75,8 @@ const CONFIG_ERROR_TEXT: Record<string, { title: string; hint: string }> = {
     hint: '通常是它没照着 JSON 格式输出。再点一次一般就好；每次都这样说明这个模型跟这套提示词不合，换一个模型试试。'
   },
   'bad-response': {
-    title: '对方回了，但不是预期的那份结构',
-    hint: '回来的内容缺字段或类型不对。再点一次试试；每次都这样就看一看 AI 通道日志，或者换个模型。'
+    title: '模型这次没给出能用的回复',
+    hint: '上面那行原文写了它回了什么（不是 JSON、空响应、或服务端报错）。再点一次；每次都这样，先看原文，再换个模型试试。'
   },
   exception: {
     title: '调用通道时出了意外',

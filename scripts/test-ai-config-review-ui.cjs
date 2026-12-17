@@ -141,7 +141,10 @@ if (M) {
   check('既有码 not-configured 走 explainText 的分层（不是兜底）', configErrorTextOf('not-configured').title !== configErrorTextOf('weird-zzz').title && configErrorTextOf('not-configured').title.length > 0, configErrorTextOf('not-configured'));
   check('http-503 走 explainText 的分层，带状态码', /503/.test(configErrorTextOf('http-503').title + configErrorTextOf('http-503').hint));
   check('未知 code 有兜底文案（不空、不抛）', configErrorTextOf('weird-zzz').title.length > 0 && configErrorTextOf('').title.length > 0 && configErrorTextOf(undefined).title.length > 0);
-  check('bad-response 有专门说法（结构不对）', /结构/.test(configErrorTextOf('bad-response').title));
+  check(
+    'bad-response 走 explainText 的通用说法（不再假定是结构不对）',
+    /回复/.test(configErrorTextOf('bad-response').title) && !/结构/.test(configErrorTextOf('bad-response').title) && /空响应/.test(configErrorTextOf('bad-response').hint)
+  );
 
   /* ============================================================
    * 4. cleanConfigIssues：脏数据当没有，不炸不编

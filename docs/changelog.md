@@ -4,6 +4,12 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.7.1 的行为变化（AI 报错提示各归各位：读体错误分类 + 文案按能力区分）**：
+
+- 主进程 `electron/ipc/ipc-ai.js` 新增 `readReplyBody` / `readFailReply` / `badBodyMessage`：读响应体超时归 `timeout`、半路断线归 `network`、HTTP 200 空响应单列提示；不再用 `.catch(() => '')` 把异常吞成空串；probe、公共 `postChat` 与 4 个独立 fetch 通道全部接入
+- 前端 `explainText.ts` / `assertionText.ts` / `flowDraftText.ts` / `AiClusterNotesPanel.tsx` / `AiConfigCheckPanel.tsx`：`bad-response` 统一为「模型这次没给出能用的回复」，不再借用别的能力的结构提示（如识别意图弹「三段缺了」）；`parse-failed` / 超时文案同步
+- 只读边界不变；`scripts/test-ai-review.cjs`、`test-ai-explain.cjs` 补三类读体错误断言，三个 UI 测试同步新文案
+
 **v1.7.0 的行为变化（按草稿新建流程：首个写入口，先确认后写入）**：
 
 - 流程模板列表页「AI 草拟流程」面板：UI 草稿下方新增「按草稿新建流程…」→ 页内确认条（写明流程名 / 步数 / 写入后的可见性）→ 点「确认新建」才写一条 `flows` 记录；成功 toast + 列表刷新，同一条草稿不可重复建

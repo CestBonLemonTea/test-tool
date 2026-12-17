@@ -330,8 +330,13 @@ function register(deps) {
     const started = Date.now();
     try {
       const res = await fetch(url, { method: 'GET', headers, signal: AbortSignal.timeout(cfg.timeoutMs) });
+      const read = await readReplyBody(res);
+      if (!read.ok) {
+        const f = readFailReply(read, cfg, started, apiKey);
+        return { ok: false, code: f.code, message: f.message, ms: f.ms };
+      }
+      const text = read.text;
       const ms = Date.now() - started;
-      const text = await res.text().catch(() => '');
       if (!res.ok) {
         return {
           ok: false,
@@ -359,6 +364,60 @@ function register(deps) {
   });
 
   /**
+   * 把响应体整段读完：超时被掐断 / 读到一半断线要分得出来，不许再 `.catch(() => '')` 吞成空串。
+   * 空串会让上层判成「不是 JSON」，把超时或断线误报成「地址填错了」。
+   */
+  async function readReplyBody(res) {
+    try {
+      return { ok: true, text: await res.text() };
+    } catch (err) {
+      const name = err && err.name;
+      return {
+        ok: false,
+        timeout: name === 'TimeoutError' || name === 'AbortError',
+        errMsg: String((err && err.message) || err || '')
+      };
+    }
+  }
+
+  /** 响应体读失败时的统一回执：读超时归 timeout，半路断线归 network，文案写明卡在哪一段 */
+  function readFailReply(read, cfg, started, apiKey) {
+    const ms = Date.now() - started;
+    if (read.timeout) {
+      return {
+        ok: false,
+        code: 'timeout',
+        message:
+          '等了 ' + cfg.timeoutMs + 'ms 模型还没把话说完（超时）：请求已经发出去了，是回话太慢或太长。' +
+          '到设置里把这条能力的超时时间调大（比如 30 秒），或者过一会儿再点一次',
+        ms
+      };
+    }
+    return {
+      ok: false,
+      code: 'network',
+      message:
+        '模型开始回了，但响应读到一半断了（' + ms + 'ms）：' + clip(scrub(read.errMsg, apiKey), 160) +
+        '。再点一次；每次都断就查网络或代理',
+      ms
+    };
+  }
+
+  /** 响应体是空的 / 不是 JSON 时的人话：两种情况分开说，别都怪「地址填错了」 */
+  function badBodyMessage(text, ms, apiKey) {
+    if (!String(text || '').trim()) {
+      return (
+        '模型服务这次回了空响应（HTTP 200，' + ms + 'ms 没有任何内容）：不是地址或密钥的问题，' +
+        '多半是模型服务抖了一下。再点一次；连着几次都空就换个模型或稍后再试'
+      );
+    }
+    return (
+      '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' +
+      clip(scrub(text, apiKey), 160)
+    );
+  }
+
+  /**
    * 发一次聊天补全请求（第一批只读通道共用）：单次、带超时、不重试。
    * 只管「拿到 content」这一段；入参筛洗、解析与审计由各通道自己负责。
    * 放在 clusterNotes 之前：那条静态断言把 clusterNotes 之后到文件尾算作「通道体」，
@@ -377,8 +436,10 @@ function register(deps) {
         body,
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
       });
+      const read = await readReplyBody(res);
+      if (!read.ok) return readFailReply(read, cfg, started, apiKey);
+      const text = read.text;
       const ms = Date.now() - started;
-      const text = await res.text().catch(() => '');
       if (!res.ok) return { ok: false, code: 'http-' + res.status, message: httpMessage(res.status, ms, text, apiKey), ms };
       let parsed;
       try {
@@ -387,7 +448,7 @@ function register(deps) {
         return {
           ok: false,
           code: 'bad-response',
-          message: '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          message: badBodyMessage(text, ms, apiKey),
           ms
         };
       }
@@ -580,8 +641,13 @@ function register(deps) {
         body,
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
       });
+      const read = await readReplyBody(res);
+      if (!read.ok) {
+        const f = readFailReply(read, cfg, started, apiKey);
+        return afterRequest(f.code, f.message, { ms: f.ms });
+      }
+      const text = read.text;
       const ms = Date.now() - started;
-      const text = await res.text().catch(() => '');
 
       if (!res.ok) {
         return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
@@ -594,7 +660,7 @@ function register(deps) {
       } catch (err) {
         return afterRequest(
           'bad-response',
-          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          badBodyMessage(text, ms, apiKey),
           { ms }
         );
       }
@@ -807,8 +873,13 @@ function register(deps) {
         body,
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
       });
+      const read = await readReplyBody(res);
+      if (!read.ok) {
+        const f = readFailReply(read, cfg, started, apiKey);
+        return afterRequest(f.code, f.message, { ms: f.ms });
+      }
+      const text = read.text;
       const ms = Date.now() - started;
-      const text = await res.text().catch(() => '');
 
       if (!res.ok) {
         return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
@@ -821,7 +892,7 @@ function register(deps) {
       } catch (err) {
         return afterRequest(
           'bad-response',
-          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          badBodyMessage(text, ms, apiKey),
           { ms }
         );
       }
@@ -1031,8 +1102,13 @@ function register(deps) {
         body,
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
       });
+      const read = await readReplyBody(res);
+      if (!read.ok) {
+        const f = readFailReply(read, cfg, started, apiKey);
+        return afterRequest(f.code, f.message, { ms: f.ms });
+      }
+      const text = read.text;
       const ms = Date.now() - started;
-      const text = await res.text().catch(() => '');
 
       if (!res.ok) {
         return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
@@ -1045,7 +1121,7 @@ function register(deps) {
       } catch (err) {
         return afterRequest(
           'bad-response',
-          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          badBodyMessage(text, ms, apiKey),
           { ms }
         );
       }
@@ -1326,8 +1402,13 @@ function register(deps) {
         body,
         signal: typeof AbortSignal !== 'undefined' && AbortSignal.timeout ? AbortSignal.timeout(cfg.timeoutMs) : undefined
       });
+      const read = await readReplyBody(res);
+      if (!read.ok) {
+        const f = readFailReply(read, cfg, started, apiKey);
+        return afterRequest(f.code, f.message, { ms: f.ms });
+      }
+      const text = read.text;
       const ms = Date.now() - started;
-      const text = await res.text().catch(() => '');
 
       if (!res.ok) {
         return afterRequest('http-' + res.status, httpMessage(res.status, ms, text, apiKey), { ms });
@@ -1340,7 +1421,7 @@ function register(deps) {
       } catch (err) {
         return afterRequest(
           'bad-response',
-          '模型回的不是 JSON（' + ms + 'ms）：地址可能填到了网页或代理页上，接口应该是 …/chat/completions。原文开头：' + clip(scrub(text, apiKey), 160),
+          badBodyMessage(text, ms, apiKey),
           { ms }
         );
       }

@@ -244,7 +244,11 @@ const assertCode = stripComments(assertSrc);
   check('parse-failed 不再说「三段」（照抄解释那套会说错话）', parseFailed.title.indexOf('三段') < 0 && parseFailed.hint.indexOf('三段') < 0, parseFailed);
 
   const badResp = errorTextOfAssert('bad-response');
-  check('bad-response 说的是「候选断言该有的结构」', /候选断言/.test(badResp.title + badResp.hint), badResp);
+  check(
+    'bad-response 和 explainText 的通用说法一致（「不是 JSON / 空响应 / 服务端报错」，不再假定是候选结构不对）',
+    badResp.title === explain.errorTextOf('bad-response').title && badResp.hint === explain.errorTextOf('bad-response').hint && !/候选断言/.test(badResp.title + badResp.hint),
+    badResp
+  );
 
   check('http-503 把状态码写进标题', errorTextOfAssert('http-503').title.indexOf('503') > 0, errorTextOfAssert('http-503').title);
   check('认不出的 code 也有一句能照做的话，不许只显示「出错了」', (() => {
