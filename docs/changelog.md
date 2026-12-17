@@ -4,6 +4,15 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.6.0 的行为变化（第二批只读 AI：配置检查 / 流程草稿 / 压测脚本页建议）**：
+
+- 新增 `ai:reviewConfig`（配置页「AI 检查配置」面板）：config.yaml + 可选 testng.xml → 按 yaml / testng 分段的问题清单（段名 + 行号 + 问题 + 怎么改，最多 5 条）；错误码含 `no-config`
+- 新增 `ai:draftFlow`（流程模板列表页「AI 草拟流程」）：一句描述 → 草稿 `{name, pageName, note, steps:[{actionId, action, params}]}`；只读不保存，动作 ID 白名单过滤、参数按动作定义过滤；错误码含 `no-description`
+- 压测脚本页（JmxPage）详情抽屉挂上只读「AI 审查 JMX」面板；`electron/jmx.js readDetail()` 多回一份 `xml` 原文（5MB 上限）
+- 能力开关新增 `configReview` / `flowDraft` 两条（7 → 9 条）
+- 修：`shared/aiPrompts.js` 的 JSON 提取改为对象 / 数组各取一份按出现顺序试（旧写法先切 `[` 会把 `{"yaml":[...]}` 截碎）；脱敏裸域名结尾判断收紧，`host.com-config.yaml` 不再漏
+- 测试数见 release-notes v1.6.0
+
 **v1.5.1 的行为变化（关掉能力，已打开面板立刻收起）**：
 
 - 设置页保存 AI 接入成功后广播 `ai-config:changed`（`src/components/ai/aiCapabilityEvents.ts`，保存失败 / 抛错不广播）

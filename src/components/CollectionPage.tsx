@@ -30,6 +30,7 @@ import { buildCurl, fmtTime, recordToText } from '../utils';
 import RecordForm from './RecordForm';
 import FilterPopover from './FilterPopover';
 import RecordDetail from './RecordDetail';
+import AiFlowDraftPanel from './ai/AiFlowDraftPanel';
 import OptionEditor from './OptionEditor';
 import VarFillModal from './VarFillModal';
 import SyncResultModal from './SyncResultModal';
@@ -477,6 +478,8 @@ export default function CollectionPage({
   /** 「⋯ → 管理模块… / 管理项目…」弹窗（只嵌 OptionEditor 的单套件模式） */
   const [manageKind, setManageKind] = useState<'module' | 'project' | ''>('');
   const searchRef = useRef<InputRef>(null);
+  /** 「AI 草拟流程」入口的展开状态（只对流程模板集合生效；面板是页内只读草稿，不写库） */
+  const [flowDraftOpen, setFlowDraftOpen] = useState(false);
 
   const caps = useMemo(() => capabilitiesOf(conf), [conf]);
 
@@ -2524,6 +2527,15 @@ export default function CollectionPage({
           >
             <Button icon={<MoreOutlined />} aria-label="更多操作" title="更多操作" />
           </Dropdown>
+          {conf.key === 'flows' ? (
+            <Button
+              onClick={() => setFlowDraftOpen((v) => !v)}
+              aria-expanded={flowDraftOpen}
+              title={flowDraftOpen ? '收起 AI 草拟流程' : '展开 AI 草拟流程'}
+            >
+              AI 草拟流程
+            </Button>
+          ) : null}
         </>
       }
       status={
@@ -2577,6 +2589,9 @@ export default function CollectionPage({
         </>
       }
     >
+      {conf.key === 'flows' && flowDraftOpen ? (
+        <AiFlowDraftPanel kind="ui" pageName="" />
+      ) : null}
       {/*
         单栏（v1.3.0）：右栏没了 —— 详情早在 v1.1.0 就搬进居中窗口，右栏最后只剩
         一张筛选卡，现在它也变成工具行右端的浮层触发器。表格因此拿回整幅宽度。

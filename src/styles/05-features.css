@@ -2255,3 +2255,132 @@
   font-size: 12px;
   line-height: 1.7;
 }
+
+/* v1.6.0：只读 AI 审查面板通用样式。
+   .ai-review* 从 v1.4.0 起就被意图审查 / JMX 审查面板用着，但一直没写规则（裸 div 堆一起）；
+   配置检查、流程草稿、压测脚本页的只读建议也复用这一套，这里一次补齐。 */
+.ai-review {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin: var(--sp-3) 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line-card);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+  min-width: 0;
+}
+.ai-review-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+.ai-review-hint {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  overflow-wrap: anywhere;
+}
+.ai-review-body {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.ai-review-note {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.ai-review-empty {
+  padding: var(--sp-2);
+  border: 1px dashed var(--line-soft);
+  border-radius: var(--radius-sm);
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.ai-review-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+.ai-review-item {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.ai-review-line {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  padding: 0 6px;
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 18px;
+}
+.ai-review-texts {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  overflow-wrap: anywhere;
+}
+.ai-review-problem {
+  color: var(--text-2);
+}
+.ai-review-fix {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.ai-review-error {
+  padding: var(--sp-2);
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-sm);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  overflow-wrap: anywhere;
+}
+.ai-review-error-title {
+  font-weight: 600;
+}
+.ai-review-error-msg,
+.ai-review-error-hint {
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+}
+.ai-review-error-hint {
+  color: var(--muted);
+}
+.ai-review-warn {
+  padding: var(--sp-2);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-xs);
+}
+.ai-review-warn-item {
+  overflow-wrap: anywhere;
+}
+.ai-flow-draft {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  min-width: 0;
+}

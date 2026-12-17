@@ -679,6 +679,24 @@ USER:   报告：2026-12-13 下单压测
 
 ---
 
+## 5.7 第二批只读能力（v1.6.0）
+
+v1.6.0 把「配置」「流程模板」「压测脚本页」三处空白补上，仍然全是**只读**：只出建议，不改文件、不写库、不自动保存。
+
+| 能力 / 通道 | 页面入口 | 发出去的内容 | 回来的东西 |
+|---|---|---|---|
+| `configReview` / `ai:reviewConfig` | 测试配置页「AI 检查配置」 | config.yaml + 可选 testng.xml（`{yaml, testng, fileName}`） | 问题清单：`part`（`yaml` / `testng`）+ 行号 + 问题 + 怎么改，最多 5 条 |
+| `flowDraft` / `ai:draftFlow` | 流程模板列表页「AI 草拟流程」 | 一句描述 + 类型（`ui` / `api`）+ 页面名（`{description, kind, pageName}`） | 草稿：名称、页面名、备注、步骤列表（每步 `{actionId, action, params}`，最多 30 步） |
+| `jmxReview`（复用） | 压测脚本页 → 脚本详情抽屉「AI 审查 JMX」 | JMX XML + 文件名 | 同脚本生成页的问题清单 |
+
+- 两条新通道照旧走「三道闸门 → 强制脱敏 → 发请求 → 审计只记元信息」；新错误码 `no-config` / `no-description`，另有 `parse-failed`、`capability-off`
+- **配置检查**：先过 `shared/shareForModel.js`，另补 XML 敏感标签、裸域名（含后面跟 `-` 的文件名场景）、带 `@` 的短凭证串打码；结果上标出「已脱敏 N 处」
+- **流程草稿**：步骤动作 ID 只认白名单里已有的（模型编的会被丢掉并给 warning）；参数白名单按动作定义过滤、单值 300 字、单步最多 20 个参数；**不自动保存**，只可复制
+- **压测脚本页**：`electron/jmx.js` 的 `readDetail()` 多回一份 `xml` 原文（文件上限 5MB），AI 侧截到 12000 字再脱敏；复用 `jmxReview` 开关
+- 能力开关从 7 条变 **9 条**（新增 `configReview` / `flowDraft`，见 §5.6 表）
+
+---
+
 ## 6. 已知短板
 
 1. ~~**没有按能力分级开关**~~ → v1.5.0 补上（见 §5.6）

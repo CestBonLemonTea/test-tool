@@ -199,6 +199,8 @@ const unit = [
   // v1.6.0：第二批只读 AI（配置检查 / 流程草稿两条通道 + 提示词与解析器 + 压测脚本页只读建议）
   'test-ai-v2.cjs',
   'test-ai-jmx-advice-ui.cjs',
+  'test-ai-config-review-ui.cjs',
+  'test-ai-flow-draft-ui.cjs',
   // v1.3.2：筛选浮层的 antd 废弃属性收口 + 可达性（aria-haspopup 常驻 / aria-controls 只展开时挂）
   'test-filter-popover.cjs',
   // v1.3.2：工具行 48px 契约（TS 常量 / CSS height / 表头让位三处同源，反向也有断言）

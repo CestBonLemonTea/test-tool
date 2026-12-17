@@ -3,6 +3,7 @@ import { Button, Checkbox, Input, Select, InputNumber, Switch, Tag, Tooltip, Emp
 import CodeBlock from '../components/CodeBlock';
 import { CopyOutlined, SaveOutlined, ReloadOutlined, ScanOutlined } from '@ant-design/icons';
 import PageHeader from '../components/PageHeader';
+import AiConfigCheckPanel from '../components/ai/AiConfigCheckPanel';
 import api from '../api';
 import { toast } from '../msg';
 import { CONFIG_BLOCKS } from '../../shared/configBlocks';
@@ -481,6 +482,12 @@ export default function ConfigPage({ version }: { version?: string } = {}) {
 
         {/* ---------- 右：预览 ---------- */}
         <div className="config-right">
+          {/* v1.6.0 只读 AI：拿现成的 config.yaml / testng.xml 原文让模型看一遍。只读，不改配置、不写库；开关没开时自己隐藏。 */}
+          <AiConfigCheckPanel
+            yaml={yamlResult.code}
+            testng={testngResult.code}
+            fileName={yamlResult.filename || 'config.yaml'}
+          />
           <div className="config-preview-block">
             <div className="config-preview-head">
               <span className="mono">{yamlResult.filename}</span>
