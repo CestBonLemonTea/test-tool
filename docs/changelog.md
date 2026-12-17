@@ -9,7 +9,7 @@
 - 代码生成页（积木视图 & 接口视图）：通过「载入流程」打开过的流程，点「保存为流程」时弹窗进入「更新保存」模式——预填原流程名 / 备注，写明「会覆盖已有流程「X」」，保存后更新原记录（保留原标签、收藏），提示「已更新流程「X」」；弹窗左下角「另存为新流程」才切回新建
 - 未载入过流程、或原流程已不在列表里 → 仍是新建，行为同旧版
 - `CodegenPage.doSaveFlow(data, id?)` 带 id 时走 `api.saveRecord({ id, ... })`（UPDATE），并沿用原记录的 tags / favorite；`BricksPanel` / `ApiBricksPanel` 记住 `loadedFlowId`，`SaveFlowModal` / `SaveApiFlowModal` 增加 `mode / targetName / onSaveAsNew`
-- 测试：`scripts/test-bricks-save.cjs` 121 项、`scripts/test-api-bricks.cjs` 201 项；测试数见 release-notes v1.8.0
+- 测试：`scripts/test-bricks-save.cjs` 123 项、`scripts/test-api-bricks.cjs` 201 项；测试数见 release-notes v1.8.0
 
 **v1.7.1 的行为变化（AI 报错提示各归各位：读体错误分类 + 文案按能力区分）**：
 
