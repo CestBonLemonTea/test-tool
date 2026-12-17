@@ -499,11 +499,12 @@ check('defaultFlowName 页面名为空时兜底「未命名页面」', /^未命�
   const rt = createRuntime();
   const Panel = rt.load(BRICKS).default;
   const SaveFlowModal = rt.load(SAVE_MODAL).default;
-  const calls = { saved: null, notify: [] };
+  const calls = { saved: null, savedId: 'NONE', notify: [] };
   const props = baseProps({
     initialState: SAVE_BOOT,
-    onSaveFlow: (d) => {
+    onSaveFlow: (d, id) => {
       calls.saved = d;
+      calls.savedId = id;
       return true;
     },
     onNotify: (m, l) => calls.notify.push([m, l])
@@ -545,6 +546,7 @@ check('defaultFlowName 页面名为空时兜底「未命名页面」', /^未命�
   panel = rt.render(Panel, props);
 
   check('保存时把记录交给调用方（写 flows）', !!calls.saved, calls.saved);
+  check('没载入过流程时保存是新建（不带 id）', calls.savedId === undefined, calls.savedId);
   check(
     '写进去的字段齐全（name/pageId/pageName/steps/pomMode/pomClass/pomVar/note）',
     !!calls.saved &&
@@ -717,6 +719,93 @@ check('defaultFlowName 页面名为空时兜底「未命名页面」', /^未命�
     check('不传 openFlowId 时面板是空的（不会误载入）', hasText(panelH2, '已选步骤（0）'), 'auto loaded unexpectedly');
   }
 
+  /* ---------- v1.8.0：载入流程后保存 = 更新同一条记录（不再另存一条） ---------- */
+  {
+    const rtU = createRuntime();
+    const PanelU = rtU.load(BRICKS).default;
+    const SaveFlowModalU = rtU.load(SAVE_MODAL).default;
+    const callsU = { savedId: 'NONE', saveCount: 0, saved: null, notify: [] };
+    const propsU = baseProps({
+      flows: [FLOW_REC],
+      onSaveFlow: (d, id) => {
+        callsU.saved = d;
+        callsU.savedId = id;
+        callsU.saveCount++;
+        return true;
+      },
+      onNotify: (m, l) => callsU.notify.push([m, l])
+    });
+    let panelU = rtU.render(PanelU, propsU);
+    nodesOf(panelU, rtU.antd.Select)
+      .find((n) => /载入流程/.test(String(n.props.placeholder || '')))
+      .props.onChange('fl1');
+    panelU = rtU.render(PanelU, propsU);
+    nodesOf(panelU, rtU.antd.Button).find((n) => textOf(n) === '保存为流程').props.onClick();
+    panelU = rtU.render(PanelU, propsU);
+    let modalWrapU = collect(panelU).find((n) => n.type === SaveFlowModalU);
+    check('载入后点保存能打开弹窗', !!modalWrapU, 'no modal');
+    let modalTreeU = modalWrapU.type(modalWrapU.props);
+    let modalU = nodesOf(modalTreeU, rtU.antd.Modal)[0];
+    check(
+      '载入后点保存：弹窗是更新模式（确定按钮「更新保存」）',
+      !!modalU && modalU.props.okText === '更新保存',
+      modalU && modalU.props.okText
+    );
+    check(
+      '更新模式的说明写清楚会覆盖哪一条',
+      textOf(modalTreeU).indexOf('会覆盖已有流程「登录页流程-1125」') >= 0,
+      String(textOf(modalTreeU)).slice(0, 200)
+    );
+    check(
+      '更新模式预填已载入流程的名字（不用重新起名）',
+      nodesOf(modalTreeU, rtU.antd.Input)[0].props.value === '登录页流程-1125',
+      nodesOf(modalTreeU, rtU.antd.Input)[0].props.value
+    );
+    modalU.props.onOk();
+    await tick();
+    await tick();
+    panelU = rtU.render(PanelU, propsU);
+    check('更新保存把原记录 id 传给调用方（写回同一条）', callsU.savedId === 'fl1', callsU.savedId);
+    check('更新保存只写了一次', callsU.saveCount === 1, callsU.saveCount);
+    check(
+      '更新成功提示「已更新流程「…」」',
+      callsU.notify.some(([m, l]) => m === '已更新流程「登录页流程-1125」' && l === 'success'),
+      callsU.notify
+    );
+    check(
+      '更新成功不再提示「已保存，去侧栏…」',
+      !callsU.notify.some(([m]) => m === '已保存，去侧栏「流程模板」查看'),
+      callsU.notify
+    );
+    check('更新成功后工具条写「已更新流程「…」」', hasText(panelU, '已更新流程「登录页流程-1125」'), 'no update hint');
+
+    /* 再打开弹窗仍是更新模式（还绑着那条流程） */
+    nodesOf(panelU, rtU.antd.Button).find((n) => textOf(n) === '保存为流程').props.onClick();
+    panelU = rtU.render(PanelU, propsU);
+    modalWrapU = collect(panelU).find((n) => n.type === SaveFlowModalU);
+    modalTreeU = modalWrapU.type(modalWrapU.props);
+    modalU = nodesOf(modalTreeU, rtU.antd.Modal)[0];
+    check('更新完再打开弹窗仍绑着那条流程（还是更新模式）', modalU.props.okText === '更新保存', modalU.props.okText);
+
+    /* 另存为新流程：切回新建模式，保存不带 id */
+    modalWrapU.props.onSaveAsNew();
+    panelU = rtU.render(PanelU, propsU);
+    modalWrapU = collect(panelU).find((n) => n.type === SaveFlowModalU);
+    modalTreeU = modalWrapU.type(modalWrapU.props);
+    modalU = nodesOf(modalTreeU, rtU.antd.Modal)[0];
+    check('点「另存为新流程」后弹窗切回新建模式（按钮「保存」）', modalU.props.okText === '保存', modalU.props.okText);
+    modalU.props.onOk();
+    await tick();
+    await tick();
+    panelU = rtU.render(PanelU, propsU);
+    check('另存为新流程保存时不带 id（新建一条）', callsU.saveCount === 2 && callsU.savedId === undefined, callsU.savedId);
+    check(
+      '另存成功提示回到「已保存，去侧栏「流程模板」查看」',
+      callsU.notify.some(([m, l]) => m === '已保存，去侧栏「流程模板」查看' && l === 'success'),
+      callsU.notify
+    );
+  }
+
   /* ---------- 坏 steps（手改过 / 老数据）不能把面板搞崩 ---------- */
   {
     const rt7 = createRuntime();
@@ -781,6 +870,18 @@ check('defaultFlowName 页面名为空时兜底「未命名页面」', /^未命�
    * 九、CodegenPage 接线：写库 / 记 POM 状态 / 切视图 / 状态保留
    * ============================================================ */
   check('CodegenPage 把流程记录写进 flows 集合', /collection: 'flows'/.test(codegenSrc) && /api\.saveRecord\(/.test(codegenSrc), 'no saveRecord');
+  check(
+    'CodegenPage 的保存流程支持带 id 更新（写回同一条记录）',
+    /const doSaveFlow = async \(data: any, id\?: string\)/.test(codegenSrc) &&
+      /input\.id = String\(id\)/.test(codegenSrc),
+    'no in-place update'
+  );
+  check(
+    'CodegenPage 更新流程时带上原记录的 tags / favorite（不会被清空）',
+    /input\.tags = Array\.isArray\(rec\.tags\)/.test(codegenSrc) &&
+      /input\.favorite = !!rec\.favorite/.test(codegenSrc),
+    'tags/favorite not preserved'
+  );
   check('CodegenPage 启动时读 flows 集合', /api\.records\('flows'\)/.test(codegenSrc), 'no flows load');
   check('CodegenPage 生成 POM 后记住「这个页面已生成」', /setPomReadyKeys/.test(codegenSrc) && /if \(kind === 'page'\)/.test(codegenSrc), 'pom state not tracked');
   check('CodegenPage 的「去生成」会切到页面对象类并触发生成', /setPageView\('pom'\)/.test(codegenSrc) && /void doPreview\(\)/.test(codegenSrc), 'no go-pom handler');

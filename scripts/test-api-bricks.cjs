@@ -1313,12 +1313,13 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
   const Panel6 = rt6.load(PANEL).default;
   // 每个 runtime 有自己的 module 缓存：比较组件身份必须用同一个 runtime 加载的那份
   const SaveModal6 = rt6.load(SAVE_MODAL).default;
-  const saved = { data: null };
+  const saved = { data: null, id: 'NONE' };
   const Panel6Props = Object.assign({}, props, {
     initialState: BOOT,
     flows: [UI_FLOW, API_FLOW],
-    onSaveFlow: (d) => {
+    onSaveFlow: (d, id) => {
       saved.data = d;
+      saved.id = id;
       return true;
     }
   });
@@ -1333,6 +1334,7 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
   await tick();
   await tick();
   check('保存时写了 kind: "api"（UI 积木据此不列它）', !!saved.data && saved.data.kind === 'api', saved.data);
+  check('没载入过流程时保存是新建（不带 id）', saved.id === undefined, saved.id);
   check('保存时带上 baseUrl 与测试方法名', !!saved.data && saved.data.baseUrl === 'http://localhost:8080' && saved.data.testName === '', saved.data);
   check(
     '保存的 steps 是 JSON 字符串且不存前端 key',
@@ -1363,6 +1365,77 @@ const nodesOf = (tree, type) => collect(tree).filter((n) => n.type === type);
   check('载入后恢复 3 步并出代码', hasText(panel7, '主体步骤（3）') && codeAreaOf(panel7).props.value.indexOf('.post("/api/login")') >= 0, 'load failed');
   check('载入后恢复 baseUrl（结果里出现 baseUri）', codeAreaOf(panel7).props.value.indexOf('.baseUri("http://localhost:8080")') >= 0, codeAreaOf(panel7).props.value);
   check('载入后弹 toast', loaded.notify.some(([m]) => m.indexOf('已载入流程「接口流程-1125」') >= 0), loaded.notify);
+
+  /* ---- v1.8.0：载入后保存 = 更新同一条（不再另存一条） ---- */
+  const rtU = createRuntime();
+  const PanelU = rtU.load(PANEL).default;
+  const SaveModalU = rtU.load(SAVE_MODAL).default;
+  const upd = { id: 'NONE', data: null, count: 0, notify: [] };
+  const PanelUProps = Object.assign({}, props, {
+    flows: [UI_FLOW, API_FLOW],
+    onSaveFlow: (d, id) => {
+      upd.data = d;
+      upd.id = id;
+      upd.count++;
+      return true;
+    },
+    onNotify: (m, l) => upd.notify.push([m, l])
+  });
+  let panelU = rtU.render(PanelU, PanelUProps);
+  nodesOf(panelU, rtU.antd.Select)
+    .find((n) => /载入流程/.test(String(n.props.placeholder || '')))
+    .props.onChange('fl-api');
+  panelU = rtU.render(PanelU, PanelUProps);
+  nodesOf(panelU, rtU.antd.Button).find((n) => textOf(n) === '保存为流程').props.onClick();
+  panelU = rtU.render(PanelU, PanelUProps);
+  let modalNodeU = collect(panelU).find((n) => n.type === SaveModalU);
+  check('接口流程载入后点保存能打开弹窗', !!modalNodeU, 'no modal');
+  let modalTreeU = modalNodeU.type(modalNodeU.props);
+  let modalU = nodesOf(modalTreeU, rtU.antd.Modal)[0];
+  check(
+    '接口流程载入后点保存：弹窗是更新模式（确定按钮「更新保存」）',
+    !!modalU && modalU.props.okText === '更新保存',
+    modalU && modalU.props.okText
+  );
+  check(
+    '接口流程更新模式的说明写清楚会覆盖哪一条',
+    textOf(modalTreeU).indexOf('会覆盖已有流程「接口流程-1125」') >= 0,
+    String(textOf(modalTreeU)).slice(0, 220)
+  );
+  check(
+    '接口流程更新模式预填已载入流程的名字',
+    nodesOf(modalTreeU, rtU.antd.Input)[0].props.value === '接口流程-1125',
+    nodesOf(modalTreeU, rtU.antd.Input)[0].props.value
+  );
+  modalU.props.onOk();
+  await tick();
+  await tick();
+  check('接口流程更新保存把原记录 id 传给调用方', upd.id === 'fl-api' && upd.count === 1, { id: upd.id, count: upd.count });
+  check(
+    '接口流程更新成功提示「已更新流程「…」」',
+    upd.notify.some(([m, l]) => m === '已更新流程「接口流程-1125」' && l === 'success'),
+    upd.notify
+  );
+  check(
+    '接口流程更新保存仍写 kind: "api" + baseUrl',
+    !!upd.data && upd.data.kind === 'api' && upd.data.baseUrl === 'http://localhost:8080',
+    upd.data && { kind: upd.data.kind, baseUrl: upd.data.baseUrl }
+  );
+  panelU = rtU.render(PanelU, PanelUProps);
+  nodesOf(panelU, rtU.antd.Button).find((n) => textOf(n) === '保存为流程').props.onClick();
+  panelU = rtU.render(PanelU, PanelUProps);
+  modalNodeU = collect(panelU).find((n) => n.type === SaveModalU);
+  modalTreeU = modalNodeU.type(modalNodeU.props);
+  modalNodeU.props.onSaveAsNew();
+  panelU = rtU.render(PanelU, PanelUProps);
+  modalNodeU = collect(panelU).find((n) => n.type === SaveModalU);
+  modalTreeU = modalNodeU.type(modalNodeU.props);
+  modalU = nodesOf(modalTreeU, rtU.antd.Modal)[0];
+  check('接口流程点「另存为新流程」后弹窗切回新建模式（按钮「保存」）', modalU.props.okText === '保存', modalU.props.okText);
+  modalU.props.onOk();
+  await tick();
+  await tick();
+  check('接口流程另存为新流程时不带 id（新建一条）', upd.count === 2 && upd.id === undefined, upd.id);
 
   /* ---- 复制：import + 方法体一起给 ---- */
   const rt8 = createRuntime();

@@ -81,7 +81,7 @@ type Props = {
   /** 保存到文件（v0.60）：传出去的是带 import 的完整文本，调用方负责选目录 / 写盘 / toast */
   onSave?: (text: string) => void;
   /** 保存为流程：调用方负责写 flows 记录；返回 false = 没存上 */
-  onSaveFlow?: (data: any) => Promise<boolean> | boolean;
+  onSaveFlow?: (data: any, id?: string) => Promise<boolean> | boolean;
   /** 保存 / 载入的结果提示（调用方接 toast） */
   onNotify?: (message: string, level?: 'success' | 'warning' | 'error') => void;
   /** 切走再切回来时恢复上次的步骤（切换视图会卸载本面板） */
@@ -255,6 +255,9 @@ export default function ApiBricksPanel(props: Props) {
   const [flowError, setFlowError] = useState('');
   const [flowHint, setFlowHint] = useState('');
   const [flowWarn, setFlowWarn] = useState(false);
+  /** v1.8.0：当前内容来自哪条接口流程模板；有值 = 保存会更新那一条 */
+  const [loadedFlowId, setLoadedFlowId] = useState('');
+  const [saveTargetId, setSaveTargetId] = useState('');
 
   /** 全部可用变量（提取 / 断言 / 插入变量的下拉都从这里出） */
   /*
@@ -357,14 +360,27 @@ export default function ApiBricksPanel(props: Props) {
     const label = String(d.name || (f && f.title) || '').trim() || '(未命名流程)';
     return { value: f.id, label: d.baseUrl ? label + ' · ' + d.baseUrl : label };
   });
+  const saveTargetRec = saveTargetId ? flowList.find((f: any) => f && String(f.id) === saveTargetId) : null;
+  const apiSaveTargetName = saveTargetRec
+    ? String((saveTargetRec.data && saveTargetRec.data.name) || saveTargetRec.title || '').trim()
+    : '';
 
   const notify = (message: string, level?: 'success' | 'warning' | 'error') => {
     if (onNotify) onNotify(message, level);
   };
 
   const openSave = () => {
-    setFlowName(defaultApiFlowName());
-    setFlowNote('');
+    const target = loadedFlowId ? flowList.find((f: any) => f && String(f.id) === loadedFlowId) : null;
+    if (target) {
+      const d = target.data || {};
+      setFlowName(String(d.name || target.title || '').trim());
+      setFlowNote(String(d.note || ''));
+      setSaveTargetId(loadedFlowId);
+    } else {
+      setFlowName(defaultApiFlowName());
+      setFlowNote('');
+      setSaveTargetId('');
+    }
     setFlowError('');
     setSaveOpen(true);
   };
@@ -381,9 +397,10 @@ export default function ApiBricksPanel(props: Props) {
     }
     const data = apiFlowRecordData({ name, note: flowNote, baseUrl, testName, steps });
     let ok = false;
+    const targetId = saveTargetId || undefined;
     if (onSaveFlow) {
       try {
-        ok = (await onSaveFlow(data)) !== false;
+        ok = (await onSaveFlow(data, targetId)) !== false;
       } catch (e) {
         ok = false;
       }
@@ -397,8 +414,14 @@ export default function ApiBricksPanel(props: Props) {
     setFlowNote('');
     setFlowError('');
     setFlowWarn(false);
-    setFlowHint('已保存流程「' + name + '」');
-    notify('已保存，去侧栏「流程模板」查看', 'success');
+    if (targetId) {
+      setFlowHint('已更新流程「' + name + '」');
+      notify('已更新流程「' + name + '」', 'success');
+    } else {
+      setLoadedFlowId('');
+      setFlowHint('已保存流程「' + name + '」');
+      notify('已保存，去侧栏「流程模板」查看', 'success');
+    }
   };
 
   /** 载入流程：恢复步骤 + BaseUrl + 方法名（接口快照跟着 steps 一起回来的） */
@@ -413,6 +436,7 @@ export default function ApiBricksPanel(props: Props) {
       return;
     }
     const name = String(data.name || (rec && rec.title) || '').trim();
+    setLoadedFlowId(String(rec.id));
     setSteps(restored);
     setManual(null);
     setDraft(null);
@@ -622,6 +646,7 @@ export default function ApiBricksPanel(props: Props) {
     setManual(null);
     setDraft(null);
     setError('');
+    setLoadedFlowId('');
   };
 
   const doCopy = () => {
@@ -993,6 +1018,7 @@ export default function ApiBricksPanel(props: Props) {
                 setSteps([]);
                 setBeforeSteps([]);
                 setAfterSteps([]);
+                setLoadedFlowId('');
               }}
               disabled={!steps.length && !beforeSteps.length && !afterSteps.length}
             >
@@ -1163,8 +1189,11 @@ export default function ApiBricksPanel(props: Props) {
           stepCount={steps.length}
           baseUrl={baseUrl}
           error={flowError}
+          mode={saveTargetId ? 'update' : 'create'}
+          targetName={apiSaveTargetName}
           onNameChange={setFlowName}
           onNoteChange={setFlowNote}
+          onSaveAsNew={() => setSaveTargetId('')}
           onCancel={() => {
             setSaveOpen(false);
             setFlowError('');

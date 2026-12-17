@@ -1,5 +1,5 @@
 import React from 'react';
-import { Input, Modal } from 'antd';
+import { Button, Input, Modal } from 'antd';
 import { DIALOG_W } from '../../dialogWidth';
 
 /**
@@ -18,10 +18,19 @@ type Props = {
   /** 当前要保存几步（弹窗里说清楚「存的是什么」） */
   stepCount: number;
   error: string;
+  /**
+   * v1.8.0：create = 新建一条；update = 覆盖已载入的那条（说明和按钮文案跟着变）。
+   * 不传按 create 处理，老调用方不用改。
+   */
+  mode?: 'create' | 'update';
+  /** update 模式下要覆盖的流程名（弹窗里写清楚改的是谁） */
+  targetName?: string;
   onNameChange: (v: string) => void;
   onNoteChange: (v: string) => void;
   onCancel: () => void;
   onOk: () => void;
+  /** update 模式下「另存为新流程」：不改原来的那条 */
+  onSaveAsNew?: () => void;
 };
 
 const LABEL: React.CSSProperties = {
@@ -33,21 +42,43 @@ const LABEL: React.CSSProperties = {
 
 export default function SaveFlowModal(props: Props) {
   const { open, name, note, stepCount, error, onNameChange, onNoteChange, onCancel, onOk } = props;
+  const isUpdate = props.mode === 'update';
+  const target = String(props.targetName || '').trim();
+  const saveAsNew = props.onSaveAsNew;
 
   return (
     <Modal
       open={open}
       title="保存为流程"
-      okText="保存"
+      okText={isUpdate ? '更新保存' : '保存'}
       cancelText="取消"
       onOk={onOk}
       onCancel={onCancel}
+      footer={
+        isUpdate ? (
+          <>
+            <Button onClick={saveAsNew} style={{ float: 'left' }}>
+              另存为新流程
+            </Button>
+            <Button onClick={onCancel}>取消</Button>
+            <Button type="primary" onClick={onOk}>
+              更新保存
+            </Button>
+          </>
+        ) : undefined
+      }
       width={DIALOG_W.sm}
     >
       <div className="muted" style={{ fontSize: 12, marginBottom: 10, lineHeight: 1.7 }}>
-        {'把当前 ' +
-          stepCount +
-          ' 步连同页面、POM 配置一起存进「流程模板」，下次用工具条上的「载入流程」直接接着拼。'}
+        {isUpdate
+          ? '当前 ' +
+            stepCount +
+            ' 步连同页面、POM 配置会覆盖已有流程' +
+            (target ? '「' + target + '」' : '') +
+            '。想保留原流程就点「另存为新流程」。'
+          : '把当前 ' +
+            stepCount +
+            ' 步连同页面、POM 配置一起存进「流程模板」，下次用工具条上的「载入流程」直接接着拼。'}
       </div>
 
       <div style={LABEL}>

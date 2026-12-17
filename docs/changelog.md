@@ -4,6 +4,13 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.8.0 的行为变化（流程模板原地更新：改一步保存不再多出一条）**：
+
+- 代码生成页（积木视图 & 接口视图）：通过「载入流程」打开过的流程，点「保存为流程」时弹窗进入「更新保存」模式——预填原流程名 / 备注，写明「会覆盖已有流程「X」」，保存后更新原记录（保留原标签、收藏），提示「已更新流程「X」」；弹窗左下角「另存为新流程」才切回新建
+- 未载入过流程、或原流程已不在列表里 → 仍是新建，行为同旧版
+- `CodegenPage.doSaveFlow(data, id?)` 带 id 时走 `api.saveRecord({ id, ... })`（UPDATE），并沿用原记录的 tags / favorite；`BricksPanel` / `ApiBricksPanel` 记住 `loadedFlowId`，`SaveFlowModal` / `SaveApiFlowModal` 增加 `mode / targetName / onSaveAsNew`
+- 测试：`scripts/test-bricks-save.cjs` 121 项、`scripts/test-api-bricks.cjs` 201 项；测试数见 release-notes v1.8.0
+
 **v1.7.1 的行为变化（AI 报错提示各归各位：读体错误分类 + 文案按能力区分）**：
 
 - 主进程 `electron/ipc/ipc-ai.js` 新增 `readReplyBody` / `readFailReply` / `badBodyMessage`：读响应体超时归 `timeout`、半路断线归 `network`、HTTP 200 空响应单列提示；不再用 `.catch(() => '')` 把异常吞成空串；probe、公共 `postChat` 与 4 个独立 fetch 通道全部接入

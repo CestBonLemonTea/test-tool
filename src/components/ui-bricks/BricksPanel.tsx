@@ -108,7 +108,7 @@ type Props = {
    * 保存为流程：调用方负责写 flows 记录（组件不碰 api / toast，测试才好跑）。
    * 返回 false = 没存上，面板据此不关弹窗。
    */
-  onSaveFlow?: (data: any) => Promise<boolean> | boolean;
+  onSaveFlow?: (data: any, id?: string) => Promise<boolean> | boolean;
   /** 保存 / 载入的结果提示（调用方接 toast）；组件自己不做副作用 */
   onNotify?: (message: string, level?: 'success' | 'warning' | 'error') => void;
   /**
@@ -257,6 +257,12 @@ export default function BricksPanel(props: Props) {
   const [flowHint, setFlowHint] = useState('');
   /** hint 是警告还是成功（决定 Tag 颜色） */
   const [flowWarn, setFlowWarn] = useState(false);
+  /**
+   * v1.8.0：当前拼装内容来自哪条流程模板（载入 / 从流程模板页跳过来时记下）。
+   * 有值 = 「保存」会更新这一条；空 = 新建。另存为新流程会清掉 saveTargetId。
+   */
+  const [loadedFlowId, setLoadedFlowId] = useState('');
+  const [saveTargetId, setSaveTargetId] = useState('');
 
   /** 只认填了名字的元素：空行给出去会变成 `loginPage.()` */
   const elList = useMemo(
@@ -336,14 +342,29 @@ export default function BricksPanel(props: Props) {
     return { value: f.id, label: label + tail };
   });
 
+  /** 弹窗里要说明「会更新哪一条」用的名字 */
+  const saveTargetRec = saveTargetId ? flowList.find((f: any) => f && String(f.id) === saveTargetId) : null;
+  const saveTargetName = saveTargetRec
+    ? String((saveTargetRec.data && saveTargetRec.data.name) || saveTargetRec.title || '').trim()
+    : '';
+
   const notify = (message: string, level?: 'success' | 'warning' | 'error') => {
     if (onNotify) onNotify(message, level);
   };
 
   /** 打开保存弹窗：名字先按「页面名 + 月日」填好，用户回车就能存 */
   const openSave = () => {
-    setFlowName(defaultFlowName(pageName));
-    setFlowNote('');
+    const target = loadedFlowId ? flowList.find((f: any) => f && String(f.id) === loadedFlowId) : null;
+    if (target) {
+      const d = target.data || {};
+      setFlowName(String(d.name || target.title || '').trim());
+      setFlowNote(String(d.note || ''));
+      setSaveTargetId(loadedFlowId);
+    } else {
+      setFlowName(defaultFlowName(pageName));
+      setFlowNote('');
+      setSaveTargetId('');
+    }
     setFlowError('');
     setSaveOpen(true);
   };
@@ -371,9 +392,10 @@ export default function BricksPanel(props: Props) {
       pomVar
     });
     let ok = false;
+    const targetId = saveTargetId || undefined;
     if (onSaveFlow) {
       try {
-        ok = (await onSaveFlow(data)) !== false;
+        ok = (await onSaveFlow(data, targetId)) !== false;
       } catch (e) {
         ok = false;
       }
@@ -387,8 +409,14 @@ export default function BricksPanel(props: Props) {
     setFlowNote('');
     setFlowError('');
     setFlowWarn(false);
-    setFlowHint('已保存流程「' + name + '」');
-    notify('已保存，去侧栏「流程模板」查看', 'success');
+    if (targetId) {
+      setFlowHint('已更新流程「' + name + '」');
+      notify('已更新流程「' + name + '」', 'success');
+    } else {
+      setLoadedFlowId('');
+      setFlowHint('已保存流程「' + name + '」');
+      notify('已保存，去侧栏「流程模板」查看', 'success');
+    }
   };
 
   /**
@@ -406,6 +434,7 @@ export default function BricksPanel(props: Props) {
       setFlowHint('这条流程里没有能用的步骤（可能已被删干净）');
       return;
     }
+    setLoadedFlowId(String(rec.id));
     setSteps(restored);
     setManual(null);
     setDraft(null);
@@ -552,6 +581,7 @@ export default function BricksPanel(props: Props) {
     setManual(null);
     setDraft(null);
     setError('');
+    setLoadedFlowId('');
   };
 
   const doCopy = () => {
@@ -1114,8 +1144,11 @@ export default function BricksPanel(props: Props) {
           note={flowNote}
           stepCount={steps.length}
           error={flowError}
+          mode={saveTargetId ? 'update' : 'create'}
+          targetName={saveTargetName}
           onNameChange={setFlowName}
           onNoteChange={setFlowNote}
+          onSaveAsNew={() => setSaveTargetId('')}
           onCancel={() => {
             setSaveOpen(false);
             setFlowError('');

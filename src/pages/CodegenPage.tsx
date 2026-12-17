@@ -933,7 +933,7 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
    * 面板本身不碰 api（否则测试要给它准备一堆桩），这里拿到 data 直接落库，
    * 顺便把 flows 列表刷一遍 —— 保存完立刻能从「载入流程」里看到。
    */
-  const doSaveFlow = async (data: any) => {
+  const doSaveFlow = async (data: any, id?: string) => {
     try {
       /**
        * 记录标题不再单独传 title：`records:save` 的入参已经冻结成
@@ -944,7 +944,21 @@ export default function CodegenPage({ onNavigate }: CodegenPageProps = {}) {
       const payload = Object.assign({}, data || {}, {
         name: String((data && data.name) || '').trim() || '未命名流程'
       });
-      await api.saveRecord({ collection: 'flows', data: payload, tags: [] });
+      /**
+       * v1.8.0：带上 id = 覆盖已载入的那条流程（不再每次另存一条）。
+       * tags / favorite 不在 data 里、但 saveRecord 会整条覆盖它们，
+       * 所以从当前列表里取原来的值带上，别顺手把用户的标签清掉。
+       */
+      const input: any = { collection: 'flows', data: payload, tags: [] };
+      if (id) {
+        input.id = String(id);
+        const rec = flows.concat(apiFlows).find((f: any) => f && String(f.id) === String(id));
+        if (rec) {
+          input.tags = Array.isArray(rec.tags) ? rec.tags : [];
+          input.favorite = !!rec.favorite;
+        }
+      }
+      await api.saveRecord(input);
       try {
         // 列表刷一遍：保存完立刻能从「载入流程」里看到（按 kind 归到对应那块积木）
         await refreshFlows();
