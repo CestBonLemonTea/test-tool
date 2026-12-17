@@ -925,6 +925,11 @@ function readDetail(filePath, opts) {
    * stamp = `<mtimeMs>:<size>`，写回时用它做乐观锁。
    */
   detail.editable = jmxWriteback.buildEditable(rawBuf, stat);
+  /**
+   * v1.6.0：压测脚本只读建议需要原文（AI 通道自己截断到 12000 字符并脱敏）。
+   * 只回给本机渲染进程；文件大小已受 maxBytes 限制（默认 5MB）。
+   */
+  detail.xml = raw;
   return detail;
 }
 

@@ -424,15 +424,34 @@ function extractJsonText(text) {
   const fence = /```[ \t]*(?:json|JSON)?[ \t]*\r?\n?([\s\S]*?)```/.exec(s);
   if (fence && fence[1] && fence[1].trim()) return fence[1].trim();
 
+  /*
+   * v1.6.0：对象里带数组（{"yaml":[…],"testng":[…]}）时不能再一律先找 '[' 再找 '{' ——
+   * 那样会把内层数组从中间切出来，外层对象丢了、JSON.parse 直接报错。
+   * 现在两个候选都取出来，按出现顺序先试能 parse 的那个；都 parse 不了就回先出现的那个（让报错信息照旧）。
+   */
   const arrStart = s.indexOf('[');
   const arrEnd = s.lastIndexOf(']');
-  if (arrStart >= 0 && arrEnd > arrStart) return s.slice(arrStart, arrEnd + 1);
-
+  const arrCand = arrStart >= 0 && arrEnd > arrStart ? s.slice(arrStart, arrEnd + 1) : '';
   const objStart = s.indexOf('{');
   const objEnd = s.lastIndexOf('}');
-  if (objStart >= 0 && objEnd > objStart) return s.slice(objStart, objEnd + 1);
-
-  return '';
+  const objCand = objStart >= 0 && objEnd > objStart ? s.slice(objStart, objEnd + 1) : '';
+  const cands = [];
+  if (arrCand && objCand) {
+    if (objStart < arrStart) cands.push(objCand, arrCand);
+    else cands.push(arrCand, objCand);
+  } else {
+    if (arrCand) cands.push(arrCand);
+    if (objCand) cands.push(objCand);
+  }
+  for (const cand of cands) {
+    try {
+      JSON.parse(cand);
+      return cand;
+    } catch (e) {
+      /* 试下一个候选 */
+    }
+  }
+  return cands.length ? cands[0] : '';
 }
 
 /** 从解析结果里挑出候选数组（裸数组 / {candidates|assertions|items:[…]} 都认） */
@@ -1316,6 +1335,290 @@ function parseReviewIssuesReply(text, maxLine) {
   return { issues, warnings, jsonOk: true };
 }
 
+/* ============================================================
+ * 第二批只读 AI（v1.6.0）：测试配置检查 / 流程模板草稿
+ * ============================================================ */
+
+const CONFIG_YAML_MAX_CHARS = 12000;
+const CONFIG_TESTNG_MAX_CHARS = 6000;
+
+const CONFIG_SYSTEM_PROMPT = [
+  '你是一名自动化测试工程师的助手，只看得到两份由工具生成、已经脱敏的测试配置：config.yaml（必给）与 testng.xml（可选）。',
+  '你的任务：只读审查这两份配置里**可判定的问题**，不是改写整份文件、不是点评风格。',
+  '',
+  '输出格式（必须严格照做，不要开场白、不要解释、不要结语）：',
+  '只输出一个 JSON 对象，两个数组字段：{"yaml":[{"line":1,"problem":"问题是什么、为什么可能导致结果不对","fix":"怎么改（一句可执行的话）"}],"testng":[]}',
+  '- line 是该文件里的行号（从 1 开始的整数；用不上或不知道就给 0）；',
+  '- 没有给 testng.xml 时，testng 给 []；',
+  '- 两份加起来最多 5 条。只保留能从给出的文本直接证明的问题，宁少不滥。完全没有问题就两个数组都给 []。',
+  '',
+  '重点看这几类（能判定才写）：',
+  '- 变量 / 占位符写错或引用了没定义的名字（如 ${XXX} 与变量表对不上）；',
+  '- 明显的配置矛盾：并发数与线程设置冲突、超时 / 等待时长异常、路径拼错等；',
+  '- 明文写死的敏感值（密码、token）；',
+  '- testng.xml 里明显不对的结构（空 suite、重复类名、parallel 与 thread-count 不匹配等）。',
+  '',
+  '硬性禁令：',
+  '1. 不许挑缩进、注释、命名等风格问题。',
+  '2. 不许编造文件里没出现的配置项、变量或测试类。',
+  '3. `***` / `host-1` 这类是脱敏后的值，不要猜原文；`${ACCOUNT_xxx}` 之类的占位符是系统约定，不算问题。',
+  '4. 拿不准就不要提这一条。',
+  '',
+  '语言：中文。语气：同事之间说话，短句。'
+].join('\n');
+
+/**
+ * 组装「测试配置检查」messages。
+ * @param {{yaml?: string, testng?: string, fileName?: string}} [input]
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildConfigReviewMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const lines = [];
+  lines.push('下面是测试配置（已脱敏，可能已截断）。请按系统消息约定的 JSON 对象格式列出可判定的问题。');
+  lines.push('');
+  lines.push('文件名：' + (textOf(src.fileName) || '（未提供）'));
+  lines.push('');
+  lines.push('--- config.yaml（已脱敏）---');
+  lines.push(clip(textOf(src.yaml) || '（未提供）', CONFIG_YAML_MAX_CHARS));
+  lines.push('');
+  lines.push('--- testng.xml（已脱敏）---');
+  lines.push(clip(textOf(src.testng) || '（未提供）', CONFIG_TESTNG_MAX_CHARS));
+
+  return [
+    { role: 'system', content: CONFIG_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+/**
+ * 解析「测试配置检查」回复：{"yaml":[…],"testng":[…]}（也认裸数组，当 yaml）。
+ * 每条借 parseReviewIssuesReply 清洗后打上 part（'yaml' | 'testng'），总数仍受 REVIEW_MAX_COUNT 约束。
+ * 永不抛异常。
+ *
+ * @param {string} text
+ * @param {{yaml?: number, testng?: number}} [limits] 两份文本各自的最大行号（<=0 = 不校验上界）
+ * @returns {{issues:Array<{part:string,line:number,problem:string,fix:string}>, warnings:string[], jsonOk:boolean}}
+ */
+function parseConfigReviewReply(text, limits) {
+  const issues = [];
+  const warnings = [];
+  const lim = limits && typeof limits === 'object' ? limits : {};
+  const labels = { yaml: 'YAML', testng: 'XML' };
+  try {
+    if (typeof text !== 'string' || !text.trim()) {
+      warnings.push('模型没有返回任何内容（回复是空的），这次没有审查结论');
+      return { issues, warnings, jsonOk: false };
+    }
+    const jsonText = extractJsonText(text);
+    if (!jsonText) {
+      warnings.push('回复里找不到 JSON（模型写的是散文或列表，不是约定的格式），这次没有审查结论');
+      return { issues, warnings, jsonOk: false };
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      warnings.push('回复里的 JSON 解析不出来（' + clip(String((e && e.message) || e), 80) + '），这次没有审查结论');
+      return { issues, warnings, jsonOk: false };
+    }
+    let obj = parsed;
+    if (Array.isArray(parsed)) obj = { yaml: parsed };
+    if (!obj || typeof obj !== 'object') {
+      warnings.push('回复不是约定的 JSON 对象（期望 {"yaml":[…],"testng":[…]}）');
+      return { issues, warnings, jsonOk: false };
+    }
+    const parts = ['yaml', 'testng'].filter((p) => Array.isArray(obj[p]));
+    if (!parts.length) {
+      warnings.push('回复是 JSON，但里面没有 yaml / testng 数组');
+      return { issues, warnings, jsonOk: false };
+    }
+    let truncated = false;
+    for (const part of parts) {
+      const one = parseReviewIssuesReply(JSON.stringify(obj[part]), Number(lim[part]) > 0 ? Number(lim[part]) : 0);
+      for (const w of one.warnings) warnings.push('[' + labels[part] + '] ' + w);
+      for (const it of one.issues) {
+        if (issues.length >= REVIEW_MAX_COUNT) {
+          if (!truncated) {
+            truncated = true;
+            warnings.push('超过 ' + REVIEW_MAX_COUNT + ' 条的部分丢掉（两份文件合计上限）');
+          }
+          break;
+        }
+        issues.push({ part, line: it.line, problem: it.problem, fix: it.fix });
+      }
+    }
+  } catch (e) {
+    warnings.push('解析回复时出了意外（' + clip(String((e && e.message) || e), 80) + '），这次没有审查结论');
+    return { issues, warnings, jsonOk: false };
+  }
+  return { issues, warnings, jsonOk: true };
+}
+
+const FLOW_DRAFT_DESC_MAX_CHARS = 2000;
+const FLOW_DRAFT_MAX_STEPS = 30;
+const FLOW_DRAFT_NAME_MAX_CHARS = 60;
+const FLOW_DRAFT_PAGE_MAX_CHARS = 100;
+const FLOW_DRAFT_NOTE_MAX_CHARS = 500;
+const FLOW_DRAFT_PARAM_MAX_CHARS = 300;
+const FLOW_DRAFT_PARAM_MAX_COUNT = 20;
+
+const FLOW_DRAFT_SYSTEM_PROMPT = [
+  '你是一名自动化测试工程师的助手。用户会用自然语言描述一条想做成的测试流程，你要把它草拟成「流程模板」草稿。',
+  '草稿只给人看和复制：**不会自动保存、不会自动执行**，所以拿不准的地方宁可标出来，也不要编。',
+  '',
+  '硬性规则：',
+  '1. 每一步的 actionId 必须从用户消息里的「可用动作清单」中选，不许编造；params 只许用该动作列出的参数 key。',
+  '2. 页面元素类参数（类型 element）写成你对元素的自然语言描述，如「登录按钮」「用户名输入框」——草稿不给真实定位器，由人后续在积木区选定。',
+  '3. 不知道的取值（真实地址、账号、密码）留空串或写占位描述，绝不许编造真实凭据。',
+  '4. 步骤不超过 30 步；每一步对应清单里的一个动作，别把多件事并进一个动作里。',
+  '5. 用户描述里没说的事不要写成确定结论；不确定的地方写在 note 里。',
+  '',
+  '输出格式（必须严格照做，不要开场白、不要解释、不要结语）：',
+  '只输出一个 JSON 对象：',
+  '{"name":"流程草稿名（不超过 60 字）","pageName":"建议关联的页面名（没有就空串）","note":"备注：测什么、哪些地方要人确认（不超过 500 字）","steps":[{"actionId":"清单里的 id","params":{"参数名":"参数值"}}]}',
+  '完全没有可成步骤的需求，就 steps 给 []。',
+  '',
+  '语言：中文。语气：同事之间说话，短句。'
+].join('\n');
+
+/** 把动作库排成清单行：`- id | 名称 | key(类型,必填/可选,说明)` */
+function formatActionCatalog(actions) {
+  const list = Array.isArray(actions) ? actions : [];
+  const lines = [];
+  for (const a of list) {
+    if (!a || typeof a !== 'object' || !a.id) continue;
+    const ps = (Array.isArray(a.params) ? a.params : [])
+      .filter((p) => p && p.key)
+      .map((p) => {
+        const bits = [p.type || 'text', p.required ? '必填' : '可选'];
+        if (p.label) bits.push(String(p.label));
+        return p.key + '(' + bits.join('，') + ')';
+      })
+      .join('、');
+    lines.push('- ' + String(a.id) + ' | ' + String(a.name || '') + ' | ' + (ps || '无参数'));
+  }
+  return lines.join('\n');
+}
+
+/**
+ * 组装「流程模板草稿」messages。actions 由调用方从动作库（shared/uiActions 或 shared/apiActions）传入，
+ * 本文件不 require 任何东西（见文件头约束）。
+ * @param {{description?: string, kind?: string, pageName?: string, actions?: any[]}} [input]
+ * @returns {Array<{role:string, content:string}>} 恰好两条：system + user
+ */
+function buildFlowDraftMessages(input) {
+  const src = input && typeof input === 'object' ? input : {};
+  const kind = src.kind === 'api' ? 'api' : 'ui';
+  const lines = [];
+  lines.push('下面是一段流程描述（已脱敏），请按系统消息的 JSON 对象格式草拟一份流程模板草稿。');
+  lines.push('');
+  lines.push('流程类型：' + (kind === 'api' ? '接口流程（api）' : 'UI 页面流程（ui）'));
+  lines.push('关联页面：' + (textOf(src.pageName) || '（未提供）'));
+  lines.push('');
+  lines.push('可用动作清单（actionId | 名称 | 参数：[参数名(类型，必填/可选，说明)]）：');
+  lines.push(formatActionCatalog(src.actions) || '（没有可用动作：请直接给 steps 为 []）');
+  lines.push('');
+  lines.push('--- 用户描述（已脱敏）---');
+  lines.push(clip(textOf(src.description) || '（空）', FLOW_DRAFT_DESC_MAX_CHARS));
+
+  return [
+    { role: 'system', content: FLOW_DRAFT_SYSTEM_PROMPT },
+    { role: 'user', content: lines.join('\n') }
+  ];
+}
+
+/**
+ * 解析「流程模板草稿」回复：{name, pageName, note, steps:[{actionId, params}]}。
+ * 只留动作库里认识的 actionId 和该动作声明的参数；其余丢弃并记 warnings（宁少不编）。
+ * 永不抛异常。
+ *
+ * @param {string} text
+ * @param {{kind?: string, actions?: any[]}} [opts]
+ * @returns {{draft:{name:string,kind:string,pageName:string,note:string,steps:Array<{actionId:string,action:string,params:Record<string,string>}>}|null, warnings:string[], jsonOk:boolean}}
+ */
+function parseFlowDraftReply(text, opts) {
+  const o = opts && typeof opts === 'object' ? opts : {};
+  const kind = o.kind === 'api' ? 'api' : 'ui';
+  const warnings = [];
+  const byId = new Map();
+  for (const a of Array.isArray(o.actions) ? o.actions : []) {
+    if (a && typeof a === 'object' && a.id) byId.set(String(a.id), a);
+  }
+  const fail = () => ({ draft: null, warnings, jsonOk: false });
+  const clean = (v, max) => {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'object') return '';
+    return String(v).replace(/\s+/g, ' ').trim().slice(0, max);
+  };
+  try {
+    if (typeof text !== 'string' || !text.trim()) {
+      warnings.push('模型没有返回任何内容（回复是空的），这次没有草稿');
+      return fail();
+    }
+    const jsonText = extractJsonText(text);
+    if (!jsonText) {
+      warnings.push('回复里找不到 JSON（模型写的是散文或列表，不是约定的格式），这次没有草稿');
+      return fail();
+    }
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (e) {
+      warnings.push('回复里的 JSON 解析不出来（' + clip(String((e && e.message) || e), 80) + '），这次没有草稿');
+      return fail();
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      warnings.push('回复不是约定的 JSON 对象（期望 {"name","pageName","note","steps":[…]}）');
+      return fail();
+    }
+    if (!Array.isArray(parsed.steps)) {
+      warnings.push('回复的 JSON 里没有 steps 数组');
+      return fail();
+    }
+    const out = { name: '', kind, pageName: '', note: '', steps: [] };
+    out.name = clean(parsed.name, FLOW_DRAFT_NAME_MAX_CHARS);
+    out.pageName = clean(parsed.pageName, FLOW_DRAFT_PAGE_MAX_CHARS);
+    out.note = clean(parsed.note, FLOW_DRAFT_NOTE_MAX_CHARS);
+    const list = parsed.steps;
+    if (list.length > FLOW_DRAFT_MAX_STEPS) {
+      warnings.push('超过 ' + FLOW_DRAFT_MAX_STEPS + ' 步的部分丢掉（模型一次给了 ' + list.length + ' 步）');
+    }
+    for (let i = 0; i < list.length && out.steps.length < FLOW_DRAFT_MAX_STEPS; i += 1) {
+      const raw = list[i];
+      const tag = '第 ' + (i + 1) + ' 步';
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        warnings.push(tag + '不是一个对象（期望 {"actionId","params"}），已丢掉');
+        continue;
+      }
+      const actionId = clean(raw.actionId, 80);
+      const def = actionId ? byId.get(actionId) : null;
+      if (!def) {
+        warnings.push(tag + '的 actionId「' + clip(actionId || '（空）', 40) + '」不在动作清单里，已丢掉');
+        continue;
+      }
+      const params = {};
+      const rawParams = raw.params && typeof raw.params === 'object' && !Array.isArray(raw.params) ? raw.params : {};
+      const defs = Array.isArray(def.params) ? def.params : [];
+      let count = 0;
+      for (const p of defs) {
+        if (!p || !p.key || count >= FLOW_DRAFT_PARAM_MAX_COUNT) continue;
+        if (!Object.prototype.hasOwnProperty.call(rawParams, p.key)) continue;
+        const v = clean(rawParams[p.key], FLOW_DRAFT_PARAM_MAX_CHARS);
+        if (!v) continue;
+        params[String(p.key)] = v;
+        count += 1;
+      }
+      out.steps.push({ actionId: String(def.id), action: String(def.name || def.id), params });
+    }
+    if (!out.steps.length) warnings.push('模型给了 ' + list.length + ' 步，但一步都没通过动作清单的检查');
+    return { draft: out, warnings, jsonOk: true };
+  } catch (e) {
+    warnings.push('解析回复时出了意外（' + clip(String((e && e.message) || e), 80) + '），这次没有草稿');
+    return fail();
+  }
+}
+
 /*
  * assertionToBrick 也已搬到 shared/assertionBricks.js（界面只用它，不该被提示词拖累体积），
  * 这里从上面那个 require 里再导出一次，保持 require 方一行都不用改。
@@ -1366,5 +1669,22 @@ module.exports = {
   buildIntentReviewMessages,
   buildOutputExplainMessages,
   buildJmxReviewMessages,
-  parseReviewIssuesReply
+  parseReviewIssuesReply,
+  /* ---- 第二批只读 AI（v1.6.0）：测试配置检查 / 流程模板草稿 ---- */
+  CONFIG_YAML_MAX_CHARS,
+  CONFIG_TESTNG_MAX_CHARS,
+  CONFIG_SYSTEM_PROMPT,
+  buildConfigReviewMessages,
+  parseConfigReviewReply,
+  FLOW_DRAFT_DESC_MAX_CHARS,
+  FLOW_DRAFT_MAX_STEPS,
+  FLOW_DRAFT_NAME_MAX_CHARS,
+  FLOW_DRAFT_PAGE_MAX_CHARS,
+  FLOW_DRAFT_NOTE_MAX_CHARS,
+  FLOW_DRAFT_PARAM_MAX_CHARS,
+  FLOW_DRAFT_PARAM_MAX_COUNT,
+  FLOW_DRAFT_SYSTEM_PROMPT,
+  formatActionCatalog,
+  buildFlowDraftMessages,
+  parseFlowDraftReply
 };

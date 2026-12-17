@@ -2017,6 +2017,108 @@ const mockRunDirs: string[] = [];
       };
     },
 
+    /**
+     * aiReviewConfig —— 第二批只读 AI（测试配置检查，**mock**）
+     *
+     * 入参空时回 no-config；成功回 2 条写死的示例问题（一条 yaml、一条 testng）。
+     */
+    aiReviewConfig: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          issues: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const yaml = String((payload && payload.yaml) || '');
+      if (!yaml.trim()) {
+        return {
+          ok: false,
+          code: 'no-config',
+          message: '还没有 config.yaml 原文可检查（预览模式）：先在测试配置页生成一次配置再来',
+          issues: [],
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const issues: any[] = [
+        { part: 'yaml', line: 0, problem: 'baseUrl 写成了固定外网地址，换环境时容易忘改（示例）', fix: '改用环境变量或配置项，不要写死地址（示例）' }
+      ];
+      if (String((payload && payload.testng) || '').trim()) {
+        issues.push({ part: 'testng', line: 0, problem: 'suite 里 parallel 与 thread-count 设置可能不匹配（示例）', fix: '确认并发模式后再决定 thread-count（示例）' });
+      }
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是写死的 ' + issues.length + ' 条示例问题，不是真模型给的（0ms）',
+        issues,
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这些问题是人写死的示例，没有发任何请求']
+        }
+      };
+    },
+
+    /**
+     * aiDraftFlow —— 第二批只读 AI（流程模板草稿，**mock**）
+     *
+     * 入参空时回 no-description；成功回一份写死的两步草稿（不落库）。
+     */
+    aiDraftFlow: async (payload: any = {}) => {
+      const snap = aiMockSnapshot();
+      if (!snap.canCall) {
+        return {
+          ok: false,
+          code: 'not-configured',
+          message: snap.state.text,
+          draft: null,
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const description = String((payload && payload.description) || '');
+      if (!description.trim()) {
+        return {
+          ok: false,
+          code: 'no-description',
+          message: '先用一句话描述你想做的流程（预览模式）',
+          draft: null,
+          meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
+        };
+      }
+      const kind = payload && payload.kind === 'api' ? 'api' : 'ui';
+      const steps = kind === 'api'
+        ? [
+            { actionId: 'call', action: '调用接口', params: { apiId: '（示例接口）', as: 'resp' } },
+            { actionId: 'assert-status', action: '断言状态码', params: { from: 'resp', code: '200' } }
+          ]
+        : [
+            { actionId: 'goto', action: '打开地址', params: { url: 'https://example.com' } },
+            { actionId: 'click', action: '点击元素', params: { el: '登录按钮' } }
+          ];
+      return {
+        ok: true,
+        code: 'ok',
+        message: '预览模式：下面是一份写死的示例草稿，不是真模型给的（0ms）；只是草稿，不会自动保存',
+        draft: {
+          name: '示例草稿',
+          kind,
+          pageName: String((payload && payload.pageName) || ''),
+          note: '预览模式：步骤和参数都是写死的示例，请在真实模式下重新草拟',
+          steps
+        },
+        meta: {
+          model: snap.model || '',
+          ms: 0,
+          hits: '预览模式：没有任何数据真的发出去',
+          warnings: ['预览模式：这份草稿是人写死的示例，没有发任何请求']
+        }
+      };
+    },
+
     /* ---- Allure 报告（mock）---- */
     allureScan: async () => ({ ok: true, dirs: ['D:/mock/Project/example/allure-results'] }),
     allurePickDir: async () => ({ ok: false, canceled: true }),

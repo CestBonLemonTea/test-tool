@@ -226,6 +226,8 @@ contextBridge.exposeInMainWorld('api', {
    *             { ok, code, message, sections:{causes,next,unsure}, meta:{…} }。
    * aiReviewJmx({ xml, fileName? })：返回 { ok, code, message, issues:[{line,problem,fix}], meta:{…} }。
    *             issues 为空时 ok 仍为 true（模型认为没缺陷）。
+   * aiReviewConfig({ yaml, testng?, fileName? })：返回 { ok, code, message, issues:[{part,line,problem,fix}], meta:{…} }。
+   * aiDraftFlow({ description, kind?, pageName? })：返回 { ok, code, message, draft:{name,pageName,note,steps}, meta:{…} }；只是草稿，不落库。
    */
   aiConfig: () => invoke('ai:config'),
   aiSave: (payload) => invoke('ai:save', payload),
@@ -237,6 +239,8 @@ contextBridge.exposeInMainWorld('api', {
   aiReviewIntent: (payload) => invoke('ai:reviewIntent', payload),
   aiExplainOutput: (payload) => invoke('ai:explainOutput', payload),
   aiReviewJmx: (payload) => invoke('ai:reviewJmx', payload),
+  aiReviewConfig: (payload) => invoke('ai:reviewConfig', payload),
+  aiDraftFlow: (payload) => invoke('ai:draftFlow', payload),
 
   // ---- Allure 报告 ----
   allureScan: (root) => invoke('allure:scan', { root }),

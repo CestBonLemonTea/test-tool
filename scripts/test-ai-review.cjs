@@ -447,7 +447,7 @@ async function main() {
     const ipcSrc = read('electron/ipc/ipc-ai.js');
     check('ipc-ai 里没有 saveRecord / records: 写库调用', !/saveRecord|\brecords:/.test(ipcSrc));
     const unique = read('scripts/test-ipc-unique.cjs');
-    check('test-ipc-unique 的 EXPECTED_CHANNELS 已抬到 147', /const EXPECTED_CHANNELS = 147;/.test(unique));
+    check('test-ipc-unique 的 EXPECTED_CHANNELS 已抬到 147 以上', /const EXPECTED_CHANNELS = 1(?:4[7-9]|[5-9]\d);/.test(unique));
     const suites = read('scripts/lib/suites.cjs');
     check('本套件登记进 suites.cjs', /'test-ai-review\.cjs'/.test(suites), 'not registered');
     check('UI 套件也登记进 suites.cjs', /'test-ai-review-ui\.cjs'/.test(suites), 'not registered');

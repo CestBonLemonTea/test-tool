@@ -68,8 +68,19 @@ const {
   INTENT_STEPS_MAX_COUNT,
   INTENT_STEP_MAX_CHARS,
   JMX_XML_MAX_CHARS,
-  OUTPUT_TEXT_MAX_CHARS
+  OUTPUT_TEXT_MAX_CHARS,
+  buildConfigReviewMessages,
+  parseConfigReviewReply,
+  CONFIG_YAML_MAX_CHARS,
+  CONFIG_TESTNG_MAX_CHARS,
+  buildFlowDraftMessages,
+  parseFlowDraftReply,
+  FLOW_DRAFT_DESC_MAX_CHARS
 } = require('../../shared/aiPrompts');
+
+/** 流程草稿的「可用动作清单」来源：草稿里的 actionId 只能从这份清单里选 */
+const UI_ACTIONS = require('../../shared/uiActions').UI_ACTIONS || [];
+const API_ACTIONS = require('../../shared/apiActions').API_ACTIONS || [];
 
 /**
  * summarizeHits 来自 shared/redact.js，但**包一层 try/catch**：
@@ -161,6 +172,11 @@ const LOG_KEY_OUTPUT = 'aiOutputLog';
 const LOG_MAX_OUTPUT = 20;
 const LOG_KEY_JMX = 'aiJmxLog';
 const LOG_MAX_JMX = 20;
+/** 第二批只读 AI（v1.6.0）各自的审计：同样只记元信息（模型 / 耗时 / 命中几处 / 几条），不记正文 */
+const LOG_KEY_CONFIG = 'aiConfigLog';
+const LOG_MAX_CONFIG = 20;
+const LOG_KEY_FLOW = 'aiFlowLog';
+const LOG_MAX_FLOW = 20;
 
 /** 每类最多发几条样本（规划 §4 阶段 5：每类 3~5 条），每条最多多少字 */
 const CLUSTER_SAMPLE_KEEP = 5;
@@ -1420,7 +1436,9 @@ function register(deps) {
     /* 补丁 2：不带协议头的裸域名（步骤描述、文件名里最常见）。只认常见顶级域，免得把
      * `System.out` / `Order.java` 这类代码点号结构当成主机。 */
     out = out.replace(
-      /(?<![A-Za-z0-9._-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:com|cn|net|org|io|dev|app|edu|gov|co|top|xyz|info|me|ai|tech|site|online|shop|vip|cc|local|internal|test)(?![A-Za-z0-9-])/gi,
+      /* v1.6.0：结尾的 (?![A-Za-z0-9-]) 改成 (?![A-Za-z0-9]) —— 文件名形如「host.com-config.yaml」时
+       * 主机名后面紧跟 '-'，旧写法整段匹配不上，主机名会原样外发。 */
+      /(?<![A-Za-z0-9._-])(?:[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?\.)+(?:com|cn|net|org|io|dev|app|edu|gov|co|top|xyz|info|me|ai|tech|site|online|shop|vip|cc|local|internal|test)(?![A-Za-z0-9])/gi,
       () => {
         hits.push({ path: '', kind: 'host' });
         return '***';
@@ -1763,6 +1781,224 @@ function register(deps) {
         '模型审查完了（' + res.ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：' +
         (issues.length ? '发现 ' + issues.length + ' 处可判定的问题，逐条核对行号后改' : '没有发现能直接证明的问题'),
       issues,
+      meta: { model: cfg.model || '', ms: res.ms, hits: hitsLine(hits), warnings }
+    });
+  });
+
+  /* ============================================================
+   * 第二批只读 AI（v1.6.0）
+   * ============================================================ */
+
+  handle('ai:reviewConfig', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+    const warnings = [];
+    const hits = [];
+
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, issues: [] },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings: warnings.slice() }, meta || {})
+        }
+      );
+
+    if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    if (!capabilityEnabled(cfg, 'configReview')) return stop('capability-off', capabilityOffText('configReview'));
+    cfg = forCapability(cfg, 'configReview');
+
+    const rawYaml = payload && payload.yaml;
+    const rawTestng = payload && payload.testng;
+    if (typeof rawYaml !== 'string' || !rawYaml.trim()) {
+      return stop('no-config', '还没有 config.yaml 原文可检查：先在测试配置页生成一次配置，再来让模型只读看一遍');
+    }
+    if (rawYaml.length > CONFIG_YAML_MAX_CHARS) {
+      warnings.push('config.yaml 有 ' + rawYaml.length + ' 个字符，只发了前 ' + CONFIG_YAML_MAX_CHARS + ' 个字符（后面的没发）');
+    }
+    if (typeof rawTestng === 'string' && rawTestng.length > CONFIG_TESTNG_MAX_CHARS) {
+      warnings.push('testng.xml 有 ' + rawTestng.length + ' 个字符，只发了前 ' + CONFIG_TESTNG_MAX_CHARS + ' 个字符（后面的没发）');
+    }
+
+    const yaml = maskForPaste(rawYaml, hits);
+    const testng = typeof rawTestng === 'string' ? maskForPaste(rawTestng, hits) : '';
+    const fileName = maskForPaste(String((payload && payload.fileName) || '').trim(), hits);
+
+    if (!yaml.trim()) {
+      return stop('no-config', '这份 config.yaml 脱敏之后什么都不剩了，没法给模型看：检查一下配置内容');
+    }
+
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+    }
+
+    const messages = buildConfigReviewMessages({ fileName, yaml, testng });
+    const yamlLines = yaml.split(/\r?\n/).length;
+    const testngLines = testng ? testng.split(/\r?\n/).length : 0;
+
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_CONFIG, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          count: Array.isArray(result.issues) ? result.issues.length : 0,
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_CONFIG) list.shift();
+        store.setMeta(LOG_KEY_CONFIG, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    const afterRequest = (code, message, meta) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, issues: [] },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    const res = await postChat(cfg, apiKey, messages, started);
+    if (!res.ok) return afterRequest(res.code, res.message, { ms: res.ms });
+
+    const reply = parseConfigReviewReply(res.content, { yaml: yamlLines, testng: testngLines });
+    for (const w of reply.warnings) warnings.push(w);
+
+    if (!reply.jsonOk) {
+      return afterRequest(
+        'parse-failed',
+        '模型回了话，但没按约定的 JSON 对象格式回（' + res.ms + 'ms）：' + clip(reply.warnings.join('；') || '回复里找不到约定的 JSON', 200) + '。可以再点一次，或者换个模型',
+        { ms: res.ms }
+      );
+    }
+
+    const issues = reply.issues;
+    return finish({
+      ok: true,
+      code: 'ok',
+      message:
+        '模型检查完了（' + res.ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：' +
+        (issues.length ? '发现 ' + issues.length + ' 处可判定的问题，逐条核对后再改' : '没有发现能直接证明的问题'),
+      issues,
+      meta: { model: cfg.model || '', ms: res.ms, hits: hitsLine(hits), warnings }
+    });
+  });
+
+  handle('ai:draftFlow', async (e, payload = {}) => {
+    assertUnlocked();
+
+    const started = Date.now();
+    let cfg = normalizeConfig(store.getMeta(CONFIG_KEY, {}));
+    const hasKey = !!store.getMeta(SECRET_KEY, '');
+    const warnings = [];
+    const hits = [];
+
+    const stop = (code, message, meta) =>
+      Object.assign(
+        { ok: false, code, message, draft: null },
+        {
+          meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings: warnings.slice() }, meta || {})
+        }
+      );
+
+    if (!canCall({ ...cfg, hasKey })) return stop('not-configured', describeState({ ...cfg, hasKey }).text);
+    if (!capabilityEnabled(cfg, 'flowDraft')) return stop('capability-off', capabilityOffText('flowDraft'));
+    cfg = forCapability(cfg, 'flowDraft');
+
+    const rawDesc = payload && payload.description;
+    if (typeof rawDesc !== 'string' || !rawDesc.trim()) {
+      return stop('no-description', '先用一句话描述你想做的流程，再来让模型草拟');
+    }
+    if (rawDesc.length > FLOW_DRAFT_DESC_MAX_CHARS) {
+      warnings.push('描述有 ' + rawDesc.length + ' 个字符，只发了前 ' + FLOW_DRAFT_DESC_MAX_CHARS + ' 个字符（后面的没发）');
+    }
+
+    const description = maskForPaste(rawDesc, hits);
+    const pageName = maskForPaste(String((payload && payload.pageName) || '').trim(), hits);
+    const kind = payload && payload.kind === 'api' ? 'api' : 'ui';
+
+    if (!description.trim()) {
+      return stop('no-description', '这段描述脱敏之后什么都不剩了，没法给模型看：换个说法再试');
+    }
+
+    let apiKey = '';
+    if (needsKey(cfg)) {
+      apiKey = readKey();
+      if (!apiKey) return stop('not-configured', '这个协议要 API Key，但本机解不出保存的那一份（可能换了 Windows 账户），去设置里重新填一次');
+    }
+
+    const actions = kind === 'api' ? API_ACTIONS : UI_ACTIONS;
+    const messages = buildFlowDraftMessages({ description, kind, pageName, actions });
+
+    const finish = (result) => {
+      try {
+        const prev = store.getMeta(LOG_KEY_FLOW, []);
+        const list = Array.isArray(prev) ? prev.slice() : [];
+        list.push({
+          at: new Date().toISOString(),
+          model: cfg.model || '',
+          ms: Number(result.meta && result.meta.ms) || 0,
+          hits: String((result.meta && result.meta.hits) || ''),
+          kind,
+          count: result.draft && Array.isArray(result.draft.steps) ? result.draft.steps.length : 0,
+          ok: result.ok === true,
+          code: result.code
+        });
+        while (list.length > LOG_MAX_FLOW) list.shift();
+        store.setMeta(LOG_KEY_FLOW, list);
+      } catch (err) {
+        warnings.push('审计没写进去：' + clip(err && err.message, 120));
+      }
+      result.meta.warnings = warnings;
+      return result;
+    };
+
+    const afterRequest = (code, message, meta) =>
+      finish(
+        Object.assign(
+          { ok: false, code, message, draft: null },
+          {
+            meta: Object.assign({ model: cfg.model || '', ms: Date.now() - started, hits: hitsLine(hits), warnings }, meta || {})
+          }
+        )
+      );
+
+    const res = await postChat(cfg, apiKey, messages, started);
+    if (!res.ok) return afterRequest(res.code, res.message, { ms: res.ms });
+
+    const reply = parseFlowDraftReply(res.content, { kind, actions });
+    for (const w of reply.warnings) warnings.push(w);
+
+    if (!reply.jsonOk || !reply.draft) {
+      return afterRequest(
+        'parse-failed',
+        '模型回了话，但没按约定的 JSON 对象格式回（' + res.ms + 'ms）：' + clip(reply.warnings.join('；') || '回复里找不到约定的 JSON', 200) + '。可以再点一次，或者换个模型',
+        { ms: res.ms }
+      );
+    }
+
+    const draft = reply.draft;
+    return finish({
+      ok: true,
+      code: 'ok',
+      message:
+        '草拟完了（' + res.ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：' +
+        (draft.steps.length ? draft.steps.length + ' 步，只是草稿，不会自动保存，逐条核对后再复制' : '没拆出可用的步骤（模型可能没看懂描述，换个说法再试）'),
+      draft,
       meta: { model: cfg.model || '', ms: res.ms, hits: hitsLine(hits), warnings }
     });
   });

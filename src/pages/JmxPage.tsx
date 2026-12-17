@@ -30,6 +30,7 @@ import StateError from '../components/states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from '../components/states/LoadingRows';
 import { buildHandoff, plainDomain, setJmxHandoff } from '../features/jmx/handoff';
 import type { JmxSource } from '../features/jmx/handoff';
+import AiReviewPanel from '../components/ai/AiReviewPanel';
 import { setJmxReportHandoff } from '../features/allure/handoff';
 import { buildHayIndex, jmxHay, matchHay, normalizeKeyword, readHay } from '../utils/searchIndex';
 import type { OnNavigate } from '../route';
@@ -1661,6 +1662,13 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                 打开文件
               </Button>
             </div>
+
+            {/* 只读 AI 建议（v1.6.0）：详情拿到原文才出现；面板自己按 jmxReview 开关决定显隐 */}
+            {info && info.xml ? (
+              <div className="jmx-ai-review">
+                <AiReviewPanel variant="jmx" xml={String(info.xml)} fileName={detail.file} />
+              </div>
+            ) : null}
 
             {/*
               命令行压测面板（v0.80.0）。

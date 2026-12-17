@@ -116,12 +116,12 @@ console.log('\n== 3. 状态描述与「能不能发请求」 ==');
   check('齐了 → canCall=true', aiCfg.canCall({ enabled: true, provider: 'openai', baseUrl: 'https://x/v1', model: 'm', hasKey: true }) === true);
 }
 
-/* ---------- 3b. 分级开关（v1.5.0）：7 条能力各管各的 ---------- */
+/* ---------- 3b. 分级开关（v1.5.0）：各条能力各管各的 ---------- */
 console.log('\n== 3b. 分级开关契约 ==');
 {
-  check('CAPABILITIES 一共 7 条', aiCfg.CAPABILITIES.length === 7, aiCfg.CAPABILITIES.map((c) => c.key));
-  check('7 个 key 与后端通道一一对应',
-    aiCfg.CAPABILITY_KEYS.join(',') === 'explain,assertions,locators,clusterNotes,intentReview,outputExplain,jmxReview',
+  check('CAPABILITIES 一共 9 条（v1.6.0 加 configReview/flowDraft）', aiCfg.CAPABILITIES.length === 9, aiCfg.CAPABILITIES.map((c) => c.key));
+  check('9 个 key 与后端通道一一对应',
+    aiCfg.CAPABILITY_KEYS.join(',') === 'explain,assertions,locators,clusterNotes,intentReview,outputExplain,jmxReview,configReview,flowDraft',
     aiCfg.CAPABILITY_KEYS);
   check('每条都带中文名与说明', aiCfg.CAPABILITIES.every((c) => c.label && c.hint));
 

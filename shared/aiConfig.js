@@ -60,7 +60,9 @@ const CAPABILITIES = [
   { key: 'clusterNotes', label: '压测报告解读', hint: '报告分析页的「AI 解读」' },
   { key: 'intentReview', label: '代码意图审查', hint: '代码生成 · 积木视图底栏「AI 审查意图」' },
   { key: 'outputExplain', label: '调试输出解释', hint: '代码调试 · 输出区「AI 解释输出」' },
-  { key: 'jmxReview', label: 'JMX 脚本审查', hint: '脚本生成 · JMX 预览区「AI 审查 JMX」' }
+  { key: 'jmxReview', label: 'JMX 脚本审查', hint: '脚本生成 · JMX 预览区 / 压测脚本页「AI 审查 JMX」' },
+  { key: 'configReview', label: '测试配置检查', hint: '测试配置 · 配置页「AI 检查配置」' },
+  { key: 'flowDraft', label: '流程模板草稿', hint: '流程模板 · 列表页「AI 草拟流程」' }
 ];
 
 const CAPABILITY_KEYS = CAPABILITIES.map((c) => c.key);

@@ -53,7 +53,7 @@ global.fetch = async () => {
 const aiCfg = require(path.join(ROOT, 'shared', 'aiConfig.js'));
 
 async function main() {
-  console.log('\n== 1. 七条能力各回 capability-off，一个请求都不发 ==');
+  console.log('\n== 1. 各条能力（v1.6.0 共 9 条）各回 capability-off，一个请求都不发 ==');
   {
     // 先把总闸配齐、密钥填上，确保「不是没配好」而是「能力被关」
     await handlers['ai:save'](null, {
@@ -69,12 +69,14 @@ async function main() {
         clusterNotes: { enabled: false },
         intentReview: { enabled: false },
         outputExplain: { enabled: false },
-        jmxReview: { enabled: false }
+        jmxReview: { enabled: false },
+        configReview: { enabled: false },
+        flowDraft: { enabled: false }
       }
     });
     const cfg0 = await handlers['ai:config']();
     check('总闸 canCall=true（不是没配好，是能力被关）', cfg0.canCall === true, cfg0.canCall);
-    check('perCapability 7 条都在且全是关的',
+    check('perCapability 9 条都在且全是关的',
       aiCfg.CAPABILITY_KEYS.every((k) => cfg0.perCapability[k] && cfg0.perCapability[k].enabled === false),
       cfg0.perCapability);
     check('perCapability 里每条都带 canCall=false',
@@ -88,7 +90,9 @@ async function main() {
       ['ai:clusterNotes', { clusters: [{ key: 'k', title: 't', samples: ['s'] }] }],
       ['ai:reviewIntent', { code: 'const a = 1;', steps: [{ action: 'goto', description: '打开' }] }],
       ['ai:explainOutput', { output: 'Error: boom', runFile: 'x.js' }],
-      ['ai:reviewJmx', { xml: '<jmeterTestPlan/>', fileName: 'a.jmx' }]
+      ['ai:reviewJmx', { xml: '<jmeterTestPlan/>', fileName: 'a.jmx' }],
+      ['ai:reviewConfig', { yaml: 'baseUrl: https://x' }],
+      ['ai:draftFlow', { description: '打开登录页并点登录', kind: 'ui' }]
     ];
     for (const [channel, payload] of probes) {
       const r = await handlers[channel](null, payload);
@@ -177,7 +181,7 @@ async function main() {
       /perCapability/.test(ped) && /locators/.test(ped) && /enabled !== false/.test(ped));
 
     const card = read('src/components/AiAccessCard.tsx');
-    check('设置卡片渲染 7 条能力开关（CAPABILITIES.map）', /CAPABILITIES\.map/.test(card));
+  check('设置卡片渲染全部能力开关（CAPABILITIES.map）', /CAPABILITIES\.map/.test(card));
     check('设置卡片有每条能力的超时输入（1~60 秒）', /InputNumber/.test(card) && /min=\{1\}/.test(card) && /max=\{60\}/.test(card));
     check('设置卡片保存能力时发 capabilities patch', /capabilities/.test(card));
   }
