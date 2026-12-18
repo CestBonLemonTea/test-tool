@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button, Input } from 'antd';
+import { Button, Input, Segmented } from 'antd';
 import api from '../../api';
 import { toast } from '../../msg';
 import { canCall, capabilityInfo, describeState } from '../../../shared/aiConfig';
@@ -23,7 +23,8 @@ import {
  *   1. 没配好就整个不渲染（unknown 不画灰按钮；判过不可用给 AiUnavailableHint 说明原因）；
  *   2. 挂载时、以及设置页保存 AI 配置后都重判一次能力开关，关掉就立刻换成提示条；
  *   3. 草拟本身不写库；v1.7.0 起 UI 草稿可以「按草稿新建流程」—— 必须用户点按钮、再在页内
- *      确认条点「确认新建」才会写一条 flows 记录，不自动保存；接口草稿仍只给复制；
+ *      确认条点「确认新建」才会写一条 flows 记录，不自动保存；v1.9.0 起面板里可以切
+ *      「UI 流程 / 接口流程」，接口草稿（至少要有一条带请求地址的调用）也走同一条确认新建；
  *   4. 不弹对话框、不跳页：结果原地展开，按钮进 loading，另有 busy 标记防连点；
  *   5. 错误分层说人话，主进程给的 message 原文照显，脱敏摘要与降级提醒不吞。
  *
@@ -62,7 +63,8 @@ function hintToastOf(reason: AiUnavailableReason): string {
 }
 
 export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
-  const kind: FlowDraftKind = props.kind === 'api' ? 'api' : 'ui';
+  // v1.9.0：面板里能切草拟哪种流程（列表页传 kind="ui"，接口流程也能在这里切换草拟）
+  const [kind, setKind] = useState<FlowDraftKind>(props.kind === 'api' ? 'api' : 'ui');
   const pageName = String(props.pageName === undefined || props.pageName === null ? '' : props.pageName);
   const capLabel = String((capabilityInfo(CAP_KEY) || ({} as any)).label || '流程模板草稿');
 
@@ -85,6 +87,11 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
     const off = subscribeAiConfigChanged(() => setCfgVer(aiConfigVersion()));
     return off;
   }, []);
+
+  // 外部传进来的 kind 变了（比如从接口积木页切到别处再回来）也跟着切
+  useEffect(() => {
+    setKind(props.kind === 'api' ? 'api' : 'ui');
+  }, [props.kind]);
 
   useEffect(() => {
     let alive = true;
@@ -239,9 +246,25 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
       </div>
 
       <div className="ai-review-body">
+        <div style={{ marginBottom: 8 }}>
+          <Segmented
+            size="small"
+            aria-label="流程类型"
+            value={kind}
+            onChange={(v) => setKind(v === 'api' ? 'api' : 'ui')}
+            options={[
+              { label: 'UI 流程', value: 'ui' },
+              { label: '接口流程', value: 'api' }
+            ]}
+          />
+        </div>
         <Input.TextArea
           aria-label="流程描述"
-          placeholder="比如：打开登录页，输入账号密码，点登录，再断言进了首页"
+          placeholder={
+            kind === 'api'
+              ? '比如：POST /api/login 调登录接口，请求体带账号密码，再断言状态码 200'
+              : '比如：打开登录页，输入账号密码，点登录，再断言进了首页'
+          }
           value={description}
           onChange={(e) => setDescription(e.target.value)}
           autoSize={{ minRows: 2, maxRows: 5 }}
@@ -279,7 +302,9 @@ export default function AiFlowDraftPanel(props: AiFlowDraftPanelProps) {
                 </div>
                 <div className="ai-review-fix">流程名：{draft.name || '（模型没起名）'}</div>
                 <div className="ai-review-fix">类型：{draft.kind === 'api' ? '接口流程（api）' : 'UI 流程（ui）'}</div>
-                <div className="ai-review-fix">页面：{draft.pageName || '（未指定）'}</div>
+                {draft.kind === 'api' ? null : (
+                  <div className="ai-review-fix">页面：{draft.pageName || '（未指定）'}</div>
+                )}
                 <div className="ai-review-fix">备注：{draft.note || '（无）'}</div>
 
                 {draft.steps.length ? (

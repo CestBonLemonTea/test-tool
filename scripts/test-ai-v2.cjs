@@ -138,6 +138,11 @@ async function configureCallable(extra) {
     check('流程草稿：user 带描述 / 页面名 / 动作清单', /登录页/.test(f[1].content) && /点登录/.test(f[1].content) && /goto/.test(f[1].content) && /click/.test(f[1].content));
     const fApi = prompts.buildFlowDraftMessages({ description: '调登录接口', kind: 'api', actions: apiActions.API_ACTIONS });
     check('流程草稿：api 套用了 apiActions 清单', /assert-status/.test(fApi[1].content) && !/actionId/.test(fApi[0].content) === false);
+    check('v1.9.0 流程草稿：api 的 system 追加接口快照规则（apiName/method/path/headers/body 直接写在 call 的 params）',
+      /apiName/.test(fApi[0].content) && /method/.test(fApi[0].content) && /path/.test(fApi[0].content) && /headers/.test(fApi[0].content) && /body/.test(fApi[0].content)
+      && /params/.test(fApi[0].content) && /不要另起/.test(fApi[0].content), fApi[0].content.slice(-400));
+    check('v1.9.0 流程草稿：ui 的 system 不追加接口快照规则（老提示词一字不动）',
+      !/apiName/.test(f[0].content) && !/method/.test(f[0].content) && f[0].content !== fApi[0].content, f[0].content.slice(-200));
     check('流程草稿：null 无参不抛并给占位', typeof prompts.buildFlowDraftMessages(null)[1].content === 'string');
     const fBig = prompts.buildFlowDraftMessages({ description: 'z'.repeat(5000), kind: 'ui', actions: uiActions.UI_ACTIONS });
     check('流程草稿：超长描述被截断（2000 上限）', fBig[1].content.length < 5000 + 4000, fBig[1].content.length);
@@ -191,6 +196,40 @@ async function configureCallable(extra) {
       { kind: 'api', actions: apiActions.API_ACTIONS }
     );
     check('流程草稿：api 清单里的 call 能通过', dApi.jsonOk === true && dApi.draft.steps.length === 1 && dApi.draft.steps[0].actionId === 'call', dApi);
+
+    const snapBody = '{\n  "username": "demo",\n  "payload": "a  b"\n}';
+    const dSnap = prompts.parseFlowDraftReply(
+      JSON.stringify({
+        name: '调登录', pageName: '', note: '示例',
+        steps: [{
+          actionId: 'call',
+          params: {
+            apiId: '占位', as: 'resp', apiName: ' 登录接口 ', method: 'post', path: ' /api/login ',
+            headers: 'Content-Type: application/json\r\n\r\nX-Trace: 1', body: snapBody + '\r\n',
+            extraKey: 'drop', apiRecord: { method: 'DELETE' }
+          }
+        }]
+      }),
+      { kind: 'api', actions: apiActions.API_ACTIONS }
+    );
+    const dSnapOk = dSnap.jsonOk === true && dSnap.draft && dSnap.draft.steps && dSnap.draft.steps[0];
+    check('v1.9.0 解析：api 草稿 call 的快照字段保留在 params 里（apiName/method/path/headers/body）',
+      dSnapOk && dSnap.draft.steps[0].params.apiName === '登录接口' && dSnap.draft.steps[0].params.path === '/api/login'
+      && dSnap.draft.steps[0].params.method === 'POST' && typeof dSnap.draft.steps[0].params.headers === 'string' && typeof dSnap.draft.steps[0].params.body === 'string', dSnapOk && dSnap.draft.steps[0].params);
+    check('v1.9.0 解析：headers / body 保留多行（换行不被压成空格，换行符统一成 LF）',
+      dSnapOk && dSnap.draft.steps[0].params.headers === 'Content-Type: application/json\n\nX-Trace: 1' && dSnap.draft.steps[0].params.body === snapBody, dSnapOk && JSON.stringify(dSnap.draft.steps[0].params));
+    check('v1.9.0 解析：快照清单外的键与对象值仍丢掉（未知键不进 params）',
+      dSnapOk && !('extraKey' in dSnap.draft.steps[0].params) && !('apiRecord' in dSnap.draft.steps[0].params), dSnapOk && Object.keys(dSnap.draft.steps[0].params));
+    const dSnapBig = prompts.parseFlowDraftReply(
+      JSON.stringify({ name: 'x', steps: [{ actionId: 'call', params: { path: '/a', method: 'GET', body: 'x'.repeat(9000), headers: 'y'.repeat(9000) } }] }),
+      { kind: 'api', actions: apiActions.API_ACTIONS }
+    );
+    check('v1.9.0 解析：headers / body 超长按 4000 截断', dSnapBig.jsonOk === true && dSnapBig.draft.steps[0].params.body.length === 4000 && dSnapBig.draft.steps[0].params.headers.length === 4000, dSnapBig.draft && dSnapBig.draft.steps[0].params && dSnapBig.draft.steps[0].params.body.length);
+    const dUiNoSnap = prompts.parseFlowDraftReply(
+      JSON.stringify({ name: 'x', steps: [{ actionId: 'goto', params: { url: '/a', method: 'DELETE' } }] }),
+      { kind: 'ui', actions: uiActions.UI_ACTIONS }
+    );
+    check('v1.9.0 解析：ui 动作（goto）不吃快照字段（method 不在 goto 表单里 → 丢）', dUiNoSnap.jsonOk === true && dUiNoSnap.draft.steps.length === 1 && !('method' in dUiNoSnap.draft.steps[0].params), dUiNoSnap.draft && dUiNoSnap.draft.steps[0].params);
 
     const bad = prompts.parseFlowDraftReply('这里没有 JSON，只有一段话', { kind: 'ui', actions: uiActions.UI_ACTIONS });
     check('流程草稿：不是 JSON → jsonOk:false draft:null 不抛', bad.jsonOk === false && bad.draft === null, bad);

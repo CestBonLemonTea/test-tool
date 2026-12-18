@@ -4,6 +4,16 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.9.0 的行为变化（接口流程草稿补快照并接上新建；流程模板页按钮换位）**：
+
+- 流程模板列表页页头按钮换位：`新增 → AI 草拟流程 → 更多`（草拟按钮与更多互换），其它集合页不变
+- 「AI 草拟流程」面板顶部加 `Segmented` 可切 `UI 流程 / 接口流程`，切换清掉旧草稿；描述框 placeholder 按类型换
+- 接口流程（`kind:'api'`）提示词追加额外规则：`call` 的 `params` 除 `apiId / as` 外带接口快照 `apiName / method / path / headers / body`（不另起嵌套）；`ui` 提示词一字未动
+- `shared/apiActions.js` 的 `call` 增加 `snapshot: ['apiName','method','path','headers','body']`（不是表单参数，不登记进 `params`）；`shared/aiPrompts.js` 的 `parseFlowDraftReply()` 按这份清单白名单取快照：`headers / body` 保留多行（上限 4000 字），`method` 转大写，清单外与对象值丢掉
+- `flowDraftText.ts` 的 `buildFlowRecordFromDraft()` 支持接口草稿：产出 `{name, kind:'api', baseUrl:'', testName:'', steps, note}`（与 `apiBrickHelpers.apiFlowRecordData()` 同形）；`method` 认不出回落 `GET`、`headers` 数组也能拼回多行；没带 `path` 的 `call` 不写进记录，一条带地址的 `call` 都没有 → `no-api-snapshot`（不再有 `not-ui`）
+- 接口草稿走同一条「按草稿新建流程… → 页内确认条 → 确认新建 → api.saveRecord flows」；后端零改动 `ai:draftFlow` 仍只读；草拟完成提示补「或用下方按钮按草稿新建流程」
+- 测试：`scripts/test-ai-flow-draft-ui.cjs` 110 → 127 项；`scripts/test-ai-v2.cjs` 60 → 67 项；全量 unit 128 套件 / 11479 项（11474 通过 + 5 跳过）
+
 **v1.8.0 的行为变化（流程模板原地更新：改一步保存不再多出一条）**：
 
 - 代码生成页（积木视图 & 接口视图）：通过「载入流程」打开过的流程，点「保存为流程」时弹窗进入「更新保存」模式——预填原流程名 / 备注，写明「会覆盖已有流程「X」」，保存后更新原记录（保留原标签、收藏），提示「已更新流程「X」」；弹窗左下角「另存为新流程」才切回新建

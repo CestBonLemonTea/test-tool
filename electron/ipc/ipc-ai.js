@@ -2078,7 +2078,7 @@ function register(deps) {
       code: 'ok',
       message:
         '草拟完了（' + res.ms + 'ms' + (cfg.model ? '，' + cfg.model : '') + '）：' +
-        (draft.steps.length ? draft.steps.length + ' 步，只是草稿，不会自动保存，逐条核对后再复制' : '没拆出可用的步骤（模型可能没看懂描述，换个说法再试）'),
+        (draft.steps.length ? draft.steps.length + ' 步，只是草稿，不会自动保存，逐条核对后再复制，或用下方按钮按草稿新建流程' : '没拆出可用的步骤（模型可能没看懂描述，换个说法再试）'),
       draft,
       meta: { model: cfg.model || '', ms: res.ms, hits: hitsLine(hits), warnings }
     });

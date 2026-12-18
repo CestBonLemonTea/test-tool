@@ -1462,6 +1462,8 @@ const FLOW_DRAFT_PAGE_MAX_CHARS = 100;
 const FLOW_DRAFT_NOTE_MAX_CHARS = 500;
 const FLOW_DRAFT_PARAM_MAX_CHARS = 300;
 const FLOW_DRAFT_PARAM_MAX_COUNT = 20;
+/** 接口快照里的 headers / body 是整段文本（多行请求头、JSON 请求体），比普通参数放宽 */
+const FLOW_DRAFT_SNAPSHOT_TEXT_MAX_CHARS = 4000;
 
 const FLOW_DRAFT_SYSTEM_PROMPT = [
   '你是一名自动化测试工程师的助手。用户会用自然语言描述一条想做成的测试流程，你要把它草拟成「流程模板」草稿。',
@@ -1480,6 +1482,23 @@ const FLOW_DRAFT_SYSTEM_PROMPT = [
   '完全没有可成步骤的需求，就 steps 给 []。',
   '',
   '语言：中文。语气：同事之间说话，短句。'
+].join('\n');
+
+/**
+ * 接口流程（kind=api）在系统提示词后面追加的一段（v1.9.0）。
+ *
+ * 为什么单独一段而不是改写上面的通用规则：UI 流程草稿的提示词一个字都不该动
+ * （老模型对那份提示词已经调顺了）；只有接口流程的 call 一步需要模型多给接口快照。
+ */
+const FLOW_DRAFT_API_SNAPSHOT_PROMPT = [
+  '',
+  '接口流程（api）额外规则 —— 只对 call（调用接口）这一步生效：',
+  '1. call 的 params 除 apiId、as 之外，还要带接口快照，字段固定这几个：apiName、method、path、headers、body。',
+  '2. method 写大写 HTTP 方法（GET / POST / PUT / DELETE / PATCH / HEAD / OPTIONS）；path 写请求路径，以 / 开头，或完整地址 https://…。',
+  '3. headers 写成多行文本，每行一条 "Key: Value"；没有就空串。body 写请求体原文（JSON 直接写 JSON 文本），没有就空串。',
+  '4. apiName 写接口的中文名；apiId 不知道真实 id 就写空串或占位描述，不要编造。',
+  '5. 不知道的真实地址 / 账号写占位路径（如 /api/login）或空串，绝不许编造真实凭据。',
+  '6. 快照字段直接写在 call 的 params 里，不要另起 snapshot 之类的嵌套对象。'
 ].join('\n');
 
 /** 把动作库排成清单行：`- id | 名称 | key(类型,必填/可选,说明)` */
@@ -1523,7 +1542,7 @@ function buildFlowDraftMessages(input) {
   lines.push(clip(textOf(src.description) || '（空）', FLOW_DRAFT_DESC_MAX_CHARS));
 
   return [
-    { role: 'system', content: FLOW_DRAFT_SYSTEM_PROMPT },
+    { role: 'system', content: FLOW_DRAFT_SYSTEM_PROMPT + (kind === 'api' ? '\n' + FLOW_DRAFT_API_SNAPSHOT_PROMPT : '') },
     { role: 'user', content: lines.join('\n') }
   ];
 }
@@ -1550,6 +1569,12 @@ function parseFlowDraftReply(text, opts) {
     if (v === undefined || v === null) return '';
     if (typeof v === 'object') return '';
     return String(v).replace(/\s+/g, ' ').trim().slice(0, max);
+  };
+  /** 多行文本（接口快照的 headers / body）：保留换行，只统一换行符、去首尾空白、截断 */
+  const cleanMultiline = (v, max) => {
+    if (v === undefined || v === null) return '';
+    if (typeof v === 'object') return '';
+    return String(v).replace(/\r\n?/g, '\n').trim().slice(0, max);
   };
   try {
     if (typeof text !== 'string' || !text.trim()) {
@@ -1607,6 +1632,28 @@ function parseFlowDraftReply(text, opts) {
         const v = clean(rawParams[p.key], FLOW_DRAFT_PARAM_MAX_CHARS);
         if (!v) continue;
         params[String(p.key)] = v;
+        count += 1;
+      }
+      /*
+       * v1.9.0：接口快照字段（call 的 apiName / method / path / headers / body）。
+       * 它们和表单参数一样直接挂在 params 里，但不在 def.params 的定义中，
+       * 所以按 def.snapshot 这份清单再白名单取一遍 —— 不在清单里的仍一律丢。
+       *
+       * headers / body 不能走上面的 clean：clean 会把换行压成空格，
+       * 多行请求头 `A: 1\nB: 2` 就并成了一条；JSON 请求体里字符串值的多个空格也会被改掉。
+       * 这两项只规整换行符、去首尾空白、按放宽的上限截断。
+       */
+      const snapKeys = Array.isArray(def.snapshot) ? def.snapshot : [];
+      for (const key of snapKeys) {
+        if (!key || count >= FLOW_DRAFT_PARAM_MAX_COUNT) continue;
+        if (!Object.prototype.hasOwnProperty.call(rawParams, key)) continue;
+        const wide = key === 'headers' || key === 'body';
+        let v = wide
+          ? cleanMultiline(rawParams[key], FLOW_DRAFT_SNAPSHOT_TEXT_MAX_CHARS)
+          : clean(rawParams[key], FLOW_DRAFT_PARAM_MAX_CHARS);
+        if (!v) continue;
+        if (key === 'method') v = v.toUpperCase();
+        params[String(key)] = v;
         count += 1;
       }
       out.steps.push({ actionId: String(def.id), action: String(def.name || def.id), params });

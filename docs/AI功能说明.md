@@ -686,12 +686,12 @@ v1.6.0 把「配置」「流程模板」「压测脚本页」三处空白补上�
 | 能力 / 通道 | 页面入口 | 发出去的内容 | 回来的东西 |
 |---|---|---|---|
 | `configReview` / `ai:reviewConfig` | 测试配置页「AI 检查配置」 | config.yaml + 可选 testng.xml（`{yaml, testng, fileName}`） | 问题清单：`part`（`yaml` / `testng`）+ 行号 + 问题 + 怎么改，最多 5 条 |
-| `flowDraft` / `ai:draftFlow` | 流程模板列表页「AI 草拟流程」 | 一句描述 + 类型（`ui` / `api`）+ 页面名（`{description, kind, pageName}`） | 草稿：名称、页面名、备注、步骤列表（每步 `{actionId, action, params}`，最多 30 步） |
+| `flowDraft` / `ai:draftFlow` | 流程模板列表页「AI 草拟流程」 | 一句描述 + 类型（`ui` / `api`，面板里可切）+ 页面名（`{description, kind, pageName}`） | 草稿：名称、页面名、备注、步骤列表（每步 `{actionId, action, params}`，最多 30 步；接口流程的 `call` 多带接口快照 `apiName / method / path / headers / body`） |
 | `jmxReview`（复用） | 压测脚本页 → 脚本详情抽屉「AI 审查 JMX」 | JMX XML + 文件名 | 同脚本生成页的问题清单 |
 
 - 两条新通道照旧走「三道闸门 → 强制脱敏 → 发请求 → 审计只记元信息」；新错误码 `no-config` / `no-description`，另有 `parse-failed`、`capability-off`
 - **配置检查**：先过 `shared/shareForModel.js`，另补 XML 敏感标签、裸域名（含后面跟 `-` 的文件名场景）、带 `@` 的短凭证串打码；结果上标出「已脱敏 N 处」
-- **流程草稿**：步骤动作 ID 只认白名单里已有的（模型编的会被丢掉并给 warning）；参数白名单按动作定义过滤、单值 300 字、单步最多 20 个参数；草拟本身**不自动保存**、只可复制（v1.7.0 起 UI 草稿可经确认后新建，见 §5.8）
+- **流程草稿**：步骤动作 ID 只认白名单里已有的（模型编的会被丢掉并给 warning）；参数白名单按动作定义过滤、单值 300 字、单步最多 20 个参数；接口快照 `headers / body` 保留多行、单值放宽到 4000 字，`method` 转大写；草拟本身**不自动保存**、只可复制（v1.7.0 起 UI 草稿可经确认后新建，v1.9.0 起接口草稿也能，见 §5.8 与 §5.11）
 - **压测脚本页**：`electron/jmx.js` 的 `readDetail()` 多回一份 `xml` 原文（文件上限 5MB），AI 侧截到 12000 字再脱敏；复用 `jmxReview` 开关
 - 能力开关从 7 条变 **9 条**（新增 `configReview` / `flowDraft`，见 §5.6 表）
 
@@ -706,8 +706,8 @@ v1.7.0 把「AI 草拟流程」的 UI 草稿接到写库上——只跨半步：
 | 入口 | 流程模板列表页 → 「AI 草拟流程」 → 草稿下方「按草稿新建流程…」 |
 | 二次确认 | 页内确认条（不弹 Modal）写明「将新建流程模板『name』（N 步）。写入后可在列表里查看、编辑或删除。」→ 点「确认新建」才写；可「取消」 |
 | 写什么 | 一条 `flows` 记录：`{name, kind:'ui', pageId:'', pageName, steps(JSON 字符串), pomMode:'none', pomClass:'', pomVar:'', note}` |
-| 支持范围 | 只支持 UI 流程草稿；接口流程草稿（`kind:'api'`）明确拒绝（`not-ui`），仍只可复制 |
-| 本地闸门 | `buildFlowRecordFromDraft()`：动作 ID 必须还在 `shared/uiActions` 清单里，参数只留动作定义里的 key，空值 / 对象脏值丢掉，超过 30 步截断；一步都不剩就不建 |
+| 支持范围 | v1.7.0 起支持 UI 流程草稿；v1.9.0 起接口流程草稿（`kind:'api'`）也走同一条确认新建，见 §5.11 |
+| 本地闸门 | `buildFlowRecordFromDraft()`：动作 ID 必须在对应清单里还在（ui 认 `shared/uiActions`、api 认 `shared/apiActions`），参数只留动作定义里的 key，空值 / 对象脏值丢掉，超过 30 步截断；一步都不剩就不建 |
 | 防重复 / 防连点 | 成功后提示「已新建流程模板『name』」，按钮不再出现（同一条草稿不能建两次）；新建中 `createBusy` 防连点，失败 toast 报原文并保留确认条可重试 |
 | 刷新 | 新建成功后调用 `onCreated` → 列表页 `loadAll()` + `onCounts()` |
 
@@ -742,6 +742,19 @@ v1.7.1 起，所有 AI 按钮的「模型回了但用不了」类报错按来源
 
 - 只改渲染进程的保存去向，`ai:draftFlow` 仍只读；流程草稿「按草稿新建」照旧走 5.8
 - 接口流程（「调用接口」积木）同样适用
+
+## 5.11 接口流程草稿补快照并接上新建（v1.9.0）
+
+两个用户批注一起落地：① 流程模板列表页的「AI 草拟流程」按钮挪到「更多」前面（新增 → AI 草拟流程 → 更多）；② 接口流程草稿也说清调的是哪个接口，并且能直接按草稿新建。
+
+| 项 | 口径 |
+|---|---|
+| 面板切类型 | 「AI 草拟流程」面板顶部多一个 `Segmented`：`UI 流程` / `接口流程`，切了自动清掉上一条旧草稿；描述框 placeholder 跟着换 |
+| 提示词 | `kind:'api'` 时 system 在通用规则后追加「接口流程额外规则」：`call` 的 `params` 除 `apiId / as` 外必须带 `apiName / method / path / headers / body`（直接挂在 `params` 里，不另起嵌套）；`ui` 的提示词一字没动 |
+| 解析器 | `shared/aiPrompts.js` 的 `parseFlowDraftReply()` 按 `shared/apiActions.js` 里 `call.snapshot` 白名单再取一遍快照字段：`headers / body` 只统一换行符、去首尾空白，保留多行（上限 4000 字）；`method` 转大写；清单外的键、对象值照旧丢掉；ui 动作不吃快照字段 |
+| 新建记录 | `buildFlowRecordFromDraft()` 产出 `{name, kind:'api', baseUrl:'', testName:'', steps(JSON), note}`，与 `apiBrickHelpers.apiFlowRecordData()` 同形；`call` 的参数只留动作定义 + 快照白名单，`method` 认不出回落 `GET`，`headers` 给数组（`[{k,v}]`）也能拼回多行文本；没带 `path` 的 `call` 不写进记录 |
+| 缺地址 | 接口草稿里一条带 `path` 的 `call` 都没有 → `no-api-snapshot`，按钮换成提示文字（不建空流程） |
+| 写库边界 | 后端零改动：`ai:draftFlow` 仍只读；写库仍是渲染进程唯一那处 `api.saveRecord({ collection:'flows', ... })`，只在确认条点「确认新建」后 |
 
 ## 6. 已知短板
 

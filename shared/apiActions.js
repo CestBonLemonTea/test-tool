@@ -51,7 +51,13 @@ const API_ACTIONS = [
     ],
     // 下面的模板在生成时会被「接口快照」展开（见 apiFlowGen.js）
     java: '/*调用 %apiName%*/',
-    python: '/*调用 %apiName%*/'
+    python: '/*调用 %apiName%*/',
+    /**
+     * v1.9.0：接口快照字段 —— 和 params 一起挂在步骤的 params 里，但不是表单参数，
+     * 所以不登记进 params（不然界面会多出几个输入框，单测也会按 %占位符% 去核对）。
+     * AI 草拟接口流程时，这几项就是 call 一步要模型给出的快照内容，解析器按这份清单白名单保留。
+     */
+    snapshot: ['apiName', 'method', 'path', 'headers', 'body']
   },
 
   /* ---------------- 提取 ---------------- */

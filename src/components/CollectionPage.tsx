@@ -2520,13 +2520,6 @@ export default function CollectionPage({
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
             新增
           </Button>
-          <Dropdown
-            trigger={['click']}
-            placement="bottomRight"
-            menu={{ items: headerMenuItems, onClick: runHeaderMenuClick }}
-          >
-            <Button icon={<MoreOutlined />} aria-label="更多操作" title="更多操作" />
-          </Dropdown>
           {conf.key === 'flows' ? (
             <Button
               onClick={() => setFlowDraftOpen((v) => !v)}
@@ -2536,6 +2529,13 @@ export default function CollectionPage({
               AI 草拟流程
             </Button>
           ) : null}
+          <Dropdown
+            trigger={['click']}
+            placement="bottomRight"
+            menu={{ items: headerMenuItems, onClick: runHeaderMenuClick }}
+          >
+            <Button icon={<MoreOutlined />} aria-label="更多操作" title="更多操作" />
+          </Dropdown>
         </>
       }
       status={

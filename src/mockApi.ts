@@ -2092,7 +2092,20 @@ const mockRunDirs: string[] = [];
       const kind = payload && payload.kind === 'api' ? 'api' : 'ui';
       const steps = kind === 'api'
         ? [
-            { actionId: 'call', action: '调用接口', params: { apiId: '（示例接口）', as: 'resp' } },
+            {
+              actionId: 'call',
+              action: '调用接口',
+              // v1.9.0：接口草稿把 method/path 等快照一并放进 call 的 params（不只是 apiId/as）
+              params: {
+                apiId: '（示例接口）',
+                as: 'resp',
+                apiName: '示例接口',
+                method: 'POST',
+                path: '/api/login',
+                headers: 'Content-Type: application/json',
+                body: '{"username":"demo","password":"demo"}'
+              }
+            },
             { actionId: 'assert-status', action: '断言状态码', params: { from: 'resp', code: '200' } }
           ]
         : [

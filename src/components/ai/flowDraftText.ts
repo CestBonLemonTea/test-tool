@@ -8,12 +8,15 @@
  *   1. 草稿只是给人看的草稿 —— 这里没有任何写库动作，只产出文字 / 一条待保存的记录数据；
  *   2. 失败也不吃掉 meta（脱敏摘要 / 降级提示照带），认不出的错误码也要说人话；
  *   3. 复制文本第一行必须写明「模型生成，以人判断为准」；
- *   4. v1.7.0 起「按草稿新建流程」走这里：只认 ui 草稿、只认动作清单里还在的动作，
- *      产出的是 flows 集合那条记录该长的样子，真正写库由面板在用户点「确认新建」后才做。
+ *   4. v1.7.0 起「按草稿新建流程」走这里：只认动作清单里还在的动作（ui 认 uiActions、
+ *      api 认 apiActions），产出的是 flows 集合那条记录该长的样子，真正写库由面板在用户点
+ *      「确认新建」后才做。v1.9.0 起接口流程（api）也走这里：必须至少有一条带 path 的 call，
+ *      快照字段按 call 的 snapshot 清单白名单保留，少了请求地址就不建。
  */
 
 import { errorTextOf as baseErrorTextOf } from './explainText';
 import { actionById } from '../../../shared/uiActions';
+import { actionById as apiActionById } from '../../../shared/apiActions';
 
 export type FlowDraftKind = 'ui' | 'api';
 
@@ -211,8 +214,11 @@ export function buildFlowDraftText(input: FlowDraftCopyInput): string {
 /** 一次最多建多少步（和模型那边的上限一致，超出的截掉） */
 export const FLOW_RECORD_MAX_STEPS = 30;
 
+/** 接口快照认得的 HTTP 方法（只认这些，其它一律当 GET；生成器按方法名直接展开） */
+const FLOW_HTTP_METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'];
+
 /** 和 src/components/ui-bricks/brickHelpers.ts 的 FlowRecordData 对齐 */
-export type FlowRecordDataFromDraft = {
+export type UiFlowRecordDataFromDraft = {
   name: string;
   kind: 'ui';
   pageId: string;
@@ -224,18 +230,72 @@ export type FlowRecordDataFromDraft = {
   note: string;
 };
 
+/** 和 src/components/api-bricks/apiBrickHelpers.ts 的 ApiFlowRecordData 对齐 */
+export type ApiFlowRecordDataFromDraft = {
+  name: string;
+  kind: 'api';
+  baseUrl: string;
+  testName: string;
+  steps: string;
+  note: string;
+};
+
+export type FlowRecordDataFromDraft = UiFlowRecordDataFromDraft | ApiFlowRecordDataFromDraft;
+
 export type FlowRecordBuildResult =
   | { ok: true; name: string; stepCount: number; data: FlowRecordDataFromDraft }
-  | { ok: false; code: 'not-ui' | 'no-steps' | 'no-known-steps'; message: string };
+  | { ok: false; code: 'no-steps' | 'no-known-steps' | 'no-api-snapshot'; message: string };
+
+/** 单行文本：去首尾空白、把连续空白压成一个空格；对象 / 数组这类脏值当空 */
+function singleLine(raw: any): string {
+  if (raw === undefined || raw === null || typeof raw === 'object') return '';
+  return String(raw).replace(/\s+/g, ' ').trim();
+}
+
+/** 多行文本（请求头 / 请求体）：保留换行，只统一换行符并去首尾空白 */
+function multiLine(raw: any): string {
+  if (raw === undefined || raw === null || typeof raw === 'object') return '';
+  return String(raw).replace(/\r\n?/g, '\n').trim();
+}
+
+/**
+ * 请求头统一成多行文本 `Key: Value`。
+ * 模型给字符串就逐行规整；给数组（接口快照的 [{k,v}] 形状）就拼回多行文本。
+ * 空行、没名字的行丢掉；没冒号的行按「只有名字」保留（和生成器 normalizeHeaders 一个口径）。
+ */
+function headerLines(raw: any): string {
+  if (Array.isArray(raw)) {
+    const out: string[] = [];
+    for (const h of raw) {
+      if (!h || typeof h !== 'object') continue;
+      const k = singleLine(h.k !== undefined ? h.k : h.name !== undefined ? h.name : h.key);
+      if (!k) continue;
+      const v = h.v !== undefined ? h.v : h.value !== undefined ? h.value : '';
+      out.push(k + ':' + (v === undefined || v === null || typeof v === 'object' ? '' : ' ' + singleLine(v)));
+    }
+    return out.join('\n');
+  }
+  if (typeof raw !== 'string') return '';
+  return raw
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .join('\n');
+}
 
 /**
  * 草稿 → 一条 flows 记录的 data。
  *
  * 写库前最后一道本地闸：
- *   · 只认 ui 草稿（接口流程的数据形状不一样，这里不硬拼，明确拒绝）；
- *   · 动作 ID 必须在 shared/uiActions 里还存在（模型编的、老版本删掉的一律丢）；
- *   · 参数只留动作定义里有的 key，boolean 类型归一成真布尔，其余转成去空白的字符串，
- *     空串不要；对象 / 数组这类脏值直接丢（服务端解析过一遍，这里再兜一层）；
+ *   · ui 草稿只认 shared/uiActions 里还在的动作；api 草稿只认 shared/apiActions 里还在的动作；
+ *   · 参数只留动作定义里有的 key（api 的 call 再加 snapshot 清单里的接口快照字段 ——
+ *     apiName / method / path / headers / body），清单外的一律丢；
+ *   · ui 参数里 boolean 类型归一成真布尔，其余转成去空白的字符串，空串不要；
+ *     api 的 method 转大写（认不出的方法回落 GET），headers / body 保留多行文本，
+ *     空值不要；对象 / 数组这类脏值直接丢（服务端解析过一遍，这里再兜一层）；
+ *   · 接口流程里至少得有一条带 path（请求地址）的 call，一条都没有就拒绝 ——
+ *     没有地址的接口流程建出来也跑不了，不如说清楚缺什么；
  *   · 步骤上限 30 步；一步都不剩就失败，不建空壳流程。
  */
 export function buildFlowRecordFromDraft(draft: FlowDraft | null): FlowRecordBuildResult {
@@ -244,24 +304,22 @@ export function buildFlowRecordFromDraft(draft: FlowDraft | null): FlowRecordBui
   }
   const d = normalizeDraft(draft, 'ui');
   if (!d) return { ok: false, code: 'no-steps', message: '还没有可用草稿，先让模型草拟一次。' };
-  if (d.kind !== 'ui') {
-    return {
-      ok: false,
-      code: 'not-ui',
-      message: '接口流程草稿暂时不支持「按草稿新建」，请复制草稿后到接口积木里手动新建。'
-    };
-  }
+  const apiMode = d.kind === 'api';
+  const lookup: (id: string) => any = apiMode ? apiActionById : actionById;
   const out: Array<{ actionId: string; params: Record<string, any> }> = [];
+  let apiCallOk = false;
   for (const s of d.steps) {
     if (out.length >= FLOW_RECORD_MAX_STEPS) break;
-    const def: any = s && s.actionId ? actionById(s.actionId) : null;
+    const def: any = s && s.actionId ? lookup(s.actionId) : null;
     if (!def || !def.id) continue;
+    const rawParams = s.params && typeof s.params === 'object' ? s.params : {};
     const params: Record<string, any> = {};
+    const snapKeys: string[] = Array.isArray(def.snapshot) ? def.snapshot.map(String) : [];
     const defs: any[] = Array.isArray(def.params) ? def.params : [];
     for (const p of defs) {
       if (!p || !p.key) continue;
-      if (!s.params || !Object.prototype.hasOwnProperty.call(s.params, p.key)) continue;
-      const raw = s.params[p.key];
+      if (!Object.prototype.hasOwnProperty.call(rawParams, p.key)) continue;
+      const raw = rawParams[p.key];
       if (raw === undefined || raw === null || typeof raw === 'object') continue;
       if (p.type === 'boolean') {
         const b = typeof raw === 'boolean' ? raw : ['true', '1', 'yes', 'on'].indexOf(String(raw).trim().toLowerCase()) >= 0;
@@ -272,6 +330,30 @@ export function buildFlowRecordFromDraft(draft: FlowDraft | null): FlowRecordBui
         params[String(p.key)] = v;
       }
     }
+    for (const key of snapKeys) {
+      if (!Object.prototype.hasOwnProperty.call(rawParams, key)) continue;
+      const raw = rawParams[key];
+      let v = '';
+      if (key === 'method') {
+        const m = singleLine(raw).toUpperCase();
+        v = FLOW_HTTP_METHODS.indexOf(m) >= 0 ? m : 'GET';
+      } else if (key === 'headers') {
+        v = headerLines(raw);
+      } else if (key === 'body') {
+        v = multiLine(raw);
+      } else {
+        v = singleLine(raw);
+      }
+      if (!v) continue;
+      params[key] = v;
+    }
+    if (apiMode && String(def.id) === 'call') {
+      const hasPath = !!params.path;
+      // 调用接口没给地址 → 这一步没用了，不写进记录（headless 的 call 只会生成一条缺地址的告警）
+      if (!hasPath) continue;
+      if (!params.method) params.method = 'GET';
+      apiCallOk = true;
+    }
     out.push({ actionId: String(def.id), params });
   }
   if (!out.length) {
@@ -281,8 +363,26 @@ export function buildFlowRecordFromDraft(draft: FlowDraft | null): FlowRecordBui
       message: '草稿里没有动作清单里还存在的步骤，建不了流程；换个说法再让模型草拟一次。'
     };
   }
+  if (apiMode && !apiCallOk) {
+    return {
+      ok: false,
+      code: 'no-api-snapshot',
+      message: '草稿里没有带请求地址（path）的接口调用步骤，建不了接口流程；让模型补上 method / path 再草拟一次，或复制草稿后到接口积木里手动新建。'
+    };
+  }
   const name = d.name.trim() || 'AI 草稿流程';
-  const data: FlowRecordDataFromDraft = {
+  if (apiMode) {
+    const data: ApiFlowRecordDataFromDraft = {
+      name,
+      kind: 'api',
+      baseUrl: '',
+      testName: '',
+      steps: JSON.stringify(out),
+      note: d.note.trim()
+    };
+    return { ok: true, name, stepCount: out.length, data };
+  }
+  const data: UiFlowRecordDataFromDraft = {
     name,
     kind: 'ui',
     pageId: '',

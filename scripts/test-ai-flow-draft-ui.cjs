@@ -5,13 +5,15 @@
  * 守四块：
  *   1. flowDraftText.ts 的纯逻辑 —— 错误码分层文案、草稿整形不吃 meta、
  *      复制文本第一行写明「模型生成，以人判断为准」、actionId 与 params 都是 JSON 字符串；
- *      v1.7.0 起还有 buildFlowRecordFromDraft：草稿 → flows 记录数据（只认 ui、只认清单里的动作、参数白名单）；
+ *      v1.7.0 起还有 buildFlowRecordFromDraft：草稿 → flows 记录数据（只认清单里的动作、参数白名单）；
+ *      v1.9.0 起接口流程（api）也走它：call 的接口快照（apiName/method/path/headers/body）按白名单保留，
+ *      方法大写、headers/body 保留多行文本，至少一条带 path 的 call 才建；
  *   2. AiFlowDraftPanel.tsx 的边界 —— 不 fetch、不 import shared/aiPrompts、不弹 Modal、
  *      只用 useState/useRef/useEffect、复制按钮纯文字、调 aiDraftFlow 且 capKey=flowDraft；
  *      v1.7.0 起唯一写库点是一条 flows 记录，且必须先过页内确认条（不自动保存）；
  *   3. 能力开关 shared/aiConfig 里 flowDraft 真的登记了，关掉时 canCall 为假；
  *   4. CollectionPage（实际列表页在 src/components，不在 src/pages）真的 import 并渲染了面板，
- *      有「AI 草拟流程」入口，且原有「新增」→「更多」按钮顺序没被动过。
+ *      有「AI 草拟流程」入口，按钮顺序是「新增」→「AI 草拟流程」→「更多」（v1.9.0 换位）。
  *
  * 风格同 test-ai-review-ui.cjs：纯静态源码断言 + esbuild 转换后的纯逻辑测试；不依赖 jsdom。
  *
@@ -50,6 +52,7 @@ function loadFlowDraftText() {
   const req = (id) => {
     if (id === './explainText') return explainMod.exports;
     if (id === '../../../shared/uiActions') return require(path.join(ROOT, 'shared', 'uiActions.js'));
+    if (id === '../../../shared/apiActions') return require(path.join(ROOT, 'shared', 'apiActions.js'));
     return require(id);
   };
   new Function('require', 'module', 'exports', out.code)(req, mod, mod.exports);
@@ -207,8 +210,78 @@ const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, build
         && Object.keys(arr[0]).join(',') === 'actionId,params';
     })(), ok.ok && ok.data.steps);
 
-  const apiDraft = buildFlowRecordFromDraft({ name: '接口流程', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'goto', params: { url: '/a' } }] });
-  check('api 草稿明确拒绝（not-ui），不硬拼接口流程记录', apiDraft.ok === false && apiDraft.code === 'not-ui' && /接口流程/.test(apiDraft.message), apiDraft);
+  /* ---- v1.9.0：接口流程（api）也能按草稿新建 ---- */
+  const apiDraft = buildFlowRecordFromDraft({
+    name: ' 调登录接口 ',
+    kind: 'api',
+    pageName: '',
+    note: ' 先登录 ',
+    steps: [
+      { actionId: 'goto', params: { url: '/a' } },
+      {
+        actionId: 'call',
+        params: {
+          apiId: '（示例接口）', as: ' resp ', apiName: ' 登录接口 ', method: 'post',
+          path: ' /api/login ', headers: 'Content-Type: application/json\r\n\r\nX-Trace:   abc ', body: '{\r\n  "username": "demo"\r\n}',
+          apiRecord: { method: 'DELETE' }, snapshot: { path: '/evil' }, unknownKey: 'x', extra: 'y'
+        }
+      },
+      { actionId: 'made-up-action', params: {} }
+    ]
+  });
+  check('api 草稿产出 ok:true（ui 的 goto 丢掉，只留 apiActions 里的 call）', apiDraft.ok === true && apiDraft.stepCount === 1 && apiDraft.name === '调登录接口', apiDraft);
+  check('api 记录形状：kind:api / baseUrl 空 / testName 空 / note 去空白', apiDraft.ok === true && apiDraft.data.kind === 'api' && apiDraft.data.baseUrl === '' && apiDraft.data.testName === '' && apiDraft.data.note === '先登录' && apiDraft.data.name === '调登录接口'
+    && Object.keys(apiDraft.data).sort().join(',') === 'baseUrl,kind,name,note,steps,testName', apiDraft.ok && apiDraft.data);
+  check('api 记录 steps 是 JSON 字符串，只含 actionId 与 params', apiDraft.ok === true && typeof apiDraft.data.steps === 'string' && (() => {
+    const arr = JSON.parse(apiDraft.data.steps);
+    return Array.isArray(arr) && arr.length === 1 && Object.keys(arr[0]).join(',') === 'actionId,params' && arr[0].actionId === 'call';
+  })(), apiDraft.ok && apiDraft.data.steps);
+  check('call 快照字段保留：apiName 去空白 / as 去空白 / method 转大写 / path 去空白', apiDraft.ok === true && (() => {
+    const p = JSON.parse(apiDraft.data.steps)[0].params;
+    return p.apiId === '（示例接口）' && p.as === 'resp' && p.apiName === '登录接口' && p.method === 'POST' && p.path === '/api/login';
+  })(), apiDraft.ok && JSON.parse(apiDraft.data.steps)[0].params);
+  check('headers 规整成多行文本（去空行、逐行去空白、CRLF 统一成 LF）', apiDraft.ok === true && JSON.parse(apiDraft.data.steps)[0].params.headers === 'Content-Type: application/json\nX-Trace:   abc', apiDraft.ok && JSON.stringify(JSON.parse(apiDraft.data.steps)[0].params.headers));
+  check('body 保留多行原文（不压空格，只统一换行符、去首尾空白）', apiDraft.ok === true && JSON.parse(apiDraft.data.steps)[0].params.body === '{\n  "username": "demo"\n}', apiDraft.ok && JSON.stringify(JSON.parse(apiDraft.data.steps)[0].params.body));
+  check('快照白名单外 / 嵌套对象（apiRecord / snapshot / unknownKey / extra）一律丢掉', apiDraft.ok === true && (() => {
+    const p = JSON.parse(apiDraft.data.steps)[0].params;
+    return !('apiRecord' in p) && !('snapshot' in p) && !('unknownKey' in p) && !('extra' in p);
+  })(), apiDraft.ok && Object.keys(JSON.parse(apiDraft.data.steps)[0].params));
+
+  const apiDraftBadMethod = buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'call', params: { path: '/a', method: 'FETCH' } }] });
+  check('认不出的 method 回落 GET；没给 method 也补 GET', buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'call', params: { path: '/a', method: 'FETCH' } }] }).ok === true
+    && JSON.parse(apiDraftBadMethod.data.steps)[0].params.method === 'GET', apiDraftBadMethod.ok && apiDraftBadMethod.data.steps);
+  const apiNoMethod = buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'call', params: { path: '/a' } }] });
+  check('call 只给了 path 时 method 补 GET', apiNoMethod.ok === true && JSON.parse(apiNoMethod.data.steps)[0].params.method === 'GET', apiNoMethod.ok && apiNoMethod.data.steps);
+
+  const apiArrayHeaders = buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'call', params: { path: '/a', headers: [{ k: 'Accept', v: 'application/json' }, { name: 'X-A', value: '1' }, { k: '' }] } }] });
+  check('快照里 headers 给数组（[{k,v}]）时拼回多行文本', apiArrayHeaders.ok === true && JSON.parse(apiArrayHeaders.data.steps)[0].params.headers === 'Accept: application/json\nX-A: 1', apiArrayHeaders.ok && JSON.parse(apiArrayHeaders.data.steps)[0].params.headers);
+  const apiEmptySnap = buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'call', params: { path: '/a', headers: '   ', body: '  ', apiName: { bad: 1 }, apiId: { bad: 1 } } }] });
+  check('空 / 对象快照值丢掉，不写进记录', apiEmptySnap.ok === true && (() => { const p = JSON.parse(apiEmptySnap.data.steps)[0].params; return !('headers' in p) && !('body' in p) && !('apiName' in p) && !('apiId' in p) && p.path === '/a' && p.method === 'GET'; })(), apiEmptySnap.ok && JSON.parse(apiEmptySnap.data.steps)[0].params);
+
+  const apiNoPath = buildFlowRecordFromDraft({
+    name: 'x', kind: 'api', pageName: '', note: '',
+    steps: [{ actionId: 'call', params: { apiId: 'p1', as: 'resp', method: 'POST', apiId2: 'x' } }, { actionId: 'assert-status', params: { from: 'resp', code: '200' } }]
+  });
+  check('没带 path 的 call 不写进记录；剩下 assert-status 但没接口调用 → 拒绝（no-api-snapshot）并说清缺请求地址',
+    apiNoPath.ok === false && apiNoPath.code === 'no-api-snapshot' && /path|请求地址/.test(apiNoPath.message), apiNoPath);
+  const apiOnlyAssert = buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'assert-status', params: { from: 'resp', code: '200' } }] });
+  check('只有断言、没有 call 的 api 草稿也拒绝（no-api-snapshot）', apiOnlyAssert.ok === false && apiOnlyAssert.code === 'no-api-snapshot', apiOnlyAssert);
+  const apiBlankPath = buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'call', params: { path: '   ', method: 'GET' } }] });
+  check('path 只有空白当没给 → 拒绝（no-known-steps：call 被剔掉后一步不剩）', apiBlankPath.ok === false && apiBlankPath.code === 'no-known-steps', apiBlankPath);
+  const apiUnknownOnly = buildFlowRecordFromDraft({ name: 'x', kind: 'api', pageName: '', note: '', steps: [{ actionId: 'goto', params: { url: '/a' } }, { actionId: 'click', params: {} }] });
+  check('api 草稿里只有 ui 动作 → 全丢，拒绝（no-known-steps）', apiUnknownOnly.ok === false && apiUnknownOnly.code === 'no-known-steps', apiUnknownOnly);
+  const apiMulti = buildFlowRecordFromDraft({
+    name: '两步接口', kind: 'api', pageName: '', note: '',
+    steps: [
+      { actionId: 'call', params: { as: 'loginResp', method: 'post', path: '/api/login', body: '{"u":"a"}' } },
+      { actionId: 'extract-json', params: { from: 'loginResp', path: '$.data.token', as: 'token' } },
+      { actionId: 'assert-status', params: { from: 'loginResp', code: '200' } }
+    ]
+  });
+  check('api 多步：call + extract-json + assert-status 都能过（extract-json 的 path 照收）', apiMulti.ok === true && apiMulti.stepCount === 3 && (() => {
+    const arr = JSON.parse(apiMulti.data.steps);
+    return arr[1].actionId === 'extract-json' && arr[1].params.path === '$.data.token' && arr[2].params.code === '200';
+  })(), apiMulti.ok && apiMulti.data.steps);
   const noSteps = buildFlowRecordFromDraft({ name: 'x', kind: 'ui', pageName: '', note: '', steps: [] });
   check('空步骤草稿拒绝（no-known-steps），不建空壳流程', noSteps.ok === false && noSteps.code === 'no-known-steps', noSteps);
   const unknownOnly = buildFlowRecordFromDraft({ name: 'x', kind: 'ui', pageName: '', note: '', steps: [{ actionId: 'nope', params: {} }, { actionId: '', params: {} }] });
@@ -270,7 +343,11 @@ const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, build
   check('新建成功：setCreated(true) + toast 带流程名', /setCreated\(true\);/.test(panel) && /toast\('已新建流程模板「' \+ build\.name \+ '」'\);/.test(panel));
   check('新建失败：toast 报错并保留确认条（不 setCreated）', /catch \(e: any\) \{\s*toast\('新建流程失败：' \+ \(e && e\.message \? e\.message : String\(e\)\), 'error'\);/.test(panel));
   check('created 之后不再给「按草稿新建流程…」按钮，改为提示已新建', /created \? \(\s*<span style=\{\{ fontWeight: 600 \}\}>\s*已新建流程模板「\{draftBuild\.name\}」/.test(panel));
-  check('api 草稿 / 无可用步骤不给新建按钮，改为展示 build 的 message', /draftBuild && draftBuild\.ok \? \(/.test(panel) && /draftBuild \? draftBuild\.message : ''/.test(panel));
+  check('build 不 ok（例如接口草稿缺 path）时不给新建按钮，改为展示 build 的 message', /draftBuild && draftBuild\.ok \? \(/.test(panel) && /draftBuild \? draftBuild\.message : ''/.test(panel));
+  check('v1.9.0：面板里能切草拟类型（Segmented：UI 流程 / 接口流程），kind 是 state 不是只读 props', /const \[kind, setKind\] = useState<FlowDraftKind>\(props\.kind === 'api' \? 'api' : 'ui'\);/.test(panel)
+    && /<Segmented\b/.test(panel) && /onChange=\{\(v\) => setKind\(v === 'api' \? 'api' : 'ui'\)\}/.test(panel)
+    && /label: 'UI 流程', value: 'ui'/.test(panel) && /label: '接口流程', value: 'api'/.test(panel), (panel.match(/<Segmented[\s\S]{0,220}/) || [''])[0]);
+  check('接口草稿的确认新建文案不再写「接口流程只能复制」之类拒绝字眼', !/暂不支持|只能复制|手动新建/.test(panel) && !/接口流程草稿暂时不支持/.test(textMod));
   check('新草稿 / 换流程类型时重置 confirming 与 created', (panel.match(/setConfirming\(false\);\s*setCreated\(false\);/g) || []).length >= 2);
   check('props 有 onCreated 回调，成功后调用且刷新失败不影响结果', /onCreated\?: \(\) => void \| Promise<void>;/.test(panel) && /if \(props\.onCreated\) await props\.onCreated\(\);/.test(panel) && /\/\* 刷新失败不影响已写入的结果/.test(panel));
   check('没有用 Modal.confirm 之类的弹窗兜底', !/confirm\(/.test(panel.replace(/confirming|confirmCreate|confirming/g, '')) && !/Modal\./.test(panel));
@@ -334,10 +411,10 @@ const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, build
   const actionsBlock = actionsAt >= 0 && statusAt > actionsAt ? page.slice(actionsAt, statusAt) : '';
   const plusAt = actionsBlock.search(/type="primary" icon=\{<PlusOutlined \/>\} onClick=\{openCreate\}>\s*新增\s*<\/Button>/);
   const moreAt = actionsBlock.indexOf('icon={<MoreOutlined />} aria-label="更多操作" title="更多操作"');
-  const entryAt = actionsBlock.indexOf('AI 草拟流程', moreAt >= 0 ? moreAt : 0);
+  const entryAt = actionsBlock.indexOf('AI 草拟流程', plusAt >= 0 ? plusAt : 0);
   check('原有「新增」按钮文案与绑定原样还在', plusAt >= 0);
   check('原有「更多」按钮（Dropdown 里的 MoreOutlined）原样还在', moreAt >= 0 && /<Dropdown[\s\S]{0,250}menu=\{\{ items: headerMenuItems, onClick: runHeaderMenuClick \}\}/.test(actionsBlock));
-  check('按钮顺序保持：新增 → 更多 → AI 草拟流程（只加不改）', plusAt >= 0 && moreAt > plusAt && entryAt > moreAt, { plusAt, moreAt, entryAt });
+  check('v1.9.0 按钮换位：新增 → AI 草拟流程 → 更多（草拟按钮与更多互换）', plusAt >= 0 && entryAt > plusAt && moreAt > entryAt, { plusAt, entryAt, moreAt });
   check('工具行 / 原布局锚点未动（collection-tools 与 COLLECTION_TOOLS_H 还在且传给 Table）', /<div className="collection-tools">/.test(page) && /const COLLECTION_TOOLS_H = \d+;/.test(page) && /offsetHeader: COLLECTION_TOOLS_H/.test(page));
   check('CollectionPage 没有 import shared/aiPrompts，也没新直接调 aiDraftFlow（都收在面板里）', !/aiPrompts/.test(page) && !/aiDraftFlow/.test(page));
 }
