@@ -64,6 +64,7 @@ const {
   buildOutputExplainMessages,
   buildJmxReviewMessages,
   parseReviewIssuesReply,
+  parseJmxReviewReply,
   INTENT_CODE_MAX_CHARS,
   INTENT_STEPS_MAX_COUNT,
   INTENT_STEP_MAX_CHARS,
@@ -1843,7 +1844,7 @@ function register(deps) {
     const res = await postChat(cfg, apiKey, messages, started);
     if (!res.ok) return afterRequest(res.code, res.message, { ms: res.ms });
 
-    const reply = parseReviewIssuesReply(res.content, maxLine);
+    const reply = parseJmxReviewReply(res.content, maxLine);
     for (const w of reply.warnings) warnings.push(w);
 
     if (!reply.jsonOk) {

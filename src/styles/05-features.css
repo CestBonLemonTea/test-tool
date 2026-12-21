@@ -2378,6 +2378,62 @@
 .ai-review-warn-item {
   overflow-wrap: anywhere;
 }
+
+/* v1.11.0：JMX 审查的「应用所选」——勾选框、before→after、页内确认条。
+   方向沿用流程草稿的页内确认（不弹 Modal）；默认一条不勾，只应用勾中的。 */
+.ai-review-apply-check {
+  flex: 0 0 auto;
+  align-self: center;
+  margin-inline-end: 2px;
+}
+.ai-review-apply {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+.ai-review-apply-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  padding: var(--sp-2);
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+}
+.ai-review-apply-confirm {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2);
+  border: 1px solid var(--primary-line, var(--line-card));
+  border-radius: var(--radius-sm);
+  background: var(--primary-soft);
+}
+.ai-review-apply-confirm-title {
+  font-weight: 600;
+  color: var(--text-2);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
+.ai-review-apply-buttons {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  margin-top: 2px;
+}
+.ai-review-apply-diff {
+  color: var(--primary-text);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+  font-family: var(--mono, ui-monospace, Consolas, monospace);
+}
+.ai-review-apply-no {
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  overflow-wrap: anywhere;
+}
 .ai-flow-draft {
   display: flex;
   flex-direction: column;

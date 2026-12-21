@@ -1,10 +1,10 @@
 'use strict';
 /**
- * 压测脚本页（JmxPage）只读 AI 建议 —— v1.6.0
+ * 压测脚本页（JmxPage）AI 建议 —— v1.6.0（v1.11.0 起多传 editable / onApplyEdits，可勾选应用）
  *
  * 守三件事：
  *   1. electron/jmx.js 的 readDetail 把原文 xml 一起回给渲染进程（AI 通道自己截断 / 脱敏）；
- *   2. JmxPage 抽屉里挂了 AiReviewPanel variant="jmx"，传的是 info.xml 与 detail.file；
+ *   2. JmxPage 抽屉里挂了 AiReviewPanel variant="jmx"，传的是 info.xml、detail.file，以及可编辑快照与写回回调；
  *   3. 面板只在详情拿到原文后才出现（info && info.xml），不会拿空原文白点一次。
  *
  * 不守：真实渲染与点击（仓库没有 jsdom）。
@@ -58,7 +58,7 @@ const { generateJmx } = require(path.join(ROOT, 'shared', 'jmxgen.js'));
 
 /* ---- 2. 前端：JmxPage 挂载 ---- */
 const page = fs.readFileSync(path.join(ROOT, 'src', 'pages', 'JmxPage.tsx'), 'utf8');
-const panelIdx = page.indexOf('AiReviewPanel variant="jmx"');
+const panelIdx = page.indexOf('<AiReviewPanel');
 const drawerIdx = page.indexOf('<Drawer');
 const detailIdx = page.indexOf('className="jmx-detail"');
 const actionsIdx = page.indexOf('className="jmx-actions"');
@@ -66,7 +66,7 @@ const actionsIdx = page.indexOf('className="jmx-actions"');
   check('JmxPage 引入 AiReviewPanel', /import AiReviewPanel from '\.\.\/components\/ai\/AiReviewPanel';/.test(page));
   check('抽屉里渲染 AiReviewPanel variant="jmx"', panelIdx > 0);
   check('面板在 Drawer 内、在 .jmx-detail 与工具条之后', drawerIdx > 0 && drawerIdx < detailIdx && detailIdx < actionsIdx && actionsIdx < panelIdx, { drawerIdx, detailIdx, actionsIdx, panelIdx });
-  check('传的是详情里的 xml 原文', /<AiReviewPanel\s+variant="jmx"\s+xml=\{String\(info\.xml\)\}\s+fileName=\{detail\.file\}/.test(page));
+  check('传的是详情里的 xml 原文、文件名、可编辑快照与写回回调', /<AiReviewPanel\s+variant="jmx"\s+xml=\{String\(info\.xml\)\}\s+fileName=\{detail\.file\}\s+editable=\{info\.editable\}\s+onApplyEdits=\{applyAiEdits\}/.test(page));
   check('拿到了 xml 才挂（没拿到不白展示空输入）', /info && info\.xml \?/.test(page));
   check('面板挂了 .jmx-ai-review 容器', /className="jmx-ai-review"/.test(page));
   check('渲染处附近没有写库调用', !/AiReviewPanel[\s\S]{0,200}saveRecord/.test(page));

@@ -870,7 +870,9 @@ async function main() {
     check('preload 注释里写明不写库', /不勾选时记录一个字节都不变/.test(preload), 'preload comment 2');
 
     const mock = read('src/mockApi.ts');
-    const mockBlock = mock.slice(mock.indexOf('aiSuggestAssertions'), mock.indexOf('/* ---- Allure 报告（mock）---- */'));
+    /* 只取 aiSuggestAssertions 这一段的源码：以前一直切到 Allure 报告之前，中间夹的其它 mock 方法一改就会影响这里的 kind 计数 */
+    const mockStart = mock.indexOf('aiSuggestAssertions');
+    const mockBlock = mock.slice(mockStart, mock.indexOf('aiSuggestLocators:', mockStart));
     check('mockApi 有 aiSuggestAssertions 桩', /aiSuggestAssertions:\s*async\s*\(/.test(mock), 'mock missing');
     check('mock 注释写明这是 mock / 人写死的示例', /mock/i.test(mockBlock) && /写死/.test(mockBlock), 'mock comment');
     check('mock 的 not-configured 分支 candidates 是空数组（和真机同形）',

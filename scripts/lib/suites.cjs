@@ -199,6 +199,8 @@ const unit = [
   // v1.6.0：第二批只读 AI（配置检查 / 流程草稿两条通道 + 提示词与解析器 + 压测脚本页只读建议）
   'test-ai-v2.cjs',
   'test-ai-jmx-advice-ui.cjs',
+  // v1.11.0：AI 建议应用首批（JMX 审查结构化 edit：白名单/范围单一事实源、解析清洗、editable 复核、真实写回联调、界面勾选与页内确认）
+  'test-ai-jmx-apply.cjs',
   'test-ai-config-review-ui.cjs',
   'test-ai-flow-draft-ui.cjs',
   // v1.3.2：筛选浮层的 antd 废弃属性收口 + 可达性（aria-haspopup 常驻 / aria-controls 只展开时挂）

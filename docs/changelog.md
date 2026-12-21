@@ -4,6 +4,21 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.11.0 的行为变化（AI 建议应用首批：JMX 审查结构化 `edit` + 「应用所选」）**：
+
+- 新增 `shared/jmxEditRules.js`（唯一事实源）：`EDITABLE_FIELDS`（thread: `numThreads` / `rampUp` / `loops`；assertion: `value`）、`THREAD_VALUE_RULE`、长度 / 条数 / 文件大小 / 备份保留常量、`isEditableField`、`containsMaskPlaceholder`。`electron/jmx-writeback.js` 改为 require 这一份（对外导出不变）；`shared/aiPrompts.js` 的 JMX 解析器也读同一份，不再各写一套
+- `electron/jmx-writeback.js` 断言值校验补一道闸：值里含 `***` / `host-N` 之类脱敏占位符 → `BAD_VALUE`（不写盘；AI 建议与手动编辑共用同一写入口都拦）
+- `shared/aiPrompts.js`：`JMX_SYSTEM_PROMPT` 增可选 `edit` 字段的格式、4 个字段、范围、`from` / `name` 必须是 XML 里看到的原文、`to` 不许含占位符、拿不准 / 改结构只给只读建议；新增 `parseJmxReviewReply`（`parseReviewIssuesReply` 加 `opts.jmxEdit`）：非法 / 越界 / `from === to` / 同目标同字段重复 / 占位符 → 丢 `edit` 并写 warning，问题仍保留为只读；`parseReviewIssuesReply`（意图）与 `parseConfigReviewReply`（配置）永远不产 `edit`
+- `electron/ipc/ipc-ai.js`：`ai:reviewJmx` 改用 `parseJmxReviewReply`；通道仍只读（不写盘、不写库、不调 `jmxWriteback`，仍是 149 个 IPC 能力，没加通道）。`electron/preload.js` 仅注释说明 `issues[].edit?` 与写回走既有 `jmxWriteback`
+- 渲染层纯逻辑 `src/components/ai/jmxApply.ts`：`checkJmxEdit` 对着当前 `editable` 复核（index / name / 可选 type / 字段存在 / `from` 等于当前值 / `to` 范围与占位符 / 新值不等于现值），给 before→after 文案；`buildApplyRows` 只让合法且不重复的条目可应用；`reviewText.ts` 的 `ReviewIssue` 保留可选 `edit`
+- `src/components/ai/AiReviewPanel.tsx`：新增可选 props `editable` / `onApplyEdits`（仅 JMX 且两者都有时出现应用区）。可应用条目行首 Checkbox（默认全不勾，只对 usable 显示）、行内 `应用后：…`、不可应用显示原因；底部「应用所选（N 项）」（0 勾选禁用）→ 页内确认条（文件名、逐项 before→after、只改列出字段 + `.bak` 说明、确认写回 / 取消）；写回中防连点；成功清空审查/勾选等页面重载详情；失败内嵌原始 code/message（STALE 提示重新加载）。不直接调 `jmxWriteback`、不弹 Modal、不写库。意图审查与脚本生成页（没传 props）仍只读
+- `src/pages/JmxPage.tsx`：给抽屉里的 `AiReviewPanel` 传 `editable={info.editable}` 与 `onApplyEdits={applyAiEdits}`；`applyAiEdits` 复用既有 `doWriteback` → `api.jmxWriteback({file, stamp, edits})`（沿用备份 / 原子写 / 乐观锁 / 列表刷新 / 成功后 `loadInfo`）；`doWriteback` 改为返回 `{ok, code?, message?}`，手动「保存并写回」弹窗行为不变
+- `src/styles/05-features.css` + 重拼 `src/styles.css`：`.ai-review-apply-*` 应用区样式（勾选框、before→after、确认条）
+- `src/mockApi.ts`：预览里的 `aiReviewJmx` 第一条例题按当前内存 editable 现算一个可应用的线程数 `edit`、第二条保持只读示例；`jmxDetail` 补只读 `xml` 原文，使预览里也能走「勾选 → 应用所选 → 确认写回 → 内存 jmxWriteback」；没有新通道
+- 测试：新增 `scripts/test-ai-jmx-apply.cjs` 95 项（规则同源、提示词、解析正反例、editable 复核、真实 `jmx-writeback` 写回 / 备份 / STALE / 占位符拒收、接线、mock），已登记 `scripts/lib/suites.cjs`；`test-ai-jmx-advice-ui.cjs` 适配多行 props；`test-ai-assert.cjs` 把其 mock 片段截取范围收到 `aiSuggestAssertions` 自己（不再被后面新增的 mock `kind:` 计数误伤）。全量 unit **129 套件 / 11602 项**（11596 通过 + 6 项显式跳过，128.9s），重建 `dist` 后全绿
+- 文档：`README.md` 版本 / 测试基线 / AI 不自动改文件说明；`docs/AI功能说明.md` 标题 / §0.2 / §5.7 口径 + 新增 §5.13（含接口 / 复核 / 交互 / 已知边界）；`docs/接续指南.md` 状态表；`scripts/release-notes/v1.11.0.md`
+- 仍未做：配置检查的结构化改表单（第二批不动）；真实模型「给了 edit 的条目中多少条该采纳」无确定性验收，需人工抽检；被打码的字段 / 名字不能应用，只能手动改
+
 **v1.10.0 的行为变化（脱敏收敛：词表只剩 `shared/secretWords.js` 一份）**：
 
 - 新增 `shared/secretWords.js`（零依赖纯数据 + 纯函数）：精确词表 `SECRET_KEY_WORDS`、子串标记 `SECRET_NAME_MARKERS`、元信息后缀 `SECRET_NAME_META_SUFFIX`、`normalizeName` / `isSecretName`；「什么名字算密钥」只在这里定义

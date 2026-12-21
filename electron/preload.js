@@ -224,8 +224,10 @@ contextBridge.exposeInMainWorld('api', {
    *             逐个字符串过 forPaste 再截断；返回 { ok, code, message, issues:[{line,problem,fix}], meta:{…} }。
    * aiExplainOutput({ output, runFile?, lang?, exitCode?, ms? })：返回
    *             { ok, code, message, sections:{causes,next,unsure}, meta:{…} }。
-   * aiReviewJmx({ xml, fileName? })：返回 { ok, code, message, issues:[{line,problem,fix}], meta:{…} }。
+   * aiReviewJmx({ xml, fileName? })：返回 { ok, code, message, issues:[{line,problem,fix,edit?}], meta:{…} }。
    *             issues 为空时 ok 仍为 true（模型认为没缺陷）。
+   *             edit 可选，只可能是 { kind:'thread'|'assertion', index, name, field, from, to }（白名单四字段）；
+   *             通道本身只读——真正写回由界面在你勾选确认后调 jmxWriteback（带备份 + 乐观锁）。
    * aiReviewConfig({ yaml, testng?, fileName? })：返回 { ok, code, message, issues:[{part,line,problem,fix}], meta:{…} }。
    * aiDraftFlow({ description, kind?, pageName? })：返回 { ok, code, message, draft:{name,pageName,note,steps}, meta:{…} }；只是草稿，不落库。
    */

@@ -296,6 +296,18 @@ const {
   assertionToBrick
 } = require('./assertionBricks.js');
 
+/**
+ * 「AI 建议应用所选」用的白名单 / 范围 —— 与 electron/jmx-writeback.js（写盘闸 2）共用同一份
+ * shared/jmxEditRules.js。这里只用来清洗 JMX 审查回复里模型给的可选 edit；
+ * 模型能改的字段必须恰好等于手动可改的字段。
+ */
+const {
+  THREAD_VALUE_RULE,
+  MAX_ASSERTION_LEN,
+  isEditableField,
+  containsMaskPlaceholder
+} = require('./jmxEditRules.js');
+
 /** reason 的长度上限：一句中文就够，别写小作文 */
 const REASON_MAX_CHARS = 200;
 
@@ -1199,16 +1211,28 @@ function buildOutputExplainMessages(input) {
 
 const JMX_SYSTEM_PROMPT = [
   '你是一名性能测试工程师的助手，只看得到一份已经脱敏的 JMeter 脚本（.jmx，XML 文本）。',
-  '你的任务：只读审查这份脚本里**可判定的问题**，不是重写脚本、不是点评风格。',
+  '你的任务：审查这份脚本里**可判定的问题**，不是重写脚本、不是点评风格。',
   '',
   '输出格式（必须严格照做，不要开场白、不要解释、不要结语）：',
-  '只输出一个 JSON 数组，每一项是一个对象，字段就是这三个：',
-  '{"line":"问题所在行号（XML 里的行号，从 1 开始的整数，不知道就给 0）","problem":"问题是什么、为什么可能导致结果不对","fix":"怎么改（一句可执行的话）"}',
+  '只输出一个 JSON 数组，每一项是一个对象。前三个字段必填：',
+  '{"line":"问题所在行号（XML 里的行号，从 1 开始的整数，不知道就给 0）","problem":"问题是什么、为什么可能导致结果不对","fix":"怎么改（一句可执行的话）","edit":（可选，见下）}',
   '最多 5 条。只保留能从给出的 XML 直接证明的问题，宁少不滥。完全没有问题只输出 []。',
+  '',
+  '可选字段 edit —— 只有当「怎么改」能落到下面四个可编辑字段之一、且你能确定旧值时，才带上它：',
+  '{"kind":"thread","index":0,"name":"线程组的 testname 原文","field":"numThreads|rampUp|loops","from":旧值,"to":新值}',
+  '{"kind":"assertion","index":0,"name":"响应断言的 testname 原文","field":"value","from":"旧值","to":"新值"}',
+  '- index 从 0 开始：线程组按 XML 里出现的顺序（ThreadGroup / SetupThreadGroup / PostThreadGroup 一起数），响应断言按 XML 里出现的顺序数；',
+  '- numThreads、rampUp、loops 必须是整数；numThreads 1..1000000，rampUp 0..1000000，loops 是 -1（永久循环）或 1..1000000；',
+  '- value 是响应断言的字符串期望值：非空、不超过 500 个字符、不能含 < 或 >，也不能是脱敏占位符；',
+  '- from 必须是你在这份 XML 里亲眼看到的当前值；name 也必须是 XML 里那个 testname 的原文；',
+  '- to 不能和 from 相同；`to` 里不许出现 `***` / `host-1` 这类脱敏占位符 —— 原值被打码了就说明你看不到真实值，这时不要给 edit；',
+  '- 凡是需要改结构、加/删元件、换插件、改其它字段，或者你拿不准旧值 —— 不要给 edit，只写 problem / fix（这条就只是只读建议）。',
+  '- 没有 edit 的问题照样有效、照样会被展示；不许为了凑 edit 而编造旧值。',
   '',
   '重点看这几类（能判定才写）：',
   "- 恒真/恒假的判断（如 Groovy 里 bool('false') 当字符串用总是真）；",
   '- 空转的线程组 / 采样器（没有请求、或循环次数为 0 却不自知）；',
+  '- 线程数 / 循环次数 / 响应断言期望值写错、明显不合理；',
   '- 断言与请求顺序错位、或断言引用不存在的变量；',
   '- 定时器 / 等待时长明显异常（如固定等 3000ms 以上）；',
   '- 明文写死的敏感值（密码、token）。',
@@ -1244,16 +1268,17 @@ function buildJmxReviewMessages(input) {
 }
 
 /**
- * 解析「问题清单」类回复（意图审查 / JMX 审查共用）。
+ * 解析「问题清单」类回复（意图审查 / JMX 审查共用；JMX 审查另走 parseJmxReviewReply 保留 edit）。
  * 认：裸数组 / {issues|findings|items:[…]}；每条 {line, problem|why, fix}。
  * 行号：非负整数（0 表示未知 / 不适用）；超过 maxLine 的（maxLine>0 时）判无效丢弃。
  * 永不抛异常。
  *
  * @param {string} text
  * @param {number} [maxLine] 给出的代码 / XML 最大行数；<=0 表示不校验上界
- * @returns {{issues:Array<{line:number,problem:string,fix:string}>, warnings:string[], jsonOk:boolean}}
+ * @param {{jmxEdit?: boolean}} [opts] jmxEdit=true 时才会看每条的可选 edit（意图审查 / 配置检查不传，永远只读）
+ * @returns {{issues:Array<{line:number,problem:string,fix:string,edit?:object}>, warnings:string[], jsonOk:boolean}}
  */
-function parseReviewIssuesReply(text, maxLine) {
+function parseReviewIssuesReply(text, maxLine, opts) {
   const issues = [];
   const warnings = [];
   try {
@@ -1292,6 +1317,8 @@ function parseReviewIssuesReply(text, maxLine) {
       return { issues, warnings, jsonOk: true };
     }
     const bound = typeof maxLine === 'number' && isFinite(maxLine) && maxLine > 0 ? Math.floor(maxLine) : 0;
+    const withJmxEdit = !!(opts && opts.jmxEdit === true);
+    const seenEdits = new Set();
     for (let i = 0; i < list.length; i += 1) {
       if (issues.length >= REVIEW_MAX_COUNT) {
         warnings.push('超过 ' + REVIEW_MAX_COUNT + ' 条的部分丢掉（模型一次给了 ' + list.length + ' 条）');
@@ -1323,7 +1350,23 @@ function parseReviewIssuesReply(text, maxLine) {
         warnings.push(tag + '没有写 fix（怎么改），已丢掉');
         continue;
       }
-      issues.push({ line: lineNum, problem, fix });
+      /** @type {{line:number, problem:string, fix:string, edit?:object}} */
+      const issue = { line: lineNum, problem, fix };
+      if (withJmxEdit && raw.edit !== undefined && raw.edit !== null) {
+        const cleaned = /** @type {any} */ (cleanJmxEdit(raw.edit));
+        if (!cleaned.ok) {
+          warnings.push(tag + ' 附带的 edit 不能用（' + cleaned.reason + '），这条只能当只读建议');
+        } else {
+          const targetKey = cleaned.edit.kind + ':' + cleaned.edit.index + ':' + cleaned.edit.field;
+          if (seenEdits.has(targetKey)) {
+            warnings.push(tag + ' 的 edit 与前面某条改的是同一目标同一字段（' + targetKey + '），只保留第一条，这条只能当只读建议');
+          } else {
+            seenEdits.add(targetKey);
+            issue.edit = cleaned.edit;
+          }
+        }
+      }
+      issues.push(issue);
     }
     if (!issues.length) {
       warnings.push('模型回了 ' + list.length + ' 条，但一条都没通过检查（上面逐条写了原因）');
@@ -1453,6 +1496,85 @@ function parseConfigReviewReply(text, limits) {
     return { issues, warnings, jsonOk: false };
   }
   return { issues, warnings, jsonOk: true };
+}
+
+/**
+ * 把模型给的一个数字/数字字符串收成安全整数；无效返回 null。
+ * @param {any} v
+ * @returns {number|null}
+ */
+function editIntOf(v) {
+  if (typeof v === 'number') return Number.isSafeInteger(v) ? v : null;
+  if (typeof v === 'string') {
+    const s = v.trim();
+    if (!/^-?\d+$/.test(s)) return null;
+    const n = Number(s);
+    return Number.isSafeInteger(n) ? n : null;
+  }
+  return null;
+}
+
+/**
+ * 清洗模型给的一个 edit（只认 JMX 的四个可编辑字段；纯静态检查，不碰文件）。
+ *
+ * 这里做的是「只看字符串/数字形状」的那一层：白名单、整数范围、值合法性、脱敏占位符拒收。
+ * 「index 指向的对象还在不在、name 对不对得上、from 是否等于当前文件值」是文件级校验，
+ * 由渲染进程拿着 jmx:detail 的 editable 再做（见 src/components/ai/jmxApply.ts）。
+ *
+ * @param {any} raw
+ * @returns {{ok:true, edit:{kind:string,index:number,field:string,name:string,from:(number|string),to:(number|string)}}|{ok:false, reason:string}}
+ */
+function cleanJmxEdit(raw) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { ok: false, reason: 'edit 不是对象' };
+  const kind = String(raw.kind == null ? '' : raw.kind).trim();
+  const field = String(raw.field == null ? '' : raw.field).trim();
+  if (!isEditableField(kind, field)) {
+    return { ok: false, reason: '想改 ' + (kind || '(空)') + '.' + (field || '(空)') + ' 不在可编辑白名单内（只支持：线程组 numThreads/rampUp/loops、响应断言 value）' };
+  }
+  const index = editIntOf(raw.index);
+  if (index === null || index < 0) return { ok: false, reason: 'index 必须是非负整数' };
+  const name = typeof raw.name === 'string' ? raw.name.trim() : '';
+  if (!name) return { ok: false, reason: '缺少目标名字 name（用来核对 index 没指错对象）' };
+  if (name.length > 500) return { ok: false, reason: 'name 超过 500 字上限' };
+  if (containsMaskPlaceholder(name)) return { ok: false, reason: 'name 里有脱敏占位符，没法核对是哪一项' };
+
+  if (kind === 'thread') {
+    const from = editIntOf(raw.from);
+    const to = editIntOf(raw.to);
+    if (from === null) return { ok: false, reason: 'from 必须是整数（文件里看到的旧值）' };
+    if (to === null) return { ok: false, reason: 'to 必须是整数' };
+    const rule = THREAD_VALUE_RULE[field];
+    if (!rule) return { ok: false, reason: '字段没有取值规则' };
+    if (!rule.test(to)) return { ok: false, reason: 'to 超出允许范围 ' + rule.desc + '：' + String(to) };
+    if (!rule.test(from)) return { ok: false, reason: 'from 不在合法范围 ' + rule.desc + '：' + String(from) };
+    if (from === to) return { ok: false, reason: 'from 和 to 相同，不需要改' };
+    return { ok: true, edit: { kind, index, field, name, from, to } };
+  }
+
+  const stringOf = (v) => (typeof v === 'string' ? v : typeof v === 'number' && Number.isFinite(v) ? String(v) : null);
+  const from = stringOf(raw.from);
+  const to = stringOf(raw.to);
+  if (from === null || from === '') return { ok: false, reason: 'from 必须是非空字符串（旧值）' };
+  if (to === null || to === '') return { ok: false, reason: 'to 必须是非空字符串' };
+  if (to.length > MAX_ASSERTION_LEN) return { ok: false, reason: 'to 超过 ' + MAX_ASSERTION_LEN + ' 字上限' };
+  if (to.indexOf('<') >= 0 || to.indexOf('>') >= 0) return { ok: false, reason: 'to 不能包含 < 或 >' };
+  if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(to)) return { ok: false, reason: 'to 含控制字符' };
+  if (containsMaskPlaceholder(to)) return { ok: false, reason: 'to 里有脱敏占位符（*** / host-N 之类），不能写回文件' };
+  if (containsMaskPlaceholder(from)) return { ok: false, reason: 'from 是脱敏后的值，核对不了原文件里的旧值' };
+  if (from === to) return { ok: false, reason: 'from 和 to 相同，不需要改' };
+  return { ok: true, edit: { kind, index, field, name, from, to } };
+}
+
+/**
+ * 解析「JMX 审查」回复：与 parseReviewIssuesReply 完全一样，只是额外保留并清洗每条的可选 edit。
+ * 意图审查 / 测试配置检查仍调 parseReviewIssuesReply（不带 opts）—— 它们的输出永远只有只读建议。
+ *
+ * @param {string} text
+ * @param {number} [maxLine]
+ * @returns {{issues:Array<{line:number,problem:string,fix:string,edit?:object}>, warnings:string[], jsonOk:boolean}}
+ */
+function parseJmxReviewReply(text, maxLine) {
+  return parseReviewIssuesReply(text, maxLine, { jmxEdit: true });
 }
 
 const FLOW_DRAFT_DESC_MAX_CHARS = 2000;
@@ -1717,6 +1839,7 @@ module.exports = {
   buildOutputExplainMessages,
   buildJmxReviewMessages,
   parseReviewIssuesReply,
+  parseJmxReviewReply,
   /* ---- 第二批只读 AI（v1.6.0）：测试配置检查 / 流程模板草稿 ---- */
   CONFIG_YAML_MAX_CHARS,
   CONFIG_TESTNG_MAX_CHARS,

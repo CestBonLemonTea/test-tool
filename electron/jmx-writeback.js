@@ -54,34 +54,29 @@
 const fs = require('fs');
 const path = require('path');
 
-/** 单次最多 50 条修改（防渲染进程序列化一整份文件过来） */
-const MAX_EDITS = 50;
-/** 断言值长度上限（字符数） */
-const MAX_ASSERTION_LEN = 500;
-/** 线程数 / 爬坡 / 循环的整数范围（产品口径，含端点） */
-const INT_MIN = 1;
-const INT_MAX = 1000000;
-/** JMeter 的「永久循环」：LoopController.loops = -1（勾了 infinite 时 JMeter 就写 -1） */
-const LOOP_FOREVER = -1;
-/** 爬坡允许 0（JMeter 本身允许「不爬坡，立刻全部启动」） */
-const RAMPUP_MIN = 0;
-/** 超过这个大小的文件不在「局部编辑」范围内（detail 也用同一个口径） */
-const MAX_BYTES = 5 * 1024 * 1024;
-
-/**
- * 备份保留策略的**默认值**（用户拍板：默认只留最近 10 份）。
- *
- * 真正的份数由设置项 `backupKeep` 决定，调用方通过 writeback 的第 4 个参数传进来，
- * 和 backups/ 下每日备份共用同一个数（见 store.js 的 setBackupKeep）。
- * 这里的常量只在「调用方没传」时兜底（例如直接调模块的老测试）。
- *
- * 只清理「本文件的」备份：名字必须严格等于
- *   <本文件 basename>.bak-<yyyyMMdd-HHmmss>[-<n>]
- * 同目录下别的 jmx 的备份、用户自己命名的 *.bak-* 一律不碰（见 listBackups）。
+/*
+ * 白名单 / 范围 / 上限 / 备份保留默认值：统一放 shared/jmxEditRules.js（唯一事实源），
+ * 与 AI 回复解析（shared/aiPrompts.js 清洗模型给的 edit）共用同一份。
+ * 本文件对外导出的名字一个没少（测试与调用方照旧从本模块取）。
+ * 备份保留说明：KEEP_BACKUPS 只是调用方没传 keepBackups（设置项 backupKeep）时的兜底；
+ * 只清理「本文件的」备份，名字必须严格等于 <basename>.bak-<yyyyMMdd-HHmmss>[-<n>]，
+ * 同目录别的 jmx 备份 / 用户自己命名的 *.bak-* 一律不碰（见 listBackups）。
  */
-const KEEP_BACKUPS = 10;
-const KEEP_MIN = 1;
-const KEEP_MAX = 100;
+const {
+  MAX_EDITS,
+  MAX_ASSERTION_LEN,
+  INT_MIN,
+  INT_MAX,
+  LOOP_FOREVER,
+  RAMPUP_MIN,
+  MAX_BYTES,
+  KEEP_BACKUPS,
+  KEEP_MIN,
+  KEEP_MAX,
+  EDITABLE_FIELDS,
+  THREAD_VALUE_RULE,
+  containsMaskPlaceholder
+} = require('../shared/jmxEditRules.js');
 
 /** 把设置里来的份数收成 1..100 的整数；非法值回默认（绝不能变成 0 = 全删） */
 function clampKeep(value) {
@@ -108,39 +103,7 @@ const LOOP_PROP = 'LoopController.loops';
 const ASSERTION_COLLECTION = 'Asserion.test_strings';
 const PROP_TAGS = ['stringProp', 'intProp', 'longProp'];
 
-/**
- * 闸 2：显式字段白名单（唯一事实源）
- *
- * 键是前端契约里的 field，值是 jmx 里的 prop 名。
- * 想加字段必须改这里 + 写测试；「顺手多支持一个」就是闸失效的开始。
- */
-const EDITABLE_FIELDS = {
-  thread: {
-    numThreads: 'ThreadGroup.num_threads',
-    rampUp: 'ThreadGroup.ramp_time',
-    loops: LOOP_PROP
-  },
-  assertion: {
-    value: ASSERTION_COLLECTION
-  }
-};
-
-/**
- * 线程组三个字段各自的合法区间（唯一事实源；错误信息也从这里取 desc）。
- *
- *   numThreads  1..1000000
- *   rampUp      0..1000000   （JMeter 允许 ramp=0：不爬坡，立刻起满）
- *   loops       -1（永久循环）或 1..1000000
- *
- * loops 不是「连续区间」：0 非法、-1 合法、-2 以下非法，所以用断言函数而不是 min/max。
- * 注意 loops 的 -1 只是**值**合法；写回时仍只落在该线程组的 main_controller 里
- * （见 scanDocument 的 findMainController），不会碰到别处的循环控制器。
- */
-const THREAD_VALUE_RULE = {
-  numThreads: { test: (n) => n >= INT_MIN && n <= INT_MAX, desc: INT_MIN + '..' + INT_MAX },
-  rampUp: { test: (n) => n >= RAMPUP_MIN && n <= INT_MAX, desc: RAMPUP_MIN + '..' + INT_MAX },
-  loops: { test: (n) => n === LOOP_FOREVER || (n >= INT_MIN && n <= INT_MAX), desc: LOOP_FOREVER + '（永久循环）或 ' + INT_MIN + '..' + INT_MAX }
-};
+/* 闸 2 的 EDITABLE_FIELDS 与 THREAD_VALUE_RULE 见文件顶部 require（shared/jmxEditRules.js）。 */
 
 /* ------------------------------------------------------------------ *
  * 小工具
@@ -645,6 +608,14 @@ function normalizeEdits(edits) {
       }
       if (v.indexOf('<') >= 0 || v.indexOf('>') >= 0) {
         return fail('BAD_VALUE', at + '的值不能包含 < 或 >（断言值是文本，不是 XML 片段）');
+      }
+      /*
+       * 脱敏占位符不是真实期望值：AI 看到的是打码后的 XML，若它把 `***` / `host-1` 当成新值传进来，
+       * 写回等于把星号写进断言。无论来自 AI 还是手动编辑，一律拒绝（手动界面本来也填不进去，
+       * 但 IPC 是整个应用唯一写入口，守在这里最稳）。
+       */
+      if (containsMaskPlaceholder(v)) {
+        return fail('BAD_VALUE', at + '的值是脱敏占位符（*** / host-N 之类），不能写回文件');
       }
       // 控制字符会让 XML 1.0 非法；\t \n 允许，\r 由转义成 &#13; 保留
       if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(v)) {

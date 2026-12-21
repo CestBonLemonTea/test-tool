@@ -1091,8 +1091,8 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
    * 真正执行写回。失败不抛（Modal.confirm 的 onOk 抛错会卡住弹窗），
    * 而是落到 editFail 里按 error code 给不同文案。
    */
-  const doWriteback = async (changes: EditChange[]) => {
-    if (!detail || !editSource) return;
+  const doWriteback = async (changes: EditChange[]): Promise<{ ok: boolean; code?: string; message?: string }> => {
+    if (!detail || !editSource) return { ok: false, code: 'NO_TARGET', message: '当前脚本详情还没加载好，稍后再试' };
     setSaving(true);
     setEditFail(null);
     try {
@@ -1127,17 +1127,31 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
         // 左侧列表的线程数也要跟着变：先就地打补丁，映射对不上才静默重扫（不丢筛选/分页/滚动）
         if (!patchScanRow(detail.fullPath, changes, res.editable)) await rescanSilently();
         await loadInfo(detail.fullPath);
-        return;
+        return { ok: true };
       }
-      setEditFail({
+      const fail = {
         code: (res && res.code) || 'WRITE_FAILED',
         message: (res && res.message) || '后端没有给出失败原因'
-      });
+      };
+      setEditFail(fail);
+      return { ok: false, ...fail };
     } catch (e: any) {
-      setEditFail({ code: 'WRITE_FAILED', message: '写回失败：' + (e && e.message ? e.message : e) });
+      const msg = '写回失败：' + (e && e.message ? e.message : e);
+      setEditFail({ code: 'WRITE_FAILED', message: msg });
+      return { ok: false, code: 'WRITE_FAILED', message: msg };
     } finally {
       setSaving(false);
     }
+  };
+
+  /**
+   * AI 审查面板里「应用所选」确认后调这里：复用同一条 jmx:writeback 流程
+   * （白名单 / 备份 / 乐观锁 / 成功后重载详情都在这一步）。返回给面板决定是否收起建议。
+   */
+  const applyAiEdits = async (changes: EditChange[]) => {
+    if (!detail || !editSource) return { ok: false, code: 'NO_TARGET', message: '当前脚本详情还没加载好，稍后再试' };
+    if (!Array.isArray(changes) || !changes.length) return { ok: false, code: 'BAD_VALUE', message: '没有要应用的修改' };
+    return doWriteback(changes);
   };
 
   /** 保存前必过确认框：列全 from → to，并说明会生成 .bak 备份 */
@@ -1666,7 +1680,13 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
             {/* 只读 AI 建议（v1.6.0）：详情拿到原文才出现；面板自己按 jmxReview 开关决定显隐 */}
             {info && info.xml ? (
               <div className="jmx-ai-review">
-                <AiReviewPanel variant="jmx" xml={String(info.xml)} fileName={detail.file} />
+                <AiReviewPanel
+                  variant="jmx"
+                  xml={String(info.xml)}
+                  fileName={detail.file}
+                  editable={info.editable}
+                  onApplyEdits={applyAiEdits}
+                />
               </div>
             ) : null}
 

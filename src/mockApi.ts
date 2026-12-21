@@ -2000,14 +2000,31 @@ const mockRunDirs: string[] = [];
           meta: { model: snap.model || '', ms: 0, hits: '未发现需要脱敏的内容', warnings: [] }
         };
       }
+      /*
+       * v1.11.0：JMX 审查可以带可选 edit。预览版的 editable 来自上面同一份 jmxEdit，
+       * 所以这里按**当前内存值**造一条真能应用的示例（from 对得上、白名单内），其余仍是只读示例。
+       * 写回仍走 jmxWriteback（内存模拟），不另开写入口。
+       */
+      const ed: any = jmxEditable();
+      const tg: any = (ed.groups || []).find((g: any) => Number(g.index) === 1 && String(g.numThreads) !== '') || null;
+      const curN = tg ? Number(tg.numThreads) : NaN;
+      const canEditThread = !!(tg && Number.isFinite(curN) && curN >= 1 && curN + 10 <= 1000000);
+      const issues: any[] = [
+        canEditThread
+          ? {
+              line: 0,
+              problem: '线程组「' + tg.name + '」的线程数 ' + curN + ' 看起来偏小（示例）',
+              fix: '把线程数改成 ' + (curN + 10) + '（示例，可按需调整）',
+              edit: { kind: 'thread', index: Number(tg.index), name: String(tg.name), field: 'numThreads', from: curN, to: curN + 10 }
+            }
+          : { line: 0, problem: '某个线程组的线程数看起来偏小（示例）', fix: '按目标并发调整线程数（示例）' },
+        { line: 0, problem: '断言引用了变量，但前置提取器不存在（示例）', fix: '补一个正则提取器或改成固定值（示例，这条只有只读建议）' }
+      ];
       return {
         ok: true,
         code: 'ok',
-        message: '预览模式：下面是写死的 2 条示例问题，不是真模型给的（0ms）',
-        issues: [
-          { line: 0, problem: '某个线程组的循环次数为 0，跑起来等于空转（示例）', fix: '确认线程组 loopCount 是否应为 -1（无限）或具体次数（示例）' },
-          { line: 0, problem: '断言引用了变量，但前置提取器不存在（示例）', fix: '补一个正则提取器或改成固定值（示例）' }
-        ],
+        message: '预览模式：下面是 2 条示例问题（不是真模型给的，0ms）；第一条带可应用的示例 edit，第二条只能手动改',
+        issues,
         meta: {
           model: snap.model || '',
           ms: 0,
@@ -2994,6 +3011,11 @@ const mockRunDirs: string[] = [];
       variables: ['test_environment', 'token_file', 'mail', 'pwd'],
       assertionCount: 2,
       summary: { threadGroups: jmxEdit.groups.length, samplers: 2, assertions: 2, configs: 2 },
+      /*
+       * v1.11.0：给详情里的 AI 审查面板一份只读 XML 原文，预览模式也能看到「JMX 审查 → 应用所选」。
+       * mock 的审查桩不解析这段文本（只回示例问题），真实环境里这里来自文件本身。
+       */
+      xml: '<?xml version="1.0" encoding="UTF-8"?>\n<jmeterTestPlan version="1.2" properties="5.0" jmeter="5.6.3">\n  <hashTree>\n    <!-- 预览模式示例原文：仅给 AI 审查面板只读展示用 -->\n  </hashTree>\n</jmeterTestPlan>\n',
       // L2 局部编辑：stamp + 可改字段清单（值为空串 = 文件里没有这一项，界面会禁用输入框）
       editable: jmxEditable()
     }),

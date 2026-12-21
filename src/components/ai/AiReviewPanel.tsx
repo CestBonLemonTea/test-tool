@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Button } from 'antd';
+import { Button, Checkbox } from 'antd';
 import api from '../../api';
 import { toast } from '../../msg';
 import { canCall, describeState } from '../../../shared/aiConfig';
@@ -7,14 +7,19 @@ import { aiConfigVersion, subscribeAiConfigChanged } from './aiCapabilityEvents'
 import AiSourceMark from './AiSourceMark';
 import AiUnavailableHint, { type AiUnavailableReason } from './AiUnavailableHint';
 import { buildReviewText, errorTextOf, formatWhen, normalizeReview, type ReviewKind, type ReviewResult } from './reviewText';
+import { buildApplyRows, type JmxAiChange, type JmxApplyRow } from './jmxApply';
 
 /**
- * 只读 AI 审查（意图审查 / JMX 审查）—— 第一批只读 AI 的前端落点。
+ * AI 审查（意图审查 / JMX 审查）—— 第一批只读 AI 的前端落点。
+ * v1.11.0 起：JMX 审查在压测脚本页多了一段「应用所选」——模型给的每条建议可带一个结构化 edit，
+ * 对着当前详情 editable 再校验通过、用户勾选并在页内确认条点确认后，才交回挂载页调既有
+ * jmx:writeback（备份 + 乐观锁 + 原子写）。审查通道本身仍是只读；意图审查、以及没给
+ * editable / onApplyEdits 的场景（脚本生成页的 JMX 预览）完全不变，只展示文字。
  *
  * 五条规矩跟 AiExplainPanel 一致：
  *   1. 没配就整个消失（unknown 不渲染；不可用给 AiUnavailableHint 说明原因）；
  *   2. 每次挂载 / 切换对象都重新判一次可用性，不做全局缓存；
- *   3. 只读：不写库、不改代码，唯一的动作是「复制」把结果拼成纯文本；
+ *   3. 不写库、不直接改代码：复制与（JMX 可应用时的）写回都各自走既有通道；
  *   4. 不弹对话框、不跳页：结果原地展开，按钮进 loading 防连点；
  *   5. 错要分层：配置问题与能力边界分开说，主进程 message 原文照显。
  *
@@ -38,6 +43,10 @@ export type AiReviewPanelProps = {
   xml?: string;
   /** JMX 审查：文件名 */
   fileName?: string;
+  /** JMX 审查：当前详情的可编辑快照（jmx:detail 的 editable，带 stamp）；有它且给了 onApplyEdits 才可应用 */
+  editable?: any;
+  /** JMX 审查：确认后写回；由压测脚本页提供（复用既有 jmxWriteback 流程）。缺省 = 只读展示 */
+  onApplyEdits?: (changes: JmxAiChange[]) => Promise<{ ok: boolean; code?: string; message?: string }>;
 };
 
 export default function AiReviewPanel(props: AiReviewPanelProps) {
@@ -59,9 +68,16 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
   const [result, setResult] = useState<ReviewResult | null>(null);
   const [startedAt, setStartedAt] = useState(0);
   const [open, setOpen] = useState(true);
+  /** 勾选了的、可应用建议的 issue 下标（默认一条都不勾） */
+  const [sel, setSel] = useState<number[]>([]);
+  /** 页内确认条：点「应用所选（N 项）」后展开，点确认才真正写回 */
+  const [confirming, setConfirming] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const [applyFail, setApplyFail] = useState<{ code: string; message: string } | null>(null);
   // 这条审查通道对应哪条能力开关：意图审查 / JMX 审查各关各的
   const capKey: 'intentReview' | 'jmxReview' = variant === 'jmx' ? 'jmxReview' : 'intentReview';
   const busy = useRef(false);
+  const applyBusy = useRef(false);
 
   // 配置版本：设置页保存 AI 配置后 +1，正在展示的审查面板据此立刻重查一次开关，被关掉就马上收起。
   const [cfgVer, setCfgVer] = useState(0);
@@ -74,6 +90,9 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
     let alive = true;
     setResult(null);
     setOpen(true);
+    setSel([]);
+    setConfirming(false);
+    setApplyFail(null);
     setAvail('unknown');
     (async () => {
       try {
@@ -105,6 +124,9 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
     setLoading(true);
     setResult(null);
     setOpen(true);
+    setSel([]);
+    setConfirming(false);
+    setApplyFail(null);
     try {
       const cfg = await api.aiConfig().catch(() => null);
       if (!cfg || !canCall(cfg, capKey)) {
@@ -143,6 +165,67 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
   const hits = String(meta.hits || '').trim();
   const warnings = (meta.warnings || []).map((w) => String(w || '').trim()).filter(Boolean);
 
+  /* ---------------- 应用所选（仅 JMX 审查、且挂载页给了 editable + onApplyEdits） ---------------- */
+  const canApply = variant === 'jmx' && !!props.editable && typeof props.onApplyEdits === 'function';
+  const applyRows: JmxApplyRow[] = canApply && result && result.ok === true ? buildApplyRows(issues, props.editable) : [];
+  const rowOf: Record<number, JmxApplyRow> = {};
+  for (const row of applyRows) rowOf[row.issueIndex] = row;
+  const usableCount = applyRows.filter((r) => r.usable).length;
+  const pickedRows: JmxApplyRow[] = [];
+  for (const i of sel) {
+    const row = rowOf[i];
+    if (row && row.usable && row.change) pickedRows.push(row);
+  }
+
+  const togglePick = (issueIndex: number, on: boolean) => {
+    const row = rowOf[issueIndex];
+    if (!row || !row.usable || applying) return;
+    setSel((prev) => {
+      if (!on) return prev.filter((x) => x !== issueIndex);
+      if (prev.indexOf(issueIndex) >= 0) return prev;
+      return prev.concat(issueIndex).sort((a, b) => a - b);
+    });
+    setConfirming(false);
+    setApplyFail(null);
+  };
+
+  async function applySelected() {
+    if (applyBusy.current || !props.onApplyEdits) return;
+    const changes: JmxAiChange[] = [];
+    for (const row of pickedRows) {
+      if (row.usable && row.change) changes.push(row.change);
+    }
+    if (!changes.length) {
+      toast('一条可应用的修改都没勾选', 'warning');
+      return;
+    }
+    applyBusy.current = true;
+    setApplying(true);
+    setApplyFail(null);
+    try {
+      const res = await props.onApplyEdits(changes);
+      if (res && res.ok === true) {
+        // 文件已经变了：这份审查结果不再对应当前内容，收起等页面重新加载详情
+        setConfirming(false);
+        setSel([]);
+        setResult(null);
+        setApplyFail(null);
+      } else {
+        setApplyFail({
+          code: String((res && res.code) || 'WRITE_FAILED'),
+          message: String((res && res.message) || '写回失败（后端没有给出原因）')
+        });
+        setConfirming(false);
+      }
+    } catch (e: any) {
+      setApplyFail({ code: 'EXCEPTION', message: '写回时出了意外：' + (e && e.message ? e.message : String(e)) });
+      setConfirming(false);
+    } finally {
+      applyBusy.current = false;
+      setApplying(false);
+    }
+  }
+
   const copy = async () => {
     if (!result || !hasContent) return;
     const text = buildReviewText({
@@ -172,7 +255,9 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
         </Button>
         <span className="ai-review-hint">
           {variant === 'jmx'
-            ? '拿这份 .jmx 只读问一次模型 · 只读，不写库、不改脚本'
+            ? canApply
+              ? '拿这份 .jmx 让模型审查 · 审查本身只读；能落地的修改要你勾选并在页内确认后才写回脚本'
+              : '拿这份 .jmx 只读问一次模型 · 只读，不写库、不改脚本'
             : '拿生成的代码和步骤只读问一次模型 · 只读，不写库、不改代码'}
         </span>
         {hasContent ? (
@@ -214,17 +299,81 @@ export default function AiReviewPanel(props: AiReviewPanelProps) {
               </div>
             ) : issues.length ? (
               <ul className="ai-review-list">
-                {issues.map((it, i) => (
-                  <li className="ai-review-item" key={i}>
-                    <span className="ai-review-line">{it.line > 0 ? '第 ' + it.line + ' 行' : '位置未知'}</span>
-                    <div className="ai-review-texts">
-                      <div className="ai-review-problem">{it.problem}</div>
-                      {it.fix ? <div className="ai-review-fix">建议：{it.fix}</div> : null}
-                    </div>
-                  </li>
-                ))}
+                {issues.map((it, i) => {
+                  const row = canApply ? rowOf[i] : undefined;
+                  return (
+                    <li className="ai-review-item" key={i}>
+                      {row && row.usable ? (
+                        <Checkbox
+                          className="ai-review-apply-check"
+                          checked={sel.indexOf(i) >= 0}
+                          disabled={applying}
+                          onChange={(e: any) => togglePick(i, !!(e && e.target && e.target.checked))}
+                          aria-label={'勾选应用这条建议：' + it.problem}
+                        />
+                      ) : null}
+                      <span className="ai-review-line">{it.line > 0 ? '第 ' + it.line + ' 行' : '位置未知'}</span>
+                      <div className="ai-review-texts">
+                        <div className="ai-review-problem">{it.problem}</div>
+                        {it.fix ? <div className="ai-review-fix">建议：{it.fix}</div> : null}
+                        {row && row.usable ? <div className="ai-review-apply-diff">应用后：{row.label}</div> : null}
+                        {row && !row.usable ? (
+                          <div className="ai-review-apply-no">这条不能直接应用：{row.reason} —— 可照建议手动改</div>
+                        ) : null}
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
             ) : null
+          ) : null}
+
+          {open && canApply && usableCount > 0 ? (
+            <div className="ai-review-apply">
+              {applyFail ? (
+                <div className="ai-review-error">
+                  <div className="ai-review-error-title">写回没成功（{applyFail.code}）</div>
+                  <div className="ai-review-error-msg">{applyFail.message}</div>
+                  <div className="ai-review-error-hint">
+                    {applyFail.code === 'STALE'
+                      ? '文件已被外部改动，本次没有写入；点「重新加载」拿到最新内容后再试。'
+                      : '文件没有改动；核对后再试，或关掉这份详情重新打开。'}
+                  </div>
+                </div>
+              ) : null}
+              {confirming && pickedRows.length ? (
+                <div className="ai-review-apply-confirm">
+                  <div className="ai-review-apply-confirm-title">
+                    将写回 {fileName || '当前脚本'}：共 {pickedRows.length} 项
+                  </div>
+                  {pickedRows.map((row) => (
+                    <div className="ai-review-apply-diff" key={row.issueIndex}>
+                      {row.label}
+                    </div>
+                  ))}
+                  <div className="ai-review-note">
+                    只改上面列出的字段，其它内容原样保留；写回前会在同目录生成 .bak 备份，成功后自动重新读取这份脚本。若文件已被外部改动，会拒绝写入并提示刷新。
+                  </div>
+                  <div className="ai-review-apply-buttons">
+                    <Button size="small" type="primary" loading={applying} onClick={applySelected}>
+                      确认写回
+                    </Button>
+                    <Button size="small" disabled={applying} onClick={() => setConfirming(false)}>
+                      取消
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="ai-review-apply-bar">
+                  <Button size="small" type="primary" disabled={!pickedRows.length || applying} onClick={() => setConfirming(true)}>
+                    {'应用所选（' + pickedRows.length + ' 项）'}
+                  </Button>
+                  <span className="ai-review-hint">
+                    默认不勾选；只应用你勾选的条目（共 {usableCount} 条可应用）。写回前还会再确认一次，并自动备份原文件。
+                  </span>
+                </div>
+              )}
+            </div>
           ) : null}
 
           {!result.ok && issues.length && open ? (

@@ -13,8 +13,22 @@
 
 import { errorTextOf as baseErrorTextOf } from './explainText';
 
-/** 一条审查意见：哪一行、什么问题、怎么改（line 为 0 表示位置未知） */
-export type ReviewIssue = { line: number; problem: string; fix: string };
+/**
+ * JMX 审查的可选「可直接应用」的修改提案（服务器已做静态清洗；界面还要对着 editable 再核一遍）。
+ * 意图审查不会带 edit（后端 parseReviewIssuesReply 不看它）。
+ */
+export type ReviewEdit = {
+  kind: string;
+  index: number;
+  field: string;
+  name?: string;
+  type?: string;
+  from: string | number;
+  to: string | number;
+};
+
+/** 一条审查意见：哪一行、什么问题、怎么改（line 为 0 表示位置未知）；edit 只有 JMX 审查可能有 */
+export type ReviewIssue = { line: number; problem: string; fix: string; edit?: ReviewEdit };
 
 export type ReviewMeta = {
   model?: string;
@@ -81,7 +95,11 @@ export function cleanIssues(raw: any): ReviewIssue[] {
     const fix = fixRaw === undefined || fixRaw === null ? '' : String(fixRaw).trim();
     const n = Number((it as any).line);
     const line = Number.isFinite(n) && n >= 0 && Math.floor(n) === n ? n : 0;
-    out.push({ line, problem, fix });
+    const item: ReviewIssue = { line, problem, fix };
+    if ((it as any).edit && typeof (it as any).edit === 'object' && !Array.isArray((it as any).edit)) {
+      item.edit = (it as any).edit;
+    }
+    out.push(item);
   }
   return out;
 }
