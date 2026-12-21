@@ -110,6 +110,8 @@ const unit = [
   'test-record-batch.cjs',
   'test-recycle.cjs',
   'test-regex-explain.cjs',
+  // v1.12.0 工具链：发版成功后自动清理 release/ 旧产物（只保留最新一版；cleanRelease 临时目录实测 + release.cjs 接线）
+  'test-release-cleanup.cjs',
   'test-report-archive.cjs',
   'test-rules.cjs',
   'test-runner.cjs',

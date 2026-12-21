@@ -6,6 +6,7 @@
  *   node scripts/release.cjs --check    只做本地预检（不发），确认附件齐、说明在
  *   node scripts/release.cjs --verify   只查线上现状（这个 tag 有没有发、发了什么）
  *   node scripts/release.cjs            真发：建/复用 release + 上传 3 个附件
+ *                                       + 成功后自动清理 release/ 旧产物（只保留最新一版）
  *
  * 版本号从 package.json 读，**不在这里写死**。
  * 发布说明从 scripts/release-notes/v<version>.md 读，那是给人看的文案，
@@ -19,11 +20,20 @@
  *   · 已跑过 npm run package:docs，release\ 里有文档包
  *   · 改动已 commit 并 push —— 否则 tag 会指向旧 commit，源码包和安装包不是一份代码
  *   · 本机 git 凭据里存有 github.com 的 token（git credential fill 能取到）
+ *
+ * 发版成功后自动清理（2026-12-21 用户定的硬规矩，v1.12.0 起）：
+ *   3 个附件全部上传 OK 后，自动调用 clean-release.cjs 的 cleanRelease({ root: ROOT, keep: VERSION })：
+ *   只保留当前版本的安装包 / blockmap / 文档包 / latest.yml / builder-debug.yml + 最新一份 pack-*.log，
+ *   删掉旧版本产物、旧日志与 win-unpacked/。--check / --verify / --note 与上传失败时不清理。
+ *   清理失败不会把已发布的 release 说成没发，但会以非 0 退出并提示手动重跑 clean-release.cjs。
+ *   win-unpacked/ 里被占用删不掉的文件（实测 DSH 宿主会拿着 resources/app.asar）只警告、不判失败，
+ *   其余能删的全删；占用进程退出后再跑 npm run clean:release 即可清干净。
  */
 const fs = require('fs');
 const path = require('path');
 const https = require('https');
 const { execFileSync } = require('child_process');
+const { cleanRelease } = require('./clean-release.cjs');
 
 const REPO = 'CestBonLemonTea/test-tool';
 const ROOT = path.resolve(__dirname, '..');
@@ -352,7 +362,30 @@ async function main() {
 
   console.log('\n完成: ' + rel.html_url);
   console.log('自查: node scripts/release.cjs --verify');
-  return failed ? 1 : 0;
+  if (failed) {
+    console.error('\n有 ' + failed + ' 个附件上传失败：本次不清理 release/ 旧产物（保留现场，修好后重跑）。');
+    return 1;
+  }
+
+  /*
+   * ---- 发版成功后自动清理旧产物（只保留最新一版）----
+   * 2026-12-21 用户定的硬规矩：以前写在接续指南里靠人记，换对话就忘；现在由发版入口强制执行。
+   * 只有真发且 3 个附件都上传 OK 才走到这里；--check / --verify / --note 与失败路径都不清理。
+   */
+  console.log('\n---- 发版后清理 release/ 旧产物（只保留最新一版 ' + VERSION + '）----');
+  const cleaned = cleanRelease({ root: ROOT, keep: VERSION });
+  if (!cleaned.ok) {
+    console.error('\n发布已成功，但清理旧产物失败：' + (cleaned.error || '未知原因'));
+    console.error('  修好后手动重跑：node scripts/clean-release.cjs --dry-run 看清单，再去掉 --dry-run 真删');
+    return 1;
+  }
+  if (cleaned.warnings && cleaned.warnings.length) {
+    console.warn('\n清理完成，但有 ' + cleaned.warnings.length + ' 项被占用未删（不影响本次发布）：');
+    for (const w of cleaned.warnings) console.warn('  ! ' + w);
+    return 0;
+  }
+  console.log('清理完成：release/ 只保留 ' + VERSION + ' 的安装包 / blockmap / 文档包 / latest.yml / builder-debug.yml + 最新一份打包日志；win-unpacked/ 已删。');
+  return 0;
 }
 
 main()

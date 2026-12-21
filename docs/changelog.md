@@ -4,6 +4,17 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**工具链变更（2026-12-21，不改应用版本）：发版成功后自动清理 `release/` 旧产物，只保留最新一版**
+
+- 背景：`clean-release.cjs` 与「发版后清理旧产物」的规矩 2026-11-26 就有了，但一直靠人记、写在接续指南里；换对话就忘，`release/` 又积到 **1,846.4 MB / 133 个文件**（v1.3.4–v1.12.0 共 10 个版本的安装包、文档包、13 份日志、`win-unpacked/`）
+- `scripts/release.cjs`：真发且 3 个附件全部上传 OK 后，自动调用 `cleanRelease({ root: ROOT, keep: VERSION })`；`--check` / `--verify` / `--note` 与上传失败路径不清理（保留现场）。清理失败返回非 0 并提示手动重跑；`win-unpacked/` 被占用删不掉的文件只警告、不判发版失败
+- `scripts/clean-release.cjs`：重构为可编程调用（`module.exports = { cleanRelease, keepVersion, versionOf, ... }`，`require.main === module` 守卫，直接 `node scripts/clean-release.cjs` 行为不变）；`win-unpacked/` 改为逐个文件删、被占的记进 `leftovers` / `warnings`，不再 `rmSync` 一抛就停（实测 DSH 宿主拿着 `resources/app.asar` / `default_app.asar`，直接 rmSync 会留下 297 MB 其余文件）
+- `package.json`：新增手动入口 `npm run clean:release` / `npm run clean:release:dry`（后者即 `--dry-run`）
+- 测试：新增 `scripts/test-release-cleanup.cjs` **40 项**并登记 `scripts/lib/suites.cjs`（`versionOf` / `keepVersion` 优先级、临时目录真实清理、dry-run 不删、`--keep-unpacked`、`--keep` 显式优先、认不出版本拒绝清理、幂等、不认识的文件与 `release/` 之外不动、`release.cjs` 接线与失败路径静态断言）
+- 文档：`docs/接续指南.md` 顶部提示 + §7 第 11 条改为「已自动化」；工作区 `AGENTS.md` §7 打包新增同一条硬规矩（每次新对话自动读到）；`README.md` 测试基线更新
+- 实测：先 `--dry-run` 列出 44 项旧产物（将释放 1,722.5 MB），真删后 `release/` 只剩 v1.12.0 的 `test-tool-Setup-1.12.0-x64.exe` / `.blockmap` / `test-tool-docs-1.12.0.zip` / `latest.yml` / `builder-debug.yml` / `pack-20261221-192009.log`，外加被 DSH 宿主占用的 `win-unpacked/resources/app.asar` + `default_app.asar`（37.8 MB，删不掉；宿主退出后重跑 `npm run clean:release` 即可清干净）
+- 未做：不改应用版本、不重新发版（纯工具链与文档改动，`scripts/` 不进安装包）
+
 **v1.12.0 的行为变化（设置页「AI 接入」卡片改一、二级目录样式）**：
 
 - 纯前端设置页改版：`src/components/AiAccessCard.tsx` 参照同页「目录配置」的 1 级 / 2 级竖线缩进重排，**不改 IPC、`shared/aiConfig.js`、配置结构、默认值，也不改「关着时零请求」**；`src/mockApi.ts` 未动
