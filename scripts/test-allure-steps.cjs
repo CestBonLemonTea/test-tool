@@ -311,7 +311,7 @@ const walkStepsAll = (list, fn) => {
  * 路径不写死 —— 用环境变量或「工作区下默认位置」两种来源，
  * 找不到就整段跳过（不报错），这样换机器也不会红。
  *
- * v1.9.0 之后根目录那两份演示数据已清到 _scratch/keep/2026-11-25-allure-mock/，
+ * v1.10.0 起根目录不再放演示数据：那两份已清到 _scratch/keep/2026-11-25-allure-mock/，
  * 默认位置通常不存在 → 显式跳过 6 项；要拿真实样本回归就设 ALLURE_REAL_DIR 指到归档目录。
  */
 const realDir = process.env.ALLURE_REAL_DIR || path.resolve(__dirname, '..', '..', '..', 'allure-results');
