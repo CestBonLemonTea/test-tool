@@ -30,7 +30,9 @@
  * ============================================================
  * 依赖是**惰性 require + try/catch**：
  *   · redact.js 缺失 / 导出不全 / 调用抛错 → 用本文件里的「最保守本地打码」顶上
- *     （密钥名一律 ***、地址主机一律 ***、整条 Windows 路径一律 ***），并写警告；
+ *     （按名命中的字段一律 ***、地址主机一律 ***、整条 Windows 路径一律 ***），并写警告；
+ *     「什么名字算密钥」不在这里另抄一份：兜底惰性 require ./secretWords.js，与 redact.js
+ *     读同一份词表；连词表也不可用 → 按名判定一律视为命中（键名一律打码，只许往「拦」的方向降）；
  *   · sharePolicy.js 缺失 / 导出不全 → **一律拦截**（blocked:true、data:null）。
  *     v1.3.7 改（审查报告 P1-3）：原来是「用本地规则判一下、判不出就放行」，
  *     那等于「sharePolicy.js 被误删 / 打包缺失」时 never 记录退化成可外发。
@@ -38,8 +40,8 @@
  *   · sharePolicy.js 加载了但**调用**抛错 → 同样按「拦截」处理（口径同上，一直如此）。
  * 这条链路跟 scripts/mcp-test-tool.cjs 的 checkBlocked / maskData 是同一套口径。
  *
- * 零依赖：本文件只 require 同目录的 ./redact.js 和 ./sharePolicy.js（都是纯函数模块），
- * 不碰 fs / path / electron —— 前端也可能直接 import。
+ * 零依赖：本文件只 require 同目录的 ./redact.js、./sharePolicy.js、./secretWords.js
+ * （都是纯函数 / 纯数据模块），不碰 fs / path / electron —— 前端也可能直接 import。
  */
 
 /** 唯一的打码占位符，和 redact.js 保持一致（那边缺失时也要能用，所以本地再写一份字面量） */
@@ -53,6 +55,8 @@ const MASK = '***';
 const deps = {
   redact: undefined,
   redactError: '',
+  words: undefined,
+  wordsError: '',
   policy: undefined,
   policyError: ''
 };
@@ -106,15 +110,38 @@ function loadPolicy() {
   return deps.policy;
 }
 
+/**
+ * 取 shared/secretWords.js（「什么名字算密钥」的唯一词表）；不可用返回 null（原因留在 deps）。
+ * 兜底路径只在 redact.js 不可用 / 调用抛错时才走到这里，所以它也必须自己惰性加载 ——
+ * 但拿到的是与主路径同一份 isSecretName，不另抄正则（口径漂移正是审查报告 P1-2 的来源）。
+ */
+function loadWords() {
+  if (deps.words === undefined) {
+    try {
+      const mod = require('./secretWords.js');
+      if (!mod || typeof mod.isSecretName !== 'function') {
+        deps.words = null;
+        deps.wordsError = '导出不全（缺 isSecretName）';
+      } else {
+        deps.words = mod;
+      }
+    } catch (e) {
+      deps.words = null;
+      deps.wordsError = errText(e);
+    }
+  }
+  return deps.words;
+}
+
 /* ============================================================
  * 2. 最保守的本地兜底（只在依赖不可用时用）
  * ============================================================
  * 这一档宁可多打码：认不出来的一律抹平，反正出错的方向是「信息少一点」而不是「漏出去」。
  * 跟 redact.js 的差别：地址不换 host-N 而是直接 ***，路径不折叠而是整条 ***
  * —— 折一半还得判断段数，兜底代码越短越不容易出第二个 bug。
+ * 「什么名字算密钥」不再有差别：按名判定走 fbNameIsSecret → shared/secretWords.js 的同一个函数。
  */
 
-const FB_SECRET_RE = /(password|passwd|pwd|secret|token|credential|cookie|authorization|api[-_]?key|access[-_]?key|private[-_]?key|session|csrf)/i;
 const FB_HOST_RE = /\b(https?|wss?|ftp):\/\/([^\s/?#]+)/gi;
 const FB_BEARER_RE = /(Bearer\s+)(\S+)/g;
 const FB_JWT_RE = /eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/g;
@@ -145,6 +172,21 @@ function fbHeaderShape(node) {
 }
 
 /**
+ * 兜底路径的「这个名字算不算密钥」。
+ *   · 词表可用 → 用 shared/secretWords.js 的 isSecretName（与 redact.js 主路径同一个函数、同一份词表）；
+ *   · 词表不可用 → 返回 true（fail-closed：不知道哪些算密钥，就按「键名一律打码」处理）。
+ * 不在这里另写一条宽正则 —— 那正是收敛前「兜底比主路径更宽」的来源。
+ */
+function fbNameIsSecret(words, name) {
+  if (!words) return true;
+  try {
+    return !!words.isSecretName(name);
+  } catch (e) {
+    return true;
+  }
+}
+
+/**
  * 兜底版的「JSON 字符串容器」解析（和 redact.js 的 parseJsonContainer 同口径，故意分开写：
  * 那边是红的模块，这边还得能自己跑）。
  * @returns {Array|Object|null}
@@ -171,6 +213,7 @@ function fbParseJsonContainer(s) {
 /** 兜底文本脱敏：地址主机 / Bearer / JWT / sk- / 长十六进制 / 整条 Windows 路径，一律 *** */
 function fbMaskText(text, hits, trail) {
   if (typeof text !== 'string' || !text) return text;
+  const words = loadWords();
   let out = text;
 
   out = out.replace(FB_HOST_RE, function (m, scheme, host) {
@@ -205,12 +248,12 @@ function fbMaskText(text, hits, trail) {
 
   /*
    * 鉴权头 / 键名对（P1-1 的兜底）：`Authorization: Basic xxx`、`X-Api-Key: abc123`、
-   * `"token":"abc"`。用 FB_SECRET_RE 当词表（它比 redact.js 那份宽，兜底就该更凶）。
+   * `"token":"abc"`。按名判定走 fbNameIsSecret（同一份词表；词表也不可用时一律打码）。
    */
   out = out.replace(
     /(?<![A-Za-z0-9_-])([A-Za-z][A-Za-z0-9_-]{0,39})([ \t]*[:=][ \t]*)(?:(Bearer|Basic|Digest|Token|ApiKey|Api-Key|Negotiate|NTLM|OAuth|JWT|SSO)[ \t]+)?((?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;"'\r\n]+))/gi,
     function (m, name, sep, scheme, value) {
-      if (!value || !FB_SECRET_RE.test(name)) return m;
+      if (!value || !fbNameIsSecret(words, name)) return m;
       const bare = /^["']([^"']*)["']$/.exec(value);
       const target = bare && bare[1] !== undefined ? bare[1] : value;
       if (!target || target === MASK) return m;
@@ -226,6 +269,7 @@ function fbMaskText(text, hits, trail) {
 
 /** 兜底结构脱敏：密钥类键名 → ***，header 按 name 判，字符串走 fbMaskText */
 function fallbackMask(data) {
+  const words = loadWords();
   const hits = [];
 
   function walk(node, trail) {
@@ -252,8 +296,8 @@ function fallbackMask(data) {
       for (const k of Object.keys(node)) {
         const t = trail ? trail + '.' + k : k;
         const v = node[k];
-        const byHeader = !!shape && k === shape.valueKey && FB_SECRET_RE.test(node[shape.nameKey]);
-        if (byHeader || FB_SECRET_RE.test(k)) {
+        const byHeader = !!shape && k === shape.valueKey && fbNameIsSecret(words, node[shape.nameKey]);
+        if (byHeader || fbNameIsSecret(words, k)) {
           // 布尔标志位不是秘密（P3-1）：兜底也要按这个口径，别把 `secret:true` 抹掉
           if (v === undefined || v === null || v === '' || v === MASK || typeof v === 'boolean') {
             out[k] = v;
@@ -271,6 +315,12 @@ function fallbackMask(data) {
   }
 
   return { value: walk(data, ''), hits };
+}
+
+/** 词表本身不可用时往 warnings 里补一句（可用则什么都不加） */
+function pushWordsWarning(warnings) {
+  if (loadWords()) return;
+  warnings.push('脱敏词表异常（' + deps.wordsError + '），按名判定已收紧为「键名一律打码」');
 }
 
 /* ============================================================
@@ -323,6 +373,7 @@ function forRecord(collection, data) {
 
   if (!redact) {
     warnings.push('脱敏模块异常（' + deps.redactError + '），已降级为本地最保守打码');
+    pushWordsWarning(warnings);
     const fb = fallbackMask(data);
     value = fb.value;
     hits = fb.hits;
@@ -339,11 +390,13 @@ function forRecord(collection, data) {
       } catch (e) {
         byName = fallbackMask(value);
         warnings.push('按名打码调用失败，已用本地规则兜底：' + errText(e));
+        pushWordsWarning(warnings);
       }
       value = byName.value;
       hits = hits.concat(byName.hits || []);
     } catch (e) {
       warnings.push('脱敏模块调用失败，已降级为本地最保守打码：' + errText(e));
+      pushWordsWarning(warnings);
       const fb = fallbackMask(data);
       value = fb.value;
       hits = fb.hits;
@@ -462,6 +515,7 @@ function forDigest(payload, fields) {
 
   if (!redact) {
     warnings.push('脱敏模块异常（' + deps.redactError + '），已降级为本地最保守打码');
+    pushWordsWarning(warnings);
     const fb = fallbackMask(out);
     return { data: fb.value, hits: hits.concat(fb.hits), blocked: false, warnings };
   }
@@ -472,6 +526,7 @@ function forDigest(payload, fields) {
     return { data: byName.value, hits: hits.concat(byName.hits || []), blocked: false, warnings };
   } catch (e) {
     warnings.push('按名打码调用失败，已用本地规则兜底：' + errText(e));
+    pushWordsWarning(warnings);
     const fb = fallbackMask(out);
     return { data: fb.value, hits: hits.concat(fb.hits), blocked: false, warnings };
   }

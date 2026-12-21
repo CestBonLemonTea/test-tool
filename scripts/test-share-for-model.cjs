@@ -304,12 +304,12 @@ const makeRecord = () => ({
 /* ============================================================
  * 9. 降级：依赖被改坏 / 缺失时不许崩，且照样拦 never
  * ============================================================
- * 做法：把 shared/ 下四个纯函数模块复制到 os.tmpdir()，在副本里弄坏某一个，
+ * 做法：把 shared/ 下五个纯函数 / 纯数据模块复制到 os.tmpdir()，在副本里弄坏某一个，
  * 再 require 副本 —— 路径不同就是独立的模块实例，不污染本进程里已经加载的真身。
  */
 function makeSandbox(mutate) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'share-for-model-'));
-  for (const f of ['collections.js', 'redact.js', 'sharePolicy.js', 'shareForModel.js']) {
+  for (const f of ['collections.js', 'redact.js', 'secretWords.js', 'sharePolicy.js', 'shareForModel.js']) {
     fs.copyFileSync(path.join(SHARED, f), path.join(dir, f));
   }
   mutate(dir);
@@ -437,7 +437,77 @@ function makeSandbox(mutate) {
   check('外发出口不 require fs / path / os', !/require\(\s*['"](fs|path|os|node:fs|node:path)['"]\s*\)/.test(src));
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const reqs = [...code.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]).sort();
-  check('只 require 两个本地纯函数模块', deepEq(reqs, ['./redact.js', './sharePolicy.js']), reqs);
+  check('只 require 三个本地纯函数 / 纯数据模块', deepEq(reqs, ['./redact.js', './secretWords.js', './sharePolicy.js']), reqs);
+}
+
+/* ============================================================
+ * 12. 脱敏收敛（P3-5）：主路径与兜底共用同一份词表
+ * ============================================================
+ * 收敛前：主路径 redact.js 自己有一份词表，兜底 shareForModel.js 另有一条 FB_SECRET_RE。
+ * 兜底认的 mySecret / oldPwd / csrfToken / apiKeyHeader / cookieName 主路径不认；
+ * 主路径认的 passphrase 兜底又不认 —— 谁更严全看走的是哪条路。
+ * 现在两侧都读 shared/secretWords.js 的 isSecretName，下面分别钉死「两边答案一致」。
+ */
+{
+  // 「redact.js 坏了、词表还在」的副本 → 之后所有 forRecord 都走本地兜底
+  const dirW = makeSandbox((d) => fs.writeFileSync(path.join(d, 'redact.js'), "'use strict';\nmodule.exports = {};\n", 'utf8'));
+  const SW = require(path.join(dirW, 'shareForModel.js'));
+
+  /* ---- 原来只有兜底认的名字：主路径现在也得认 ---- */
+  const widened = ['mySecret', 'oldPwd', 'csrfToken', 'apiKeyHeader', 'cookieName', 'passphrase'];
+  const primaryMiss = widened.filter((w) => maskByName({ [w]: 'opaque' }).value[w] !== MASK);
+  check('主路径 maskByName 认这批名字（mySecret / oldPwd / csrfToken / apiKeyHeader / cookieName / passphrase）', primaryMiss.length === 0, primaryMiss);
+
+  const extra = { mySecret: 'v1', oldPwd: 'v2', csrfToken: 'v3', apiKeyHeader: 'v4', cookieName: 'v5', passphrase: 'v6' };
+  const primary = forRecord('apis', { body: extra });
+  const fallback = SW.forRecord('apis', { body: extra });
+  const stillPlain = Object.keys(extra).filter((k) => primary.data.body[k] !== MASK);
+  check('主路径 forRecord：这批字段的值全部打码', stillPlain.length === 0, primary.data.body);
+  check('兜底 forRecord：同一输入结果与主路径逐字一致（不再「兜底更宽 / 更窄」）', deepEq(fallback.data, primary.data), { fallback: fallback.data, primary: primary.data });
+  check('兜底走的真是降级路径（redact 坏了仍有告警）', fallback.warnings.some((w) => /脱敏模块/.test(w)), fallback.warnings);
+
+  /* ---- 方向反过来那一个：passphrase 以前只有主路径认 ---- */
+  const fbPhrase = SW.forPaste('passphrase: hunter2');
+  const primaryPhrase = forPaste('passphrase: hunter2');
+  check('兜底文本：passphrase 也按名打码（以前只有主路径认）', fbPhrase.data.indexOf('hunter2') < 0 && fbPhrase.data.indexOf('passphrase') === 0, fbPhrase.data);
+  check('主路径文本：passphrase 同样打码', primaryPhrase.data.indexOf('hunter2') < 0 && primaryPhrase.data.indexOf('***') > 0, primaryPhrase.data);
+
+  /* ---- 两边「不打」的也一致：元信息后缀、布尔标志位（P3-1 收窄保留） ---- */
+  const metaData = { passwordHint: '提示文本', tokenLabel: '展示名', passwordMinLength: 8, secret: true };
+  const pm = forRecord('apis', { body: metaData });
+  const fm = SW.forRecord('apis', { body: metaData });
+  check(
+    '主路径：passwordHint / tokenLabel / passwordMinLength / 布尔 secret 不打',
+    pm.data.body.passwordHint === '提示文本' && pm.data.body.tokenLabel === '展示名' && pm.data.body.passwordMinLength === 8 && pm.data.body.secret === true,
+    pm.data.body
+  );
+  check('兜底：同一组元信息 / 布尔与主路径逐字一致', deepEq(fm.data.body, pm.data.body), fm.data.body);
+
+  /* ---- 兜底不是「一律打码」：redact 坏了但词表在，普通字段照常保留 ---- */
+  const normal = SW.forRecord('apis', { note: '普通说明', amount: 100 });
+  check('redact 坏了但词表在：普通字段照常保留', normal.data.note === '普通说明' && normal.data.amount === 100, normal.data);
+  check('redact 坏了但词表在：warnings 不误报词表异常', !normal.warnings.some((w) => /词表/.test(w)), normal.warnings);
+
+  /* ---- 词表本身也没了（缺失 / 导出被改坏）→ 兜底 fail-closed：键名一律打码 ---- */
+  const breakWordList = [
+    ['缺失', (d) => fs.unlinkSync(path.join(d, 'secretWords.js'))],
+    ['导出被改坏', (d) => fs.writeFileSync(path.join(d, 'secretWords.js'), "'use strict';\nmodule.exports = {};\n", 'utf8')]
+  ];
+  for (const [label, mutate] of breakWordList) {
+    const dirN = makeSandbox((d) => {
+      mutate(d);
+    });
+    const SN = require(path.join(dirN, 'shareForModel.js'));
+    const r = SN.forRecord('apis', { name: '普通名字', body: { plainField: 'secret-value-123', note: 'ok' }, favorite: true });
+    const dumped = JSON.stringify(r.data);
+    check(`词表${label}：记录照常放行不崩`, r.allowed === true && r.blocked === false, r);
+    check(`词表${label}：不知道什么算密钥 → 键名一律打码（普通字段的明文也不出去）`, dumped.indexOf('secret-value-123') < 0 && dumped.indexOf('普通名字') < 0 && dumped.indexOf('"ok"') < 0, r.data);
+    check(`词表${label}：布尔标志位仍保留（不是秘密）`, r.data.favorite === true, r.data);
+    check(`词表${label}：warnings 点出词表异常`, r.warnings.some((w) => /词表/.test(w)), r.warnings);
+    check(`词表${label}：never 照样拦`, SN.forRecord('apis', { sharePolicy: 'never', name: 'x' }).data === null);
+    const p = SN.forPaste('whateverField: plainvalue123');
+    check(`词表${label}：forPaste 兜底同样按名一律打码`, p.data.indexOf('plainvalue123') < 0, p.data);
+  }
 }
 
 /* ============================================================

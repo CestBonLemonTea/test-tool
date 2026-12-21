@@ -389,7 +389,52 @@ check('maskValue(任意值) 也返回 ***（不保留首尾字符）', maskValue
   const code = src.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
   const reqs = [...code.matchAll(/require\(\s*['"]([^'"]+)['"]\s*\)/g)].map((m) => m[1]);
   check('只 require 本地模块（不带 node_modules 依赖）', reqs.every((t) => t.charAt(0) === '.'), reqs);
-  check('依赖只有 collections.js', reqs.length === 1 && reqs[0] === './collections.js', reqs);
+  check('依赖只有本地纯模块 collections.js + secretWords.js', reqs.length === 2 && reqs[0] === './collections.js' && reqs[1] === './secretWords.js', reqs);
+}
+
+/* ============================================================
+ * 13. 脱敏收敛（P3-5）：词表只有一份 —— shared/secretWords.js
+ * ============================================================
+ * 「什么名字算密钥」原来有两份：redact.js 的精确词表 + 标记，外加 shareForModel.js 兜底里的
+ * FB_SECRET_RE（更宽）。两边口径漂移（P1-2）。现在只有 shared/secretWords.js 这一份：
+ * redact.js 直接读它，shareForModel.js 的兜底也惰性读它。
+ */
+{
+  const W = require(path.join(__dirname, '..', 'shared', 'secretWords.js'));
+  const wsSrc = fs.readFileSync(path.join(__dirname, '..', 'shared', 'secretWords.js'), 'utf8');
+  const redactSrc = fs.readFileSync(path.join(__dirname, '..', 'shared', 'redact.js'), 'utf8');
+  const shareSrc = fs.readFileSync(path.join(__dirname, '..', 'shared', 'shareForModel.js'), 'utf8');
+  const codeOnly = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+
+  check('词表模块导出 isSecretName / normalizeName 与三张表', typeof W.isSecretName === 'function' && typeof W.normalizeName === 'function' && Array.isArray(W.SECRET_KEY_WORDS) && Array.isArray(W.SECRET_NAME_MARKERS) && Array.isArray(W.SECRET_NAME_META_SUFFIX));
+  check('词表模块零依赖（代码里不 require 任何模块）', !/require\s*\(/.test(codeOnly(wsSrc)));
+
+  for (const [name, src] of [['redact.js', redactSrc], ['shareForModel.js', shareSrc]]) {
+    const code = codeOnly(src);
+    const hit = code.match(/SECRET_KEY_WORDS|SECRET_NAME_MARKERS|SECRET_NAME_META_SUFFIX|SECRET_KEY_RE|FB_SECRET_RE/);
+    check(name + '：代码里不再定义第二份词表或第二条宽正则', !hit, hit && hit[0]);
+    check(name + '：明确 require 了 ./secretWords.js', /require\(\s*['"]\.\/secretWords\.js['"]\s*\)/.test(code));
+  }
+  check('redact.js 用的是词表模块导出的同一个 isSecretName', /const isSecretName = secretWords\.isSecretName;/.test(redactSrc));
+
+  /* 原来只有兜底认的宽口径（FB_SECRET_RE 能匹配、旧主路径匹配不到）—— 现在主路径也认 */
+  const widened = ['mySecret', 'oldPwd', 'csrfToken', 'apiKeyHeader', 'cookieName'];
+  const missed = widened.filter((w) => maskByName({ [w]: 'opaque' }).value[w] !== '***');
+  check('合并后主路径认原来只有兜底认的名字（mySecret / oldPwd / csrfToken / apiKeyHeader / cookieName）', missed.length === 0, missed);
+  check('归一后两边同一套判定：normalizeName 去掉 - 和 _', W.normalizeName('X-Api-Key') === 'xapikey' && W.isSecretName('X-Api-Key') === true);
+  check('passphrase 在主路径与词表里都算密钥', maskByName({ passphrase: 'hunter2' }).value.passphrase === MASK && W.isSecretName('passphrase') === true);
+
+  const text = maskText('mySecret: abc123\noldPwd: hunter2\ncsrfToken: tok-999');
+  check('文本按名同样吃合并后的词表', text.value.indexOf('abc123') < 0 && text.value.indexOf('hunter2') < 0 && text.value.indexOf('tok-999') < 0, text.value);
+
+  /* 收窄保留：元信息后缀、布尔标志位照旧不打 */
+  const meta = maskByName({ passwordHint: '提示文本', tokenLabel: '展示名', passwordMinLength: 8, secret: true });
+  check('元信息后缀与布尔标志位仍不打（P3-1 收窄保留）', meta.value.passwordHint === '提示文本' && meta.value.tokenLabel === '展示名' && meta.value.passwordMinLength === 8 && meta.value.secret === true, meta.value);
+
+  /* 普通字段名负向对照：合并后的宽标记不能把日常字段打成密钥 */
+  const plain = ['note', 'account', 'amount', 'title', 'pageId', 'method', 'orderId', 'keyboard', 'bypass'];
+  const hurt = plain.filter((w) => maskByName({ [w]: 'ok' }).value[w] !== 'ok');
+  check('普通字段名不被误伤（note / account / amount / title / pageId / method / orderId / keyboard / bypass）', hurt.length === 0, hurt);
 }
 
 /* ============================================================

@@ -10,7 +10,8 @@
  *
  * 三条硬约束（改之前先想清楚）：
  *   1. **纯函数、零依赖**：不 require electron / fs / path，前端也能直接 import；
- *      唯一依赖是 collections.js（纯数据），用来取 secretPaths。
+ *      依赖只有同目录两个本地纯模块：collections.js（取 secretPaths）与
+ *      secretWords.js（「什么名字算密钥」的唯一词表）。
  *   2. **不改入参**：maskRecord / maskEverything 都返回深拷贝后的新对象，
  *      调用方拿到的原对象一个字节都不动（否则「脱敏」会反过来毁掉本地数据）。
  *   3. **幂等**：已经打过码的内容再跑一次，值不变、hits 为空数组。
@@ -26,6 +27,17 @@
  */
 
 const { COLLECTION_MAP } = require('./collections.js');
+
+/*
+ * 「什么名字算密钥」收敛到 shared/secretWords.js（唯一事实源，P3-5 脱敏收敛）。
+ * 这里不内联任何词表：主路径与 shareForModel.js 的降级兜底读的是同一份判定。
+ * 导出不全就当成模块不可用直接抛 —— 半个库比没有库更危险（调用方会以为自己脱敏了）。
+ */
+const secretWords = require('./secretWords.js');
+if (!secretWords || typeof secretWords.isSecretName !== 'function') {
+  throw new Error('secretWords.js 导出不全（缺 isSecretName）');
+}
+const isSecretName = secretWords.isSecretName;
 
 /** 唯一的打码占位符。别改成「前3后2」，理由见文件头。 */
 const MASK = '***';
@@ -727,107 +739,18 @@ function maskEverything(collection, data) {
  *      值是对象 / 数组也一起抹平（留着结构等于把「有哪些字段」也发出去了）。
  */
 
-/**
- * 命中就打码的字段名。比较前统一小写、去掉 `-` 和 `_`：
- * 于是 `X-API-Key`、`x_api_key`、`xApiKey` 都归一到同一个词。
- *
- * v1.3.7（审查报告 P1-2）：把 shareForModel 兜底里的 FB_SECRET_RE 词表并进来 ——
- * 那份比这里宽（accessKey / privateKey / clientSecret / credential / secretKey 全在），
- * 于是「真模块」反而比「降级兜底」漏得多。现在词表只有这一份（兜底那份仍是它自己的
- * 拷贝，理由见那边注释：redact.js 挂了它还得能跑）。
+/*
+ * 三张表（精确词 / 子串标记 / 元信息后缀）、名字归一（normalizeName）
+ * 与判定（isSecretName）已全部搬到 shared/secretWords.js ——
+ * 那里是唯一事实源：主路径和 shareForModel.js 的降级兜底共用同一个 isSecretName，
+ * 不再存在「兜底另抄一条更宽的正则」这种两边口径漂移。
+ * 这里只留 header 条目形状的判断。
  */
-const SECRET_KEY_WORDS = [
-  'authorization',
-  'cookie',
-  'set-cookie',
-  'token',
-  'access_token',
-  'refresh_token',
-  'id_token',
-  'secret',
-  'secret_key',
-  'secretkey',
-  'client_secret',
-  'clientsecret',
-  'password',
-  'passwd',
-  'pwd',
-  'api-key',
-  'apikey',
-  'api_key',
-  'access_key',
-  'accesskey',
-  'private_key',
-  'privatekey',
-  'credential',
-  'credentials',
-  'session',
-  'sessionid',
-  'session_key',
-  'csrf',
-  'x-api-key',
-  'x-auth-token',
-  'auth-token',
-  'passphrase'
-];
-
-/** 归一后的词表（api-key/apikey、set-cookie 重复归一，Set 自动去重） */
-const SECRET_NAME_SET = new Set(SECRET_KEY_WORDS.map((w) => w.toLowerCase().replace(/[-_]/g, '')));
-
-/**
- * 子串形态的字段名标记：字段名**包含**这些词就算密钥类。
- *
- * 为什么要它：`SECRET_KEY_WORDS` 是精确匹配，盖不住 `accessKeyId` / `awsSecretAccessKey`
- * / `x-api-key-header` 这种「词 + 后缀」的真实字段名。子串匹配只对**足够长、不会误伤**
- * 的词开（`pwd`、`key`、`sig` 这种短的仍走精确匹配 —— 否则 `keyboard` / `passwordHint`
- * 之类会被连带打掉）。
- */
-const SECRET_NAME_MARKERS = [
-  'password',
-  'passwd',
-  'passphrase',
-  'secretkey',
-  'clientsecret',
-  'accesskey',
-  'privatekey',
-  'credential',
-  'authorization',
-  'accesstoken',
-  'refreshtoken',
-  'sessionid',
-  'sessionkey'
-];
-
-/**
- * 「密钥词 + 这些后缀」是**元信息**不是密钥本身：`passwordHint`（密码提示）、
- * `passwordMinLength`（长度规则）、`tokenLabel`（展示用名）打掉只会让界面读不懂。
- * 子串匹配前先看结尾是不是这些词（P3-1 的同类误伤）。
- */
-const SECRET_NAME_META_SUFFIX = ['hint', 'label', 'placeholder', 'length', 'minlength', 'maxlength', 'policy', 'rule', 'tip', 'example', 'sample'];
 
 /** header 条目里「名字」可能挂在哪个键上 */
 const HEADER_NAME_KEYS = ['name', 'key'];
 /** header 条目里「值」可能挂在哪个键上 */
 const HEADER_VALUE_KEYS = ['value', 'val'];
-
-/** 字段名归一：小写 + 去掉 `-` / `_`（`X-API-Key` → `xapikey`） */
-function normalizeName(name) {
-  return String(name === undefined || name === null ? '' : name)
-    .toLowerCase()
-    .replace(/[-_]/g, '');
-}
-
-/** 这个字段名是不是密钥类（不区分大小写、忽略 `-` / `_`） */
-function isSecretName(name) {
-  const n = normalizeName(name);
-  if (!n) return false;
-  if (SECRET_NAME_SET.has(n)) return true;
-  for (const sfx of SECRET_NAME_META_SUFFIX) {
-    if (n.length > sfx.length && n.slice(-sfx.length) === sfx) return false;
-  }
-  for (const m of SECRET_NAME_MARKERS) if (n.indexOf(m) >= 0) return true;
-  return false;
-}
 
 /**
  * 判断一个对象是不是「header 条目」形状。

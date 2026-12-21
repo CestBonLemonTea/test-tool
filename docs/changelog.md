@@ -4,6 +4,15 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**脱敏收敛（P3-5，2026-12-21，未发版）：词表只剩 `shared/secretWords.js` 一份**
+
+- 新增 `shared/secretWords.js`（零依赖纯数据 + 纯函数）：精确词表 `SECRET_KEY_WORDS`、子串标记 `SECRET_NAME_MARKERS`、元信息后缀 `SECRET_NAME_META_SUFFIX`、`normalizeName` / `isSecretName`；「什么名字算密钥」只在这里定义
+- `shared/redact.js` 删掉内联的上述词表与 `normalizeName` / `isSecretName`，改为 `require('./secretWords.js')`（导出不全直接抛，`shareForModel` 的 `loadRedact` 把它当「脱敏模块不可用」降级）；对外导出不变
+- `shared/shareForModel.js` 删掉 `FB_SECRET_RE`：兜底路径（`fbMaskText` / `fallbackMask`）惰性 `require('./secretWords.js')`，用与主路径同一个 `isSecretName`；词表本身缺失 / 导出被改坏时 fail-closed —— 按名判定一律视为命中（键值打成 `***`），`warnings` 写「脱敏词表异常（…），按名判定已收紧为『键名一律打码』」；`never` 仍拦
+- 口径变化：原先只有兜底认的 `mySecret` / `oldPwd` / `csrfToken` / `apiKeyHeader` / `cookieName` 等，现在主路径 `maskByName` / `maskText` 也按名打码；原先只有主路径认的 `passphrase`，兜底也认了；元信息后缀（`passwordHint` / `tokenLabel` / `passwordMinLength`）与布尔标志位两边都不打（P3-1 收窄保留）
+- 仍未做（见 `docs/脱敏收敛建议.md`）：新增 `forLog` / `forExport` 出口、让直接调 L2 的日志 / 导出 / MCP 调用方改走 L3、前端展示遮罩合并
+- 测试：`scripts/test-redact.cjs` 136 → 149 项（新增 §13 唯一事实源 + 宽口径 + 负向对照）；`scripts/test-share-for-model.cjs` 133 → 155 项（新增 §12 两侧一致 + 词表缺失 fail-closed；沙箱补拷 `secretWords.js`）；全量 unit 128 套件 / 11514 项（11509 通过 + 5 跳过，重建 dist 后全绿）
+
 **v1.9.0 的行为变化（接口流程草稿补快照并接上新建；流程模板页按钮换位）**：
 
 - 流程模板列表页页头按钮换位：`新增 → AI 草拟流程 → 更多`（草拟按钮与更多互换），其它集合页不变
