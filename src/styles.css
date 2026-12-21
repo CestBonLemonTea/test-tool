@@ -6415,6 +6415,45 @@ body {
   background: linear-gradient(180deg, var(--line), transparent);
 }
 
+/* ============================================================
+ * 设置页：AI 接入卡片的一、二级（v1.12.0，借目录配置的层级视觉）
+ *
+ * 1 级（始终可见）放总开关 + 状态 + 配置摘要 + 「展开配置」入口；
+ * 2 级是连接项与能力开关，直接复用 .dir-level-1 / .dir-level-2 / .dir-row 的骨架，
+ * 这里只补几处这张卡自己的间距与提示条。
+ * ============================================================ */
+.ai-level-summary {
+  padding-left: 0;
+  overflow-wrap: anywhere;
+  color: var(--muted);
+}
+.ai-level-toggle {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-top: 2px;
+}
+.ai-level-toggle .ant-btn-link {
+  padding-inline: 0;
+  height: auto;
+}
+.ai-level-notice {
+  margin: var(--sp-2) 0 var(--sp-1);
+  padding: 8px 10px;
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  line-height: 1.7;
+}
+.ai-level-caps {
+  margin-top: var(--sp-4);
+  padding-top: var(--sp-3);
+  border-top: 1px dashed var(--line-soft);
+}
+
 
 /* 代码体检：覆盖矩阵的范围筛选行 */
 .cov-scope {

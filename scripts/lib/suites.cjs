@@ -196,6 +196,8 @@ const unit = [
   'test-ai-capabilities.cjs',
   // v1.5.1：关掉能力时前端已打开面板立刻收起（事件通道 / 卡片广播时机 / 5 面板订阅 / canCall 真实判定）
   'test-ai-capability-live.cjs',
+  // v1.12.0：设置页「AI 接入」卡片改一、二级目录样式（1 级总开关 + 摘要 + 展开入口；2 级未启用默认收起、可展开编辑；纯逻辑 + 真实 React SSR）
+  'test-ai-access-level.cjs',
   // v1.6.0：第二批只读 AI（配置检查 / 流程草稿两条通道 + 提示词与解析器 + 压测脚本页只读建议）
   'test-ai-v2.cjs',
   'test-ai-jmx-advice-ui.cjs',

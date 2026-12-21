@@ -4,6 +4,19 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.12.0 的行为变化（设置页「AI 接入」卡片改一、二级目录样式）**：
+
+- 纯前端设置页改版：`src/components/AiAccessCard.tsx` 参照同页「目录配置」的 1 级 / 2 级竖线缩进重排，**不改 IPC、`shared/aiConfig.js`、配置结构、默认值，也不改「关着时零请求」**；`src/mockApi.ts` 未动
+- 1 级（始终可见）：标题「AI 接入（可选，默认关闭）」+ 纯本地说明 Alert；浅底圆角块里放蓝色「1 级」徽标、**启用 Switch + 状态 Tag**（`未启用` / `待补齐` / `已启用`）、后端 `state.text` 一句话状态、**当前配置摘要**（协议 · 模型 · 地址 · 密钥是否已保存 / 还没填）、未启用时的「展开配置 / 收起配置」文字按钮（`aria-expanded` + `aria-controls`）
+- 2 级（连接配置 + 能力开关）：灰色「2 级」徽标 + 竖线缩进，含协议、服务地址、模型名、API Key（+ 清除密钥）、测试连接、9 条能力开关与各自超时。**总开关开着时始终展示；关着时默认收起（不渲染，不是置灰）**
+- 未启用时点「展开配置」：2 级展开且**输入框 / 能力开关照常可编辑、不置灰**；顶部黄色提示「总开关还没打开：这里改了只保存、不生效，也不会发任何网络请求；要用请先打开上面的『启用』开关」；「测试连接」仍禁用（后端 `ai:test` 未启用也拒）。失焦静默保存仍走 `ai:save`，只存不生效
+- 切换总开关：打开「启用」→ 2 级自动展开、提示消失、1 级不再显示展开按钮；关掉「启用」→ 2 级回到默认收起（手动展开状态复位，预览版 e2e 实测抓出并修掉「先手动展开过、再开关一次后关掉仍展开」的边角）；**已保存的值不丢**（含加密密钥，只有「清除密钥」才删），重新展开或再打开开关即可看到
+- 新增纯逻辑 `src/components/ai/aiAccessView.ts`：`isLevel2Visible(enabled, expandedByUser)`、`buildAiSummary`（未填 / 部分填 / 齐了 / 不需要密钥）、`level2NoticeOf`、`toneLabelOf`；卡片只做接线
+- 样式：`src/styles/04-antd.css` 新增 `.ai-level-summary` / `.ai-level-toggle` / `.ai-level-notice` / `.ai-level-caps`（骨架复用 `.dir-level-1` / `.dir-level-2` / `.dir-row` 等目录配置层级类），`node scripts/build-styles.cjs` 重拼 `src/styles.css`（5 片段 / 8913 行 / 251.6 KB）
+- 测试：新增 `scripts/test-ai-access-level.cjs` **54 项**并登记 `scripts/lib/suites.cjs`（纯逻辑、卡片结构静态断言、样式聚合、真实 React + antd 服务端渲染：未启用初始只出 1 级、2 级连接项不在 DOM）；既有 `test-ai-config` 88、`test-ai-capabilities` 47、`test-ai-capability-live` 65 全绿（旧口径「默认关闭 / MCP 不冲突 / 不发任何网络请求 / Input.Password / 已填写（不在这里显示）/ CAPABILITIES.map / InputNumber 1~60 / 保存成功广播」全部保留）；另用预览版无头浏览器实走 **22 项**交互（默认收起 → 展开可编辑 → 未启用改模型名只存不生效 → 启用展开 → 测试连接 → 关掉自动收起且值保留，控制台 0 错误）
+- 文档：`docs/AI功能说明.md` 标题 / §0.2 / §5.6 口径 + 新增 §5.14；`README.md` 版本与测试基线；`docs/接续指南.md` 状态表；`scripts/release-notes/v1.12.0.md`
+- 未做：不改后端 / 不改能力开关语义 / 不新增「先测后开」；「测试连接」在未启用时仍禁用（要测先打开总开关，打开本身不发请求）
+
 **v1.11.0 的行为变化（AI 建议应用首批：JMX 审查结构化 `edit` + 「应用所选」）**：
 
 - 新增 `shared/jmxEditRules.js`（唯一事实源）：`EDITABLE_FIELDS`（thread: `numThreads` / `rampUp` / `loops`；assertion: `value`）、`THREAD_VALUE_RULE`、长度 / 条数 / 文件大小 / 备份保留常量、`isEditableField`、`containsMaskPlaceholder`。`electron/jmx-writeback.js` 改为 require 这一份（对外导出不变）；`shared/aiPrompts.js` 的 JMX 解析器也读同一份，不再各写一套
