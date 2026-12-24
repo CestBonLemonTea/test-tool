@@ -216,7 +216,8 @@ const REAL_VERSION = migrations.SCHEMA_VERSION;
     check('未归类账号的密码在库里有密文前缀', rawDb.indexOf(Buffer.from('enc:')) >= 0);
   }
 
-  check('v4 把 env 从字符串变成数组', Array.isArray(rec.data.env) && rec.data.env[0] === 'test', rec.data.env);
+// v4 先把 env 转成数组，v13 又把它收敛回单选字符串；跑完整条链后看到的是最终形态
+check('v4→v13 后 env 是单选字符串 test', rec.data.env === 'test', rec.data.env);
   const optsAfter = store.getOptions();
   check('v4 把历史环境值收进选项配置', optsAfter.env.some((o) => o.value === 'test'), optsAfter.env);
   check('v4 把历史角色收进选项配置', optsAfter.role.indexOf('只读') >= 0, optsAfter.role);

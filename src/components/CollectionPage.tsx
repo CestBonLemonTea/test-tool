@@ -2074,6 +2074,12 @@ export default function CollectionPage({
   const hasApiMethod = (conf.fields || []).some((f: any) => f.key === 'method');
 
   /**
+   * 网站管理的环境标签（单选改版）：不再单独占一列，改成首列名称前的徽标，
+   * 和接口记录的「方法标签 + 接口名称」同一个样式。筛选仍走 filterField='env'。
+   */
+  const titleEnvField = conf.key === 'sites' ? (conf.fields || []).find((f: any) => f.key === 'env') : null;
+
+  /**
    * 环境列 → antd 列。两段（envColsMid / envColsTail）共用同一份渲染：
    * 复制两份写法迟早分叉（改了一处忘了另一处，症状是同一列在两段里长得不一样）。
    * 宽度仍走 pct(c.key, c.weight)，与 allocateWidths 里用的是同一套权重。
@@ -2108,6 +2114,11 @@ export default function CollectionPage({
          * 方法色复用 METHOD_OPTIONS 那一套（跟详情/表单一致），别另起一套配色。
          */
         const meta = hasApiMethod ? apiCellMeta(r) : null;
+        const rawEnv = titleEnvField ? (r.data || {}).env : '';
+        const envVal = Array.isArray(rawEnv)
+          ? rawEnv.find((x: any) => x !== undefined && x !== null && String(x).trim() !== '')
+          : rawEnv;
+        const envOpt = titleEnvField && envVal ? fieldOptions(titleEnvField, opts).find((o: any) => o.value === envVal) : null;
         return (
         /*
           两列网格（v1.2.0）：
@@ -2123,6 +2134,11 @@ export default function CollectionPage({
               {meta ? (
                 <Tag className="api-method-tag" color={meta.color}>
                   {meta.method}
+                </Tag>
+              ) : null}
+              {titleEnvField && envVal ? (
+                        <Tag className="api-method-tag site-env-badge" color={envOpt && envOpt.color ? envOpt.color : 'default'}>
+                  {envOpt ? envOpt.label : String(envVal)}
                 </Tag>
               ) : null}
               {!noFav && r.favorite ? <StarFilled style={{ color: '#f5b301', fontSize: 12, flex: '0 0 auto' }} /> : null}

@@ -81,7 +81,7 @@ const { OPTION_SETS, SECRET_KEYS } = require('../shared/collections');
  *   两处口径必须一起前进：**加迁移时只改 SCHEMA_VERSION 一个常量**，
  *   meta 与 user_version 都由 store 自动同步，不要手写。
  */
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 /**
  * 用例级执行结果表 run_cases（唯一事实源，DDL 只写这一份）。
@@ -642,6 +642,30 @@ const MIGRATIONS = [
       }
       if (fixed) console.log('[迁移 v12] 重新加密了 ' + fixed + ' 条 raw: 弱编码记录');
       if (skipped) console.log('[迁移 v12] DPAPI 不可用，跳过 ' + skipped + ' 条（下次能加密时会继续处理）');
+    }
+  },
+  {
+    to: 13,
+    /**
+     * 网站管理的环境标签从多选收敛为单选。
+     *
+     * 一个 URL 基本只对应一个环境，多选是历史包袱。旧数据里 env 是数组：
+     * 取第一个非空值作为唯一环境；空数组 / 全是空值归一为空字符串。
+     * 已经是字符串的记录不动，所以重复跑不会改坏数据。
+     * 被舍弃的其它环境值不丢：v4 早已把历史值收进 opt.env 选项集。
+     */
+    note: '网站管理的环境标签改为单选：旧数组取第一个非空值，空数组归一为空字符串',
+    run(api) {
+      let fixed = 0;
+      for (const rec of api.records('sites')) {
+        const data = rec.data || {};
+        if (!Array.isArray(data.env)) continue;
+        const first = data.env.find((x) => x !== undefined && x !== null && String(x).trim() !== '');
+        data.env = first === undefined ? '' : String(first).trim();
+        api.write(rec);
+        fixed += 1;
+      }
+      if (fixed) console.log('[迁移 v13] 把 ' + fixed + ' 个站点的环境标签从数组收敛为单选');
     }
   }
 ];

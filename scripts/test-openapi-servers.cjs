@@ -221,9 +221,9 @@ const create = (payload) => handlers['sites:createFromServers']({}, payload);
   check('IPC：同地址已存在时跳过', r1.ok && r1.created.length === 1 && r1.skipped.length === 1, r1);
   check('IPC：跳过原因说得清', r1.skipped[0] && r1.skipped[0].reason.indexOf('已存在') >= 0, r1.skipped);
   check('IPC：老记录的变量没被覆盖', store.sites[0].data.variables === '[{"key":"user","value":"张三"}]', store.sites[0].data);
-  check('IPC：新建的那条带 baseUrl 和 env 数组', (() => {
+  check('IPC：新建的那条带 baseUrl 和单选 env 字符串', (() => {
     const rec = store.sites.find((s) => s.data.baseUrl === 'https://uat.api.com');
-    return !!rec && Array.isArray(rec.data.env) && rec.data.env[0] === 'staging' && rec.data.variables === '[]';
+    return !!rec && rec.data.env === 'staging' && rec.data.variables === '[]';
   })(), store.sites.map((s) => s.data));
   check('IPC：回执里 created 只带 id/name/baseUrl', r1.created[0] && !!r1.created[0].id && r1.created[0].name === '预发环境', r1.created);
 
@@ -258,7 +258,7 @@ const create = (payload) => handlers['sites:createFromServers']({}, payload);
   check('IPC：非法地址进 skipped', mixed.skipped.length === 2, mixed.skipped);
   check('IPC：env 值域外的退化成 other', (() => {
     const rec = store.sites.find((s) => s.data.baseUrl === 'https://ok.com');
-    return !!rec && rec.data.env[0] === 'other';
+    return !!rec && rec.data.env === 'other';
   })(), store.sites.map((s) => s.data));
 
   reset([], '');

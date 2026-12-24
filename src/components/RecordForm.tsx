@@ -366,6 +366,10 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         accountsWasArray.current[f.key] = Array.isArray(raw);
         if (Array.isArray(raw)) init[f.key] = JSON.stringify(raw);
         else init[f.key] = raw !== undefined ? raw : f.default || '';
+      } else if (f.type === 'select' && Array.isArray(raw)) {
+        // 旧多选数据兜底（如 sites.env）：取第一个非空值，单选下拉不能拿到数组
+        const first = raw.find((x: any) => x !== undefined && x !== null && String(x).trim() !== '');
+        init[f.key] = first === undefined ? '' : String(first).trim();
       } else {
         init[f.key] = raw !== undefined ? raw : f.default || '';
       }

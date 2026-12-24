@@ -119,7 +119,9 @@ const COLLECTIONS = [
     desc: '站点地址与账号，点开就能用',
     titleField: 'name',
     titlePlaceholder: '如：资产管理系统-管理后台',
-    listFields: ['env', 'accounts'],
+    // 环境标签（单选改版）不再单独占一列：它跟在首列名称前面显示。
+    // filterField 仍保留 'env'，右栏「环境」筛选照旧可用。
+    listFields: ['accounts'],
     filterField: 'env',
     noFavorite: true,
     openField: 'url',
@@ -160,7 +162,8 @@ const COLLECTIONS = [
         type: 'url',
         placeholder: 'https://test.example.com（完整地址 = 根地址 + 接口路径，如 https://test.example.com/api/refund）'
       },
-      { key: 'env', label: '环境', type: 'multiselect', optionsKey: 'env', default: ['test'] },
+      // 一个站点只属于一个环境：从多选收敛为单选，旧数组由迁移 v13 取第一个值。
+      { key: 'env', label: '环境', type: 'select', optionsKey: 'env', default: 'test' },
       // 账号列表：一个站点可以有多个账号（管理员 / 普通用户 / 只读…）
       // 密码是嵌套字段，靠 secretPaths 声明加密
       {

@@ -50,7 +50,7 @@ const DEMO_RECORDS = [
     data: {
       name: '示例商城-管理后台',
       url: 'https://demo-shop.example.com/admin',
-      env: ['test'],
+      env: 'test',
       accounts: JSON.stringify([
         {
           label: '管理员',
@@ -77,7 +77,7 @@ const DEMO_RECORDS = [
     data: {
       name: '示例商城-运营端',
       url: 'https://demo-shop.example.com/ops',
-      env: ['test', 'staging'],
+      env: 'staging',
       accounts: JSON.stringify([
         {
           label: '运营专员',
@@ -88,7 +88,7 @@ const DEMO_RECORDS = [
           note: ''
         }
       ]),
-      note: '一个站点可以有多个环境标签，列表里能按环境筛。'
+      note: '一个站点只属于一个环境，列表里能按环境筛。'
     }
   },
 

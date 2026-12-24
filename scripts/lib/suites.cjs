@@ -117,6 +117,8 @@ const unit = [
   'test-runner.cjs',
   'test-scan-scope.cjs',
   'test-scriptgen.cjs',
+  // 网站管理环境标签改版：env 收敛为单选、首列「环境标签 + 名称」、筛选保留、旧数组迁移 v13 与表单/详情兜底
+  'test-site-env-single.cjs',
   'test-security.cjs',
   'test-skin.cjs',
   'test-sniff-browser.cjs',

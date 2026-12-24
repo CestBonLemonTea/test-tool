@@ -97,7 +97,7 @@ const SEED: Record<string, any[]> = {
           { key: 'token', value: 'eyJhbGciOiJIUzI1NiJ9.mock', secret: true },
           { key: 'tenant', value: 'asset-test' }
         ],
-        env: ['test'],
+        env: 'test',
         accounts: [
           { label: '管理员', account: 'admin', password: 'Admin@123', role: ['admin'], isDefault: true, note: '能改配置' },
           /*
@@ -145,7 +145,7 @@ const SEED: Record<string, any[]> = {
         url: 'https://test.refund.local',
         baseUrl: 'https://staging.refund.local',
         variables: [{ key: 'token', value: 'stg-9f2c1a', secret: true }],
-        env: ['staging'],
+        env: 'staging',
         accounts: [
           { label: '测试账号', account: 'qa_refund', password: 'Refund#2026', role: ['user'], isDefault: true, note: '预发环境专用' }
         ],
@@ -166,7 +166,7 @@ const SEED: Record<string, any[]> = {
         baseUrl: 'https://sandbox.pay.local',
         // 故意不填变量：预览里能看到「变量数 0」和「根地址有、变量空」的样子
         variables: [],
-        env: ['other'],
+        env: 'other',
         accounts: [
           { label: '沙箱账号', account: 'sandbox', password: 'pay123456', role: ['user'], isDefault: true, note: '只用于联调' }
         ],
@@ -195,7 +195,7 @@ const SEED: Record<string, any[]> = {
           { key: 'appKey', value: 'k_live_8823', secret: true },
           { key: 'region', value: 'cn-east' }
         ],
-        env: ['prod'],
+        env: 'prod',
         accounts: [{ label: '生产只读', account: 'pay_ro', password: 'Prod#2026', role: ['只读'], isDefault: true, note: '只读账号' }],
         note: '生产环境：地址是真的，别拿它跑压测'
       },
@@ -214,7 +214,7 @@ const SEED: Record<string, any[]> = {
         // 有记录、没根地址：接口列会显示「该环境暂无地址」
         baseUrl: '',
         variables: [],
-        env: ['test'],
+        env: 'test',
         accounts: [],
         note: '新加的，根地址还没问到'
       },
@@ -553,10 +553,10 @@ const MOCK_REPORTS: any[] = [
 function seedData() {
   const db: Record<string, any[]> = {};
   for (const key of Object.keys(SEED)) db[key] = SEED[key].map((r) => ({ ...r, data: { ...r.data }, tags: [...r.tags] }));
-  // 和真实迁移 v4/v5 对齐：env 是数组；sites 的账号在 accounts 数组里
+  // 和真实迁移 v5/v13 对齐：sites 的 env 是单选字符串，账号在 accounts 数组里
   for (const r of db['sites'] || []) {
     const d = r.data || {};
-    if (!Array.isArray(d.env)) d.env = d.env ? [d.env] : [];
+    if (Array.isArray(d.env)) d.env = d.env.find((x: any) => x !== undefined && x !== null && String(x).trim() !== '') || '';
     if (!Array.isArray(d.accounts)) d.accounts = [];
   }
   return db;
@@ -2801,7 +2801,7 @@ const mockRunDirs: string[] = [];
           id,
           collection: 'sites',
           title: name,
-          data: { name, url: baseUrl, baseUrl, env: [env], variables: '[]' },
+          data: { name, url: baseUrl, baseUrl, env, variables: '[]' },
           tags: [],
           favorite: false,
           deleted_at: 0,

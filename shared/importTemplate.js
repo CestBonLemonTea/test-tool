@@ -47,7 +47,8 @@ const SAMPLE_BY_KEY = {
 
   /* ---- 网站管理 ---- */
   url: 'https://test.example.com/admin',
-  env: ['test'],
+  // 网站管理环境标签已改单选：模板里给字符串，导入后下拉框直接认识
+  env: 'test',
   // 账号列表按真实存储格式给：JSON **字符串**（不是数组）
   accounts: JSON.stringify([
     {

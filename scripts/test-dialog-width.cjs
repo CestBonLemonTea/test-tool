@@ -40,7 +40,7 @@ check('两个窗口用的是同一个函数（不是各写一遍数字）', form
 
 /* ---------- 3. 全站 Modal 裸数字（Drawer 除外） ---------- */
 const YESNO_OK = new Set([
-  'src/components/RecordForm.tsx:879',
+  'src/components/RecordForm.tsx:883',
   'src/pages/SettingsPage.tsx:1692',
   'src/pages/SettingsPage.tsx:1734'
 ]);

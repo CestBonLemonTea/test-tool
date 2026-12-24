@@ -969,8 +969,13 @@ export default function RecordDetail({
           </Space>
         );
       case 'select': {
-        const opt = fieldOptions(f, opts).find((o: any) => o.value === raw);
-        return <Tag color={opt ? opt.color : 'default'}>{opt ? opt.label : raw}</Tag>;
+        // 旧多选数据兜底（如 sites.env）：只认第一个非空值，空数组显示破折号
+        const val = Array.isArray(raw)
+          ? raw.find((x: any) => x !== undefined && x !== null && String(x).trim() !== '')
+          : raw;
+        if (val === undefined || val === null || val === '') return <span className="muted">—</span>;
+        const opt = fieldOptions(f, opts).find((o: any) => o.value === val);
+        return <Tag color={opt ? opt.color : 'default'}>{opt ? opt.label : String(val)}</Tag>;
       }
       case 'multiselect': {
         const arr = asArray(raw);

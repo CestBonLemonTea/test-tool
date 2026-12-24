@@ -216,8 +216,8 @@ function register(deps) {
             // 不同的话用户自己改一下；留空会让列表的「打开」按钮点了没反应。
             url: it.baseUrl,
             baseUrl: it.baseUrl,
-            // env 在 sites 里存的是数组（collections.js：type:'multiselect'）
-            env: [it.env],
+            // env 在 sites 里是单选字符串（collections.js：type:'select'）
+            env: it.env,
             // 变量一律空数组字符串：文档不声明环境变量，用户自己加
             variables: '[]'
           }
