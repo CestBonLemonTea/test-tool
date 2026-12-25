@@ -50,4 +50,17 @@ function inScope(file, dirFilter, fileFilter) {
   return !!file && (file.dir || ROOT_LABEL) === dirFilter;
 }
 
-module.exports = { buildCaseTree, inScope, ROOT_LABEL };
+/**
+ * 当前目录 / 文件范围内的用例总数（列表计数的分母）。
+ * 不筛风险、格式、关键词或通过状态：那些只影响分子，不能把分母缩成「筛完剩几条」。
+ */
+function countCasesInScope(files, dirFilter, fileFilter) {
+  let n = 0;
+  for (const f of Array.isArray(files) ? files : []) {
+    if (!f || !inScope(f, dirFilter, fileFilter)) continue;
+    n += Array.isArray(f.cases) ? f.cases.length : 0;
+  }
+  return n;
+}
+
+module.exports = { buildCaseTree, inScope, countCasesInScope, ROOT_LABEL };

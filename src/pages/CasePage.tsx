@@ -15,7 +15,7 @@ import {
 import api from '../api';
 import { toast } from '../msg';
 import { loadCaseIndex } from '../caseIndex';
-import { buildCaseTree, inScope } from '../../shared/caseTree';
+import { buildCaseTree, inScope, countCasesInScope } from '../../shared/caseTree';
 import { methodOf, riskTone } from '../utils';
 import StateEmpty from '../components/states/StateEmpty';
 import FilterPopover from '../components/FilterPopover';
@@ -436,6 +436,9 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
     [flat, passes, riskFilters, kindFilters, resultFilters]
   );
 
+  /** 当前目录（或具体文件）范围内的用例总数：列表计数的分母只认这个范围，不拿整个索引的总数来充数 */
+  const scopeTotal = useMemo(() => countCasesInScope(files, dirFilter, fileFilter), [files, dirFilter, fileFilter]);
+
   /** 按「风险 × 格式」两个自由参数数条数：筛选卡的胶囊和「全部」行都靠它 */
   const countCases = useMemo(
     () => (risks: string[], kinds: string[], outcomes: string[] = []) => {
@@ -509,7 +512,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
     {
       title: '用例',
       dataIndex: 'title',
-      width: '44%',
+      width: '72%',
       render: (_: any, row: any) => {
         const c: CaseItem = row.item;
         // 一行装不下就靠 hover 补：标题 + 覆盖规则都在 title 里，不再靠换行撑高行
@@ -550,7 +553,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
     {
       title: '模块 / 分支',
       dataIndex: 'module',
-      width: '22%',
+      width: '28%',
       render: (_: any, row: any) => {
         const c: CaseItem = row.item;
         if (c.kind === 'chain') return <span className="muted">回归链路</span>;
@@ -561,38 +564,6 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
           </div>
         );
       }
-    },
-    {
-      title: '断言迹',
-      dataIndex: 'assertions',
-      width: '18%',
-      render: (_: any, row: any) => {
-        const c: CaseItem = row.item;
-        if (!c.assertions.length) return <span className="muted">—</span>;
-        return (
-          <div className="case-assert-cell">
-            {c.assertions.map((a, i) => (
-              <Tag key={i} color={a.dim === 'API' ? 'geekblue' : a.dim === 'DB' ? 'cyan' : 'default'}>
-                {a.dim || '断言'}
-              </Tag>
-            ))}
-          </div>
-        );
-      }
-    },
-    {
-      title: '文件',
-      dataIndex: 'file',
-      width: '16%',
-      render: (_: any, row: any) => (
-        /*
-         * 时间戳不进列表：它是「几乎不变的次要信息」，常显会让每一行都变成两行高
-         * （74px 行高就是这么来的）。改成 hover 看，抽屉里也给了一份完整路径 + 修改时间。
-         */
-        <span className="case-file-name" title={row.file.relPath + '\n修改于 ' + fmtTime(row.file.mtime)}>
-          {String(row.file.name || '').replace(/\.md$/i, '')}
-        </span>
-      )
     }
   ];
 
@@ -810,7 +781,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
               {searching ? <span className="panel-searching">筛选中…</span> : null}
               {/* white-space:nowrap：窄窗口下别把「123 / 4567 条」折成两行把工具条撑高 */}
               <span className="muted panel-count">
-                {filtered.length} / {data ? data.totalCases : 0} 条
+                {filtered.length} / {scopeTotal} 条
               </span>
               {/*
                 v1.3.0：筛选从「通栏折叠卡」变成工具行右端的浮层触发器。
@@ -866,11 +837,12 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
               tableLayout="fixed"
               /*
                 行高从 74px 降到 38px 量级：
-                  size="small"（单元格上下 8px）+ 四个列都改成单行（标题和标签同一行、模块和分支同一行、
-                  文件名不再挂时间戳）+ scroll.x 给表格一个保底宽度，窄窗口横向滚而不是把列压成两行。
+                   size="small"（单元格上下 8px）+ 只保留「用例」「模块 / 分支」两列，均为单行；
+                   scroll.x 给表格一个保底宽度，窄窗口横向滚而不是把列压成两行。
+                断言迹与来源文件不占列表列：详情抽屉和「复制本用例」里仍完整保留，需要时能看到。
                 触发重扫/失败时只在「已有数据」上盖一层 loading，没数据时用骨架行（不闪、不跳）。
               */
-              scroll={{ x: 720 }}
+              scroll={{ x: 560 }}
               loading={loading && filtered.length > 0}
               showSorterTooltip={false}
               pagination={{

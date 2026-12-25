@@ -41,6 +41,9 @@ const pngSize = (p) => {
     const txt = read(log);
     check('演示模式能走完整套：启动→显示→（不弹 UAC）→成功→自动关闭，退出码 0', exit === 0, { exit, txt });
     check('动画防频闪：窗体开启双缓冲、动画帧只重绘进度条区域（实跑日志证明 DoubleBuffered=True）', /progress window shown doubleBuffered=True/.test(txt), txt);
+    const pos = /progress window shown doubleBuffered=True bounds=(-?\d+),(-?\d+),(\d+),(\d+) workingArea=(-?\d+),(-?\d+),(-?\d+),(-?\d+) gap=(\d+)/.exec(txt);
+    const px = pos ? pos.slice(1, 10).map(Number) : null;
+    check('小窗固定在主屏工作区右下角：右侧和底部各留 gap，不压任务栏也不溢出屏幕', !!px && px[2] > 0 && px[3] > 0 && px[0] + px[2] + px[8] === px[6] && px[1] + px[3] + px[8] === px[7], { px, txt });
     check('日志证明没有真的请求提权或启动安装器', /demo mode: pretend install/.test(txt) && !/requesting elevation/.test(txt) && !/silent installer running/.test(txt), txt);
     check('安装阶段拍到不确定进度的画面', /screenshot saved: -installing.png/.test(txt) && fs.existsSync(base + '-installing.png'), txt);
     check('完成态拍到 100% 的画面，且与安装中是两张不同的图', /update demo succeeded/.test(txt) && /screenshot saved: -done.png/.test(txt) && fs.existsSync(base + '-done.png'), txt);

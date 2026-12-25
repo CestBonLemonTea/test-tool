@@ -218,7 +218,10 @@ const unit = [
   // v1.14.0：半静默更新小窗（真 Windows PowerShell + WinForms 演示跑：安装中动画/完成 100%/失败不谎报）
   'test-update-progress.cjs',
   // v1.15.0：用例通过状态（新模板解析、两套勾选逻辑、指纹失效、只写本地、界面接线）
-  'test-case-pass.cjs'
+  'test-case-pass.cjs',
+  // 体验修复：敏感剪贴板到期清空（假定时器/假剪贴板纯逻辑）+ 用例列表精简与计数范围
+  'test-clipboard-secret.cjs',
+  'test-case-list-cleanup.cjs'
 ];
 
 /**

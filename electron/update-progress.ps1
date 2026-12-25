@@ -75,12 +75,23 @@ $script:form = New-Object System.Windows.Forms.Form
 $form = $script:form
 $form.Text = '正在更新 测试工作台'
 $form.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::None
-$form.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen
+# 半静默更新的进度窗固定在主屏工作区右下角（不居中、不挡正在操作的窗口，也不压任务栏）
+$form.StartPosition = [System.Windows.Forms.FormStartPosition]::Manual
 $form.ShowInTaskbar = $false
 $form.TopMost = $true
 $form.BackColor = [System.Drawing.Color]::White
 $form.ClientSize = New-Object System.Drawing.Size($W, $H)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+
+function Set-UBottomRight {
+  $wa = [System.Windows.Forms.Screen]::PrimaryScreen.WorkingArea
+  $gap = [int](12 * $sc)
+  $x = [Math]::Max($wa.Left, $wa.Right - $form.Width - $gap)
+  $y = [Math]::Max($wa.Top, $wa.Bottom - $form.Height - $gap)
+  $form.Location = New-Object System.Drawing.Point([int]$x, [int]$y)
+  return $wa
+}
+$script:wa = Set-UBottomRight
 # v1.14.0 实机反馈修复：动画每 33ms 重绘一次。WinForms 默认不双缓冲，整窗 Invalidate 会先擦白再画，
 # 肉眼就是整扇窗频闪。打开双缓冲（全部在后台位图里画完再一次性上屏），并且动画时只让进度条那一小块失效。
 # WinForms 把 DoubleBuffered 设成 protected，PowerShell 直接点不到；用反射调它自己的 setter。
@@ -290,7 +301,10 @@ function Start-Uinstaller {
 }
 
 $form.Add_Shown({
-    Write-Ulog ('progress window shown doubleBuffered=' + $script:dbProp.GetValue($form, $null))
+  # 显示前再按真实窗体尺寸和当前工作区定位一次，并把实测位置写进日志供自动核对
+  $script:wa = Set-UBottomRight
+  $b = $form.Bounds
+  Write-Ulog ('progress window shown doubleBuffered=' + $script:dbProp.GetValue($form, $null) + ' bounds=' + $b.X + ',' + $b.Y + ',' + $b.Width + ',' + $b.Height + ' workingArea=' + $script:wa.Left + ',' + $script:wa.Top + ',' + $script:wa.Right + ',' + $script:wa.Bottom + ' gap=' + [int](12 * $sc))
   $script:anim = 0.0
   if ($script:demoMs -gt 0) {
     $script:state = 'installing'

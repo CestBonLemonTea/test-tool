@@ -8,15 +8,7 @@
  */
 const updater = require('../updater');
 const openapi = require('../openapi');
-
-/**
- * 敏感内容复制后的清空定时器。
- *
- * 原来挂在 main.js 顶层，只有 clipboard:copy 用；
- * 现在它跟着通道一起搬过来，模块级单例，语义不变
- * （连续复制时取消上一个定时器，只保留最后一次）。
- */
-let clipboardTimer = null;
+const { createSecretClipboard } = require('../clipboard-secret');
 
 /**
  * openapi.parseOpenApi() 的返回（stats 那层上游只标了 `{stats: object}`）。
@@ -63,25 +55,12 @@ function register(deps) {
     logStartup
   } = deps;
 
-  handle('clipboard:copy', async (e, { text, secret }) => {
-    const value = String(text === undefined || text === null ? '' : text);
-    clipboard.writeText(value);
-    if (secret) {
-      const settings = getSettings();
-      const secs = Number(settings.clipboardClearSeconds || 0);
-      if (clipboardTimer) clearTimeout(clipboardTimer);
-      if (secs > 0) {
-        clipboardTimer = setTimeout(() => {
-          try {
-            if (clipboard.readText() === value) clipboard.clear();
-          } catch (err) {
-            /* ignore */
-          }
-        }, secs * 1000);
-      }
-    }
-    return true;
-  });
+  /**
+   * 敏感内容复制后的到期清空由 clipboard-secret 负责：到期先写空文本再 clear，
+   * 只有剪贴板仍是这次写入的密码时才清；之后任何一次新复制都会取消旧任务。
+   */
+  const secretClipboard = createSecretClipboard({ clipboard, getSettings });
+  handle('clipboard:copy', async (e, { text, secret }) => secretClipboard.copy(text, !!secret));
 
   // ---- 应用内更新（检查 / 下载 / 安装）----
   handle('update:check', async (e, { force } = {}) => updater.checkUpdate(!!force));

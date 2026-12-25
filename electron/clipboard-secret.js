@@ -1,0 +1,78 @@
+'use strict';
+/**
+ * 敏感剪贴板：复制密码后按设置延时清空，并且只清掉「我们自己写进去、之后没人动过」的那一份。
+ *
+ * 不直接依赖 Electron，定时器/剪贴板都从外面注入，方便在 Node 里用普通对象验证到期行为。
+ */
+
+/** Windows 剪贴板可能把换行归一成 CRLF；比较归属时只抹平这一种差异，不动正文其它字符。 */
+function normalizeClipboardText(text) {
+  return String(text === undefined || text === null ? '' : text).replace(/\r\n?/g, '\n');
+}
+
+/**
+ * @param {{ clipboard:{writeText:(s:string)=>void, readText:()=>string, clear:()=>void }, getSettings:()=>any, setTimer?:Function, clearTimer?:Function }} opts
+ */
+function createSecretClipboard(opts) {
+  const { clipboard, getSettings } = opts;
+  const setTimer = opts.setTimer || setTimeout;
+  const clearTimer = opts.clearTimer || clearTimeout;
+  let timer = null;
+  let generation = 0;
+
+  function cancelTimer() {
+    if (timer) {
+      try { clearTimer(timer); } catch (e) { /* ignore */ }
+      timer = null;
+    }
+  }
+
+  /**
+   * 先写入空文本，再调用 clear()。
+   * 前者会留下一条新的空剪贴板记录，后者清掉其它格式；任何一步失败都继续尝试另一步。
+   */
+  function wipe() {
+    try { clipboard.writeText(''); } catch (e) { /* ignore */ }
+    try { clipboard.clear(); } catch (e) { /* ignore */ }
+  }
+
+  function copy(text, secret) {
+    const value = String(text === undefined || text === null ? '' : text);
+    // 任何一次新复制都让上一份的到期任务失效：不能把后来复制的内容当成旧密码清掉
+    generation++;
+    cancelTimer();
+    clipboard.writeText(value);
+    if (!secret) return true;
+
+    let secs = 30;
+    try {
+      const settings = getSettings();
+      if (settings && settings.clipboardClearSeconds !== undefined && settings.clipboardClearSeconds !== null) secs = Number(settings.clipboardClearSeconds);
+    } catch (e) { /* 读不到设置也按默认 30 秒保护 */ }
+    if (!(secs > 0)) return true;
+
+    const mine = generation;
+    timer = setTimer(() => {
+      if (mine !== generation) return;
+      timer = null;
+      let stillOurs = true;
+      try {
+        stillOurs = normalizeClipboardText(clipboard.readText()) === normalizeClipboardText(value);
+      } catch (e) {
+        // 读回失败时无法确认归属，按敏感内容处理：宁可清掉，也不让密码继续躺在剪贴板里
+        stillOurs = true;
+      }
+      if (stillOurs) wipe();
+    }, Math.round(secs * 1000));
+    return true;
+  }
+
+  function cancel() {
+    generation++;
+    cancelTimer();
+  }
+
+  return { copy, cancel, isPending: () => !!timer };
+}
+
+module.exports = { createSecretClipboard, normalizeClipboardText };
