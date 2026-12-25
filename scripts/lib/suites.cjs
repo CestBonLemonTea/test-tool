@@ -230,7 +230,9 @@ const unit = [
 'test-api-send.cjs',
 'test-report-diff.cjs',
 'test-bugs-ledger.cjs',
-'test-quick-palette.cjs'
+'test-quick-palette.cjs',
+// v1.16.1：缺陷详情/编辑专属弹窗对齐原型 + 侧边栏分组跟随路由（快捷窗跳转同步高亮）
+'test-v1161-fixes.cjs'
 ];
 
 /**

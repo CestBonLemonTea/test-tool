@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { SettingOutlined, LockOutlined } from '@ant-design/icons';
 import Icon from '../icons';
 import { BRAND_ICON } from '../assets/brand';
@@ -90,7 +90,28 @@ export default function Sidebar({ route, onNavigate, counts, onLock, trashCount 
     return '';
   })();
   const [picked, setPicked] = useState<string>('');
-  /** 用户手动选过就用他的选择；没选过就跟着路由走（不写进 localStorage，见上） */
+  /**
+   * v1.16.1：路由一变（快捷窗 Ctrl+Alt+K 跳转 / 页面之间 onNavigate 等）就把分组
+   * 切到这条路由所在的那组。
+   *
+   * 旧版只靠 `picked || groupOfRoute`：用户只要手点过一次分组标签（picked 非空），
+   * 之后从快捷窗跳到别组的页面时侧栏还停在旧组 —— 新页面的入口根本不在眼前，
+   * 看起来就像「没同步」。现在：手点标签还是立即生效（不触发路由变化，不会被拉回去）；
+   * 但是：路由必须按**对象身份**当依赖 —— 快捷窗跳到与当前**同一个路由**时，
+   * type/key 的字符串没变但 setRoute 仍传了一个新对象；只盯字符串就不会触发，
+   * 侧栏还是停在手点的旧组。手点标签不碰 route 对象，所以不会被这个 effect 拉回去。
+   */
+  useEffect(() => {
+    for (const g of groups) {
+      if (g.items.some((it: any) => isActive(it))) {
+        setPicked(g.label);
+        return;
+      }
+    }
+    // 路由不在侧栏任何一组里（比如设置页）：保留用户当前停留的分组，不乱跳
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [route]);
+  /** 用户手动选过就先按他的选择；否则按路由反推（不写进 localStorage，见上） */
   const activeLabel = picked || groupOfRoute || groups[0].label;
   const activeGroup = groups.find((g) => g.label === activeLabel) || groups[0];
 

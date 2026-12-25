@@ -10,8 +10,8 @@
 
 | 项 | 值 |
 |---|---|
-| 当前版本 | **v1.16.0** |
-| 测试基线 | unit 档 **143 个套件 / 12607 项**（12595 通过 + 12 项显式跳过）全通过，本机约 1.9 分钟（2026-12-26 实测 112.8s）；另有 env 档 5 个套件（需真实 JDK/Python/Maven/JMeter，沿用 v1.8.0 实测 239 项） |
+| 当前版本 | **v1.16.1** |
+| 测试基线 | unit 档 **144 个套件 / 12662 项**（12650 通过 + 12 项显式跳过）全通过，本机约 1.9 分钟（2026-12-26 实测 113.0s）；另有 env 档 5 个套件（需真实 JDK/Python/Maven/JMeter，沿用 v1.8.0 实测 239 项） |
 | 运行环境 | Windows 10/11（x64），安装包约 123 MB |
 | 数据位置 | `%APPDATA%\测试工作台\` |
 
@@ -171,7 +171,7 @@ cd Project\test-tool
 npm install                                  # 依赖（lock 已可复现：npm ci 亦可）
 node scripts/build.mjs                       # 生产构建
 node scripts/build.mjs -- --preview          # 预览构建（含 mock，浏览器可开）
-npm test                                     # unit 档 143 套件（自检先跑）
+npm test                                     # unit 档 144 套件（自检先跑）
 npm run test:env                             # env 档 5 套件（需设 4 个目录变量，含 GUI 冒烟）
 npm run check                                # 提交前自检（10 类检查）
 ```
@@ -182,7 +182,7 @@ npm run check                                # 提交前自检（10 类检查）
 | 前端 | React 18.3 + antd 5.29 + TypeScript（esbuild 转译，不跑 tsc） |
 | 数据 | better-sqlite3（默认，WAL + 增量写盘）；`DSH_DB_DRIVER=sqljs` 可降级为 sql.js（WASM，整库重写 + tmp/fsync/rename）→ `data.db` |
 | 打包 | electron-builder（NSIS） |
-| 测试 | 自研轻量脚本，unit 档 **143 套件** + env 档 5 套件 |
+| 测试 | 自研轻量脚本，unit 档 **144 套件** + env 档 5 套件 |
 
 **打包发版一条入口**（别手拼流程）：
 

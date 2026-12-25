@@ -2188,7 +2188,18 @@ const mockRunDirs: string[] = [];
     url: String((payload && payload.url) || '')
   }),
   /** v1.16.0 预览桩：全局快捷窗事件（预览里没有主进程热键，永远不触发） */
-  onQuickSearch: (_cb: any) => () => {},
+  /**
+   * v1.16.1 预览桩：把订阅回调挂到 globalThis.__ttQuickSearch 上，
+   * 浏览器预览 / 走查脚本可以 `window.__ttQuickSearch()` 手动触发一次「快捷窗打开」。
+   * 真机走的是 preload 的 ipcRenderer.on('palette:open')，与这里无关。
+   */
+  onQuickSearch: (cb: any) => {
+    const g: any = globalThis;
+    g.__ttQuickSearch = typeof cb === 'function' ? cb : null;
+    return () => {
+      if (g.__ttQuickSearch === cb) g.__ttQuickSearch = null;
+    };
+  },
 allureFlaky: async () => ({ ok: true, runs: 2, flaky: [{ fullName: 't1', name: '正确用户名和密码登录成功', history: ['passed', 'failed', 'passed'], flaky: true }], errors: [] }),
     allureArchive: async (payload: any) => ({
       ok: true,

@@ -4,6 +4,17 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.16.1（缺陷详情/编辑按原型返工 + 快捷窗跳转后侧边栏分组同步）**：
+
+- 用户实测反馈：① 缺陷详情 / 编辑与原型差太多（直接套了通用 RecordDetail / RecordForm，成了 label 一行值的流水账，还出现「跟随当前环境」「从「接口记录」里选」等不属于缺陷的占位文案）；② 用快捷窗跳到指定模块后，主窗口到了、侧边栏分组却停在旧组（手点过分组标签后尤其容易复现）。
+- 新增 `src/components/BugLedger.tsx`（`BugFormModal` + `BugDetailModal`，只给 bugs 用）：编辑 / 新增 860 宽 —— 标题独占一行；严重级 / 状态各一排 `.bug-pill` 胶囊（致命/严重/一般/轻微/建议；待处理/处理中/已修待验/已关闭/不修，默认值从 fields 的 default 读）；三栏下拉 siteId/apiRef/runRef（labels 站点带环境段、allowClear/showSearch、被删记录给占位）；三栏文本 关联用例 / 发现日期 DatePicker(YYYY-MM-DD) / 修复版本；复现步骤与预期继续用 `StepsTableEditor`（规则不变：默认 2 空行、非末行回车下移、末行回车加行并跳、60/40、表下无说明文案）；备注、mode=tags 标签、☆收藏；底栏左删除（Popconfirm）右取消/保存。保存前 `normalizeSteps`，以原 data 打底再覆盖（不丢未知键），走 `api.saveRecord({collection:'bugs', id, data, tags, favorite})`。
+- 详情 860 宽：头部标题 + 严重级/状态胶囊（tone 映射 红/橙/紫/灰/蓝/绿）；`.bugdetail-meta` 四栏栅格（发现环境/关联接口/关联执行/发现日期/关联用例/修复版本），空值 `bugShow` → 「—」，关联名用 linkMap；「复现步骤与预期」只读表（`.bugdetail-steps` + `.jmx-table`，table-layout fixed，第二列 60%，空行过滤，无步骤给「还没有写复现步骤」）；备注/标签有才显示；底栏 删除 | 编辑 |「标记为「下一状态」」主按钮（NEXT_STATUS：待处理→处理中→已修待验→已关闭；快进只改 status、以当前 data 打底、tags/favorite 原样、成功 toast + onRecordUpdated）。
+- `CollectionPage.tsx`：conf.key === 'bugs' 时详情 / 表单走专属弹窗，其它集合仍走 `<RecordDetail {...detailProps} window />` / `<RecordForm>`；onEdit/onDeleted/onRecordUpdated 复用 detailProps，BugForm 的 tagOptions 取 opts.tags。
+- `Sidebar.tsx`：新增 `useEffect(() => { for (const g of groups) if (g.items.some(isActive)) { setPicked(g.label); return; } }, [route])` —— 按 route **对象身份**当依赖（不是 type/key 字符串）：快捷窗跳到同一路由时 setRoute 也传新对象，同样触发；手点分组标签不碰 route，不被拉回。修正了 v1.16.0 只靠 `picked || groupOfRoute` 在 picked 非空后不再跟随路由的问题。
+- `src/styles/08-bugs.css`：追加 `.bugmodal`（外壳 padding 清零；覆盖全局 `.ant-modal-body` 的 max-height/overflow，让中段 `.bugform-body` / `.bugdetail-body` 自己滚、头尾常驻）、`.bugform-*`、`.bug-pill`、`.bug-chip-*`、`.bugdetail-*`；颜色走 tokens、不用 rgba/hex 硬编码（蓝色用 color-mix(in srgb, var(--info) 12%, var(--surface))）。聚合 `src/styles.css` 已重拼。
+- 预览桩：`mockApi.onQuickSearch` 改为把回调挂到 `globalThis.__ttQuickSearch`（仍返回取消订阅函数），方便浏览器预览手动触发快捷窗走查；`test-quick-palette.cjs` 对应断言更新。
+- 集成：`test-dialog-width`（Modal 宽只能四档 → 两个弹窗都用 `DIALOG_W.xl` 860，去掉自造的 880）、`test-table-hover`（只读步骤表挂 `.jmx-table`）适配；新增 `scripts/test-v1161-fixes.cjs` 55 项并登记 `scripts/lib/suites.cjs`。
+- 验证：unit **144 套件 / 12662 项**（12650 通过 + 12 显式跳过，113.0s），selfcheck 0 错 0 警；`test-gui-smoke.cjs` 49/49、0 console/page error。浏览器预览实际走查：快速新建 → 编辑（胶囊/三栏/步骤表 3 步）→ 保存 → 详情 → 编辑回写 → 标记为处理中；手点「自动化 / 索引」后快捷窗跳 网站管理 / 报告分析（同路由与跨组），侧栏分组与选中项都正确切换。
 **v1.16.0（窄门「发一次」+ 契约结构 diff + 回归对比 + 缺陷台账 + 全局快捷窗）**：
 
 - 需求来源：与用户多轮原型讨论后拍板，四项一起做（"bug 台账以外的其他方案都同意"）；导出方案去掉禅道（专业版 Excel 导入需 xlsx，后续有需求再补），保留 Markdown 清单 / 通用 CSV / Jira CSV。原型图在 `_scratch/prototype-*.html` / `proto-*.png`。

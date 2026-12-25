@@ -710,7 +710,7 @@ function runParent() {
     const apiTs = read('src/platform/api.ts');
     check('api.ts：RendererApi 声明 onQuickSearch(cb) => 取消订阅函数', /onQuickSearch\(cb: \(data\?: any\) => void\): \(\) => void;/.test(apiTs));
     const mockTs = read('src/mockApi.ts');
-    check('mockApi.ts：有 onQuickSearch stub（返回取消订阅函数）', /onQuickSearch:\s*\(_cb: any\)\s*=>\s*\(\)\s*=>\s*\{\}/.test(mockTs));
+    check('mockApi.ts：有 onQuickSearch 桩（v1.16.1 起挂到 globalThis.__ttQuickSearch 供预览走查触发，返回取消订阅函数）', /onQuickSearch:\s*\(cb: any\)\s*=>\s*\{[\s\S]{0,420}__ttQuickSearch[\s\S]{0,220}return \(\) =>/.test(mockTs));
 
     const compSrc = read('src/components/QuickPalette.tsx');
     check('QuickPalette.tsx：订阅 api.onQuickSearch，并在卸载时调用取消订阅', /onQuickSearch/.test(compSrc) && /typeof off === 'function'/.test(compSrc) && /off\(\)/.test(compSrc));

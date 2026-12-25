@@ -42,6 +42,7 @@ import ImportReportModal from './ImportReportModal';
 import CurlImportModal from './CurlImportModal';
 // v1.16.0（批 C）：缺陷记录专属的「导出清单」弹窗（Markdown / 通用 CSV / Jira CSV）
 import BugExportModal from './BugExportModal';
+import { BugDetailModal, BugFormModal } from './BugLedger';
 import PageShell from './shell/PageShell';
 import { parseAccounts, accountTagsOf, AccountRow } from './AccountsEditor';
 import { OverflowTip } from './OverflowTip';
@@ -3030,26 +3031,62 @@ export default function CollectionPage({
         抽屉（Drawer）外壳代码仍保留但不再触发。
         两条路径都走同一个 RecordDetail，detailProps 里那份 extraBody（报告摘要）也跟着窗口走。
       */}
-      <RecordDetail {...detailProps} window />
+      {/*
+        v1.16.1：缺陷台账的详情 / 编辑用专属弹窗（BugLedger.tsx）。
+        通用 RecordDetail / RecordForm 是「label 一行、值一行」的版式，和缺陷原型差太多；
+        只有 bugs 走这套，其它集合继续走原来的通用那两个。
+      */}
+      {conf.key === 'bugs' ? (
+        detail ? (
+          <BugDetailModal
+            record={detail}
+            linkMap={linkMap}
+            onClose={() => setDetail(null)}
+            onEdit={detailProps.onEdit}
+            onDeleted={detailProps.onDeleted}
+            onRecordUpdated={detailProps.onRecordUpdated}
+          />
+        ) : null
+      ) : (
+        <RecordDetail {...detailProps} window />
+      )}
 
-      <RecordForm
-        // key 用「记录 id + 打开次数」：每次打开都强制重挂载，
-        // 避免上次编辑残留（比如加了账号没保存，下次打开还在）
-        key={`${formRecord && formRecord.id ? formRecord.id : 'new'}-${formSeq}`}
-        open={formOpen}
-        conf={conf}
-        record={formRecord}
-        prefill={formPrefill}
-        warnings={formWarnings}
-        onClose={() => setFormOpen(false)}
-        onSaved={(saved: any) => {
-          loadAll();
-          onCounts();
-          // 网站信息改了（根地址 / 环境标签）→ 页头的当前环境胶囊也要跟着变
-          if (capabilitiesOf(conf).envRefreshOnSave) refreshEnv();
-          if (detail && saved && detail.id === saved.id) setDetail(saved);
-        }}
-      />
+      {conf.key === 'bugs' ? (
+        <BugFormModal
+          key={`bugform-${formRecord && formRecord.id ? formRecord.id : 'new'}-${formSeq}`}
+          open={formOpen}
+          conf={conf}
+          record={formRecord}
+          tagOptions={Array.isArray((opts as any).tags) ? ((opts as any).tags as string[]) : []}
+          onClose={() => setFormOpen(false)}
+          onSaved={(saved: any) => {
+            loadAll();
+            onCounts();
+            if (detail && saved && detail.id === saved.id) setDetail(saved);
+          }}
+          onDeleted={detailProps.onDeleted}
+        />
+      ) : (
+  <RecordForm
+          // key 用「记录 id + 打开次数」：每次打开都强制重挂载，
+          // 避免上次编辑残留（比如加了账号没保存，下次打开还在）
+          key={`${formRecord && formRecord.id ? formRecord.id : 'new'}-${formSeq}`}
+          open={formOpen}
+          conf={conf}
+          record={formRecord}
+          prefill={formPrefill}
+          warnings={formWarnings}
+          onClose={() => setFormOpen(false)}
+          onSaved={(saved: any) => {
+            loadAll();
+            onCounts();
+            // 网站信息改了（根地址 / 环境标签）→ 页头的当前环境胶囊也要跟着变
+            if (capabilitiesOf(conf).envRefreshOnSave) refreshEnv();
+            if (detail && saved && detail.id === saved.id) setDetail(saved);
+          }}
+        />
+
+      )}
 
       {/*
         v1.16.0（批 C）：缺陷清单导出（只对 bugs 集合挂）。
