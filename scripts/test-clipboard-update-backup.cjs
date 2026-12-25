@@ -14,7 +14,7 @@ const check = (name, cond, extra) => results.push({ name, ok: !!cond, extra: con
 const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 /* ---------- 1. 剪贴板提示文案：纯函数 + 真实 secret clipboard 回执 ---------- */
-{
+async function testClipboardChain() {
   const src = read('src/utils/clipboardHint.ts');
   const out = esbuild.transformSync(src, { loader: 'ts', format: 'cjs', target: 'node18' });
   const mod = { exports: {} };
@@ -38,14 +38,60 @@ const read = (rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
     return { secret, get scheduled() { return scheduled; } };
   };
   const h15 = mk(15);
-  const ret15 = h15.secret.copy('p', true);
+  const ret15 = await h15.secret.copy('p', true);
   check('主进程回执：设置 15 秒 → clearAfterSeconds=15，定时器也是 15 秒', ret15 && ret15.ok === true && ret15.clearAfterSeconds === 15 && h15.scheduled.ms === 15000, ret15);
   const h0 = mk(0);
-  const ret0 = h0.secret.copy('p', true);
+  const ret0 = await h0.secret.copy('p', true);
   check('主进程回执：0 秒 → clearAfterSeconds=0，不挂定时器', ret0 && ret0.ok === true && ret0.clearAfterSeconds === 0 && !h0.scheduled, ret0);
   const h30 = mk(undefined);
-  const ret30 = h30.secret.copy('p', true);
+  const ret30 = await h30.secret.copy('p', true);
   check('主进程回执：设置缺省 → 默认 30 秒且回执同值', ret30 && ret30.clearAfterSeconds === 30 && h30.scheduled.ms === 30000, ret30);
+
+  /* v1.15.3 线上回归：Electron 45 的 clipboard.readText()/writeText() 返回 Promise。
+     旧实现把 Promise 当字符串比对，永远「不是我们写的」→ 到期不清。这里用返回 Promise 的假剪贴板锁死。 */
+  const mkAsync = (secs) => {
+    let text = '';
+    let scheduled = null;
+    const calls = [];
+    const board = {
+      readText: async () => text,
+      writeText: async (s) => { calls.push('write:' + s); text = s; },
+      clear: () => { calls.push('clear'); text = ''; }
+    };
+    const secret = createSecretClipboard({
+      clipboard: board,
+      getSettings: () => ({ clipboardClearSeconds: secs }),
+      setTimer: (fn, ms) => { scheduled = { fn, ms }; return 1; },
+      clearTimer: () => {}
+    });
+    return { secret, board, calls, get scheduled() { return scheduled; }, get text() { return text; }, setText: (s) => { text = s; } };
+  };
+  const a15 = mkAsync(15);
+  const retA15 = await a15.secret.copy('Async-Passw0rd!', true);
+  const pendingA15 = a15.scheduled && a15.scheduled.ms === 15000 && a15.text === 'Async-Passw0rd!';
+  await a15.scheduled.fn();
+  check('异步剪贴板（Electron 45）：writeText 完成后才挂 15 秒定时器；readText 返回 Promise 时到期仍能清空', retA15 && retA15.clearAfterSeconds === 15 && !!pendingA15 && a15.text === '' && a15.calls.join('|') === 'write:Async-Passw0rd!|write:|clear', { retA15, pendingA15, calls: a15.calls });
+
+  const aChg = mkAsync(15);
+  await aChg.secret.copy('pwd-a', true);
+  aChg.setText('用户后来自己复制的内容');
+  await aChg.scheduled.fn();
+  check('异步剪贴板：到期读到的是别的内容（await 后才比对）→ 清空调用一次都不发', aChg.text === '用户后来自己复制的内容' && aChg.calls.join('|') === 'write:pwd-a', aChg.calls);
+
+  const aNew = mkAsync(15);
+  await aNew.secret.copy('pwd-old', true);
+  const oldTask = aNew.scheduled.fn;
+  await aNew.secret.copy('pwd-new', true);
+  await oldTask();
+  check('异步剪贴板：旧到期任务在新复制之后才跑 → 作废，不清掉新密码', aNew.text === 'pwd-new' && aNew.calls.join('|') === 'write:pwd-old|write:pwd-new', aNew.calls);
+
+  const aReject = mkAsync(15);
+  aReject.board.writeText = async (s) => { if (s === '') throw new Error('write empty rejected'); aReject.calls.push('write:' + s); };
+  aReject.board.clear = () => { aReject.calls.push('clear'); throw new Error('clear threw'); };
+  await aReject.secret.copy('pwd-reject', true);
+  let rejectThrew = false;
+  try { await aReject.scheduled.fn(); } catch (e) { rejectThrew = true; }
+  check('异步剪贴板：到期写空文本的 Promise 被拒绝、clear 抛错 → 都吞掉不外抛，任务不炸', rejectThrew === false);
 
   const acc = read('src/components/AccountsEditor.tsx');
   check('账号编辑器：密码/账号复制提示都走实际回执 helper', /clipboardHint\('密码已复制', receipt\)/.test(acc) && /clipboardHint\('账号已复制', receipt\)/.test(acc));
@@ -231,7 +277,12 @@ async function testUpdateStore() {
   const page = read('src/pages/SettingsPage.tsx');
   check('设置页用 useSyncExternalStore 订阅常驻 store', /useSyncExternalStore\(subscribeUpdateStore, getUpdateSnapshot, getUpdateSnapshot\)/.test(page));
   check('设置页的检查/下载/取消/安装全部走 store，不自己发 IPC 也不设本地进度状态', /await checkForUpdate\(/.test(page) && /await startUpdateDownload\(\)/.test(page) && /await cancelUpdateDownload\(/.test(page) && /await installReadyUpdate\(\)/.test(page) && !/api\.update(Check|Download|Cancel|Install)/.test(page) && !/setUpdateState|setUpdatePct|downloadSeq/.test(page));
-  check('设置页失败态说明重试从头下载、完成后校验', /重试会从头下载；下载完成后会校验文件完整性/.test(page));
+  const aboutStart = page.indexOf('id="sec-about"');
+  const about = page.slice(aboutStart, page.indexOf('<Modal', aboutStart));
+  const aboutActions = about.slice(about.indexOf('icon={<CloudDownloadOutlined />}'), about.indexOf("{updateState === 'latest'"));
+  check('关于区：检查更新组在前，缓存按钮组在后，四个按钮同一行', aboutActions.indexOf('检查更新') >= 0 && aboutActions.indexOf('重新检查更新（忽略缓存）') > aboutActions.indexOf('检查更新') && aboutActions.indexOf('打开下载目录') > aboutActions.indexOf('重新检查更新（忽略缓存）') && aboutActions.indexOf('清理更新缓存') > aboutActions.indexOf('打开下载目录'), aboutActions.slice(0, 160));
+  check('关于区：解释性文案已砍掉（重试说明、缓存标题与脚注、待安装提示、DPAPI/热键解释）', about.length > 0 && !/重试会从头下载|下载完成后会校验文件完整性|更新包缓存|下载更新时先放在这里|待安装的包会保留|下次启动会自动清掉|DPAPI 异常|唤起窗口/.test(about));
+  check('关于区：保留下载目录与缓存概况', /下载目录：\{updateCache/.test(about) && /现有 \$\{updateCache\.fileCount\} 个文件/.test(about) && /暂无缓存文件/.test(about));
 }
 
 /* ---------- 3. 每日自动备份开关：schema + 真实 store（临时目录）+ 接线 ---------- */
@@ -296,6 +347,7 @@ async function testAutoBackup() {
 }
 
 (async () => {
+  await testClipboardChain();
   await testUpdateStore();
   await testAutoBackup();
   let pass = 0;

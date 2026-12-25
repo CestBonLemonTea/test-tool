@@ -4,6 +4,12 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.15.3（剪贴板到期真正清空 + 设置-关于去冗）**：
+
+- 剪贴板根因：Electron 45 起 `clipboard.readText()` / `writeText()` 返回 Promise。`electron/clipboard-secret.js` 旧实现同步调用 `writeText`，到期时拿 `readText()` 返回的 Promise 与密码字符串做 `normalizeClipboardText` 比对，永不相等 → `stillOurs=false` → 永远不清。v1.15.2 只把提示秒数改成按实际回执显示，没有发现这层异步差异。修复：`copy()` / `expire()` / `wipe()` 全部改 async 并 await 读写；`copy()` 先记 `mine=++generation`，等待写入完成后仅当 `mine===generation` 才 `setTimer(() => expire(mine,value), delayMs)`；`expire()` await `readText()` 后再查一次 generation，内容仍是本次写入的（CRLF/LF 归一）或读回抛错才 `wipe()`（先 await `writeText('')`，再 await `clear()`）；注入的同步假剪贴板也兼容。IPC `clipboard:copy` 本就 async，返回回执结构不变。`scripts/test-clipboard-secret.cjs` 改为 await 异步调用并新增假异步剪贴板 4 条（到期清空、内容被换不误清、旧期限被新复制作废、写/清失败不外抛），23 项全过；`scripts/test-clipboard-update-backup.cjs` 的 15 秒链路改 await。真实 Electron 45.7.0 隔离数据目录探针：settings 设 15 → `api.copy(pwd,true)` 回执 `{ok:true,clearAfterSeconds:15}`；列表快捷复制后 15.6s 剪贴板为空；详情页复制密码 T+14.0s 仍在、T+15.2s 起为空；用户原剪贴板已恢复，探针实例已关闭。
+- 设置 → 关于去冗（`src/pages/SettingsPage.tsx`）：信息行「密码字段」不可用时只显示「不可用」（去掉「DPAPI 异常，无法保存敏感字段」），「热键 Ctrl+Alt+T」去掉「唤起窗口」；「打开下载目录」「清理更新缓存」从原 `.update-cache` 卡片搬进检查更新按钮所在的操作行，按钮顺序固定为 检查更新 → 重新检查更新（忽略缓存）→ 打开下载目录 → 清理更新缓存，状态文字排在按钮之后；删除「更新包缓存」标题及括号说明、底部「下次启动会自动清掉…」整段、失败态「重试会从头下载；下载完成后会校验文件完整性」说明、缓存概况里的「待安装的包会保留」解释；发现新版本不再附「（当前 vX）」；校验失败警告压缩为一行「取不到官方校验文件，无法校验安装包完整性，不能自动下载：{原因}」+ Releases 地址。保留下载目录、缓存文件数/占用、下载进度/取消、立即安装并重启、检查更新与缓存按钮的全部动作和禁用条件。`scripts/test-clipboard-update-backup.cjs` 更新为 64 项：新增按钮同行动作区顺序、解释性文案已移除、下载目录与缓存概况保留三条静态断言。预览 e2e `_scratch/2026-12-25/walk-about-compact.cjs` 9/9 全过，截图 `_scratch/2026-12-25/about-compact.png`。
+- 边界：删除标签的语义本版未改（仍只从候选列表移除，存量记录上的标签保留）；同步清理或删除前提示待用户拍板。v1.15.2 的每日自动备份开关、后台下载续跑、缓存清理策略不动。验证与基线：unit **138 套件 / 11977 项**（11971 通过 + 6 显式跳过，145.9s），selfcheck 0 错 0 警（188 脚本）；真实 Electron 桌面端复验了列表快捷复制与详情复制密码两条路径，其余复制入口共用同一通道未逐个真机手点。
+
 **v1.15.2（三处体验修复 + 更新包缓存方案 A：提示按实际秒数、下载切页不断、自动备份可关、缓存可见可清）**：
 
 - 剪贴板：`electron/clipboard-secret.js` 的 `copy()` 回执由布尔值改为 `{ ok:true, clearAfterSeconds }`（普通内容或关闭自动清空时为 0），到期定时仍按主进程实时设置并只清自己写入的那份；新增 `src/utils/clipboardHint.ts`，设置页、`RecordDetail.tsx`、`AccountsEditor.tsx`、`CollectionPage.tsx` 等复制入口统一按回执生成提示（15 秒就写 15 秒，关闭就明说不自动清），复制失败报错不报成功。真实 Electron 剪贴板探针 15 秒设置下 15.5 秒读回为空；安装包各入口待实机手感复验。

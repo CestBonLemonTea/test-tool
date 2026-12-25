@@ -1546,9 +1546,9 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             数据结构 <b>v{info && info.schemaVersion ? info.schemaVersion : 1}</b>
           </span>
           <span>
-            密码字段 <b>{info && info.encryptionAvailable ? 'Windows DPAPI 加密' : '不可用（DPAPI 异常，无法保存敏感字段）'}</b>
+            密码字段 <b>{info && info.encryptionAvailable ? 'Windows DPAPI 加密' : '不可用'}</b>
           </span>
-          <span className="muted">热键 Ctrl+Alt+T 唤起窗口</span>
+          <span className="muted">热键 Ctrl+Alt+T</span>
         </div>
 
         <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--line-soft)' }}>
@@ -1574,6 +1574,12 @@ export default function SettingsPage({ boot, onChanged }: Props) {
                 disabled={updating || updateState === 'downloading'}
               />
             </Tooltip>
+            <Button size="small" icon={<FolderOpenOutlined />} onClick={doOpenUpdateDir}>
+              打开下载目录
+            </Button>
+            <Button size="small" icon={<DeleteOutlined />} loading={cleaningCache} disabled={updateState === 'downloading'} onClick={doCleanUpdateCache}>
+              清理更新缓存
+            </Button>
             {updateState === 'latest' ? (
               <span className="muted" style={{ fontSize: 12 }}>
                 已是最新版本
@@ -1581,7 +1587,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             ) : null}
             {updateState === 'found' && updateInfo ? (
               <span style={{ fontSize: 12, color: 'var(--primary)' }}>
-                发现新版本 <b>v{updateInfo.latest}</b>（当前 v{updateInfo.current}）
+                发现新版本 <b>v{updateInfo.latest}</b>
               </span>
             ) : null}
             {updateState === 'downloading' ? (
@@ -1643,12 +1649,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
                   }}
                 >
                   <div style={{ marginBottom: 2 }}>
-                    ⚠ 取不到官方校验文件（latest.yml），无法校验安装包完整性，所以不能自动下载。
-                  </div>
-                  <div style={{ opacity: 0.85 }}>原因：{updateInfo.integrity.message || '未知'}</div>
-                  <div style={{ marginTop: 4, opacity: 0.85 }}>
-                    常见原因是网络访问不了 GitHub 的资源域名（它的下载地址会跳转到
-                    release-assets.githubusercontent.com）。可以挂代理重试，或者到 Releases 页面手动下载：
+                    ⚠ 取不到官方校验文件，无法校验安装包完整性，不能自动下载：{updateInfo.integrity.message || '未知原因'}
                   </div>
                   <div className="mono" style={{ marginTop: 2, fontSize: 11.5, wordBreak: 'break-all' }}>
                     https://github.com/CestBonLemonTea/test-tool/releases/latest
@@ -1667,9 +1668,6 @@ export default function SettingsPage({ boot, onChanged }: Props) {
               <Button type="primary" size="small" onClick={doDownloadUpdate}>
                 重试下载
               </Button>
-              <span className="muted" style={{ fontSize: 12, marginLeft: 10 }}>
-                重试会从头下载；下载完成后会校验文件完整性
-              </span>
             </div>
           ) : null}
 
@@ -1679,32 +1677,17 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             </Button>
           ) : null}
 
-          <div className="update-cache" style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--line-soft)', maxWidth: 680 }}>
-            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>
-              <b>更新包缓存</b>
-              <span className="muted">（下载更新时先放在这里，安装后不会长期保留）</span>
-            </div>
-            <div className="mono muted" style={{ fontSize: 12, wordBreak: 'break-all', lineHeight: 1.7 }}>
+          <div className="update-cache muted" style={{ marginTop: 8, fontSize: 12, lineHeight: 1.7 }}>
+            <span className="mono" style={{ wordBreak: 'break-all' }}>
               下载目录：{updateCache && updateCache.dir ? updateCache.dir : '读取中…'}
-            </div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
-              <Button size="small" icon={<FolderOpenOutlined />} onClick={doOpenUpdateDir}>
-                打开下载目录
-              </Button>
-              <Button size="small" icon={<DeleteOutlined />} loading={cleaningCache} disabled={updateState === 'downloading'} onClick={doCleanUpdateCache}>
-                清理更新缓存
-              </Button>
-              <span className="muted" style={{ fontSize: 12 }}>
-                {updateCache && updateCache.fileCount > 0
-                  ? `现有 ${updateCache.fileCount} 个文件 · ${fmtBytes(updateCache.totalBytes || 0)}${updateCache.installerCount ? ` · 其中 ${updateCache.installerCount} 个安装包` : ''}${updateCache.pendingName ? ' · 待安装的包会保留' : ''}`
-                  : updateCache
-                    ? '暂无缓存文件'
-                    : ''}
+            </span>
+            {updateCache ? (
+              <span style={{ marginLeft: 10 }}>
+                {updateCache.fileCount > 0
+                  ? `现有 ${updateCache.fileCount} 个文件 · ${fmtBytes(updateCache.totalBytes || 0)}${updateCache.installerCount ? ` · 其中 ${updateCache.installerCount} 个安装包` : ''}`
+                  : '暂无缓存文件'}
               </span>
-            </div>
-            <div className="muted" style={{ fontSize: 12, marginTop: 5, lineHeight: 1.7 }}>
-              下次启动会自动清掉旧安装包与遗留的下载残包；下载失败或取消时本次未下完的包会立即删除。下载中不能清理。
-            </div>
+            ) : null}
           </div>
         </div>
       </div>
