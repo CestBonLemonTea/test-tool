@@ -4,6 +4,15 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.13.2 的行为变化（打包不再闪黑框 + 未设置环境改灰色「环境」标签）**：
+
+- 黑框根因：不是外层窗口没藏好，而是测试 `test-updater` 的真跑段调用了应用里同一套「退出后安装」等待器；旧写法 `spawn(cmd, { detached: true, windowsHide: true })` 在本机 Node 22 + Win11 默认 Windows Terminal 下仍会弹出可见终端（去掉 `detached` 又会被父进程退出时带走，装不上更新）
+- 修复：`electron/updater.js` 新增 `buildWaiterLauncher()`（纯 ASCII VBScript，`WScript.Shell.Run(cmd, 0, False)`，0 = SW_HIDE）与 `spawnWaiter()`（写下载目录的 `launch-waiter-hidden.vbs`，再用系统自带 GUI 程序 `wscript.exe //B //NoLogo <vbs> <batch>` 启动，保留 `detached: true`）；`launchWhenExited` 改调 `spawnWaiter`，批处理、环境变量透传、第一行日志握手与失败兜底都未改；自动更新点「退出并安装」共用此函数，一并受益
+- 界面：`src/features/env/listColumns.tsx` 的 `SiteEnvToggle` 未设置态从 `Button type="link"「设为环境」` 改为灰色「环境」`Tag`（`color="default"` + `site-env-tag-off`），已设置的绿色「环境」标签不动；两态同一形状同一文案，均可鼠标点击 / Enter / Space 切换；保存中加 `site-env-tag-busy` 降低透明度并忽略重复点击（`aria-busy`）；Tooltip 仍说明点一下会加入/取消。`src/styles/05-features.css` 删除 `.site-env-btn` 规则并新增 `.site-env-tag-off` / `:hover` / `.site-env-tag-busy`
+- 测试：`scripts/test-updater.cjs` 75 → **80 项**（启动器纯 ASCII、wscript 外壳、`sh.Run cmd, 0, False`、不再用 detached+windowsHide 旧组合；真跑段走新路径）；`scripts/test-site-env-ui.cjs` 仍 **143 项**，断言改为两态都是「环境」Tag（绿/灰、aria-pressed/aria-busy、可点可键盘、无 Button）；全量 unit **132 套件 / 11756 项**（11750 通过 + 6 项显式跳过，131.1s），`selfcheck` 0 错 0 警；全量测试期间窗口监控无任何控制台/终端类窗口（只有微信/Edge/知犀等无关应用的非控制台窗口）；预览版真实鼠标/键盘实走 **22 项**全过
+- 文档：`README.md` 版本与测试基线；`docs/接续指南.md` 状态表；`scripts/release-notes/v1.13.2.md`
+- 未改：环境数据模型/迁移 v13/落盘/排序/「可切换」列位置/首列小标签/更新下载校验链路；预览 mock 初始全绿的既有现象仍在
+
 **v1.13.1 的行为变化（修 v1.13.0 的「环境开关」气泡残留）**：
 
 - 现象：网站管理「可切换」列点「设为环境」或点绿色「环境」标签取消后，记录按「最近修改」置顶重排；鼠标不动时，提示气泡仍挂在屏幕上（旧节点被替换没收到 mouseleave；Chrome 在布局变化后给鼠标底下的新节点补发 mouseenter，邻居行的工具提示也会被顺手打开）

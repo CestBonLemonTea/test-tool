@@ -169,14 +169,15 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
    *      而那个等待器就是 $INSTDIR\test-tool.exe，等于自己举报自己。
    *
    * 定稿：**cmd 当载体**（在 System32，路径不命中）+ 循环里用 PowerShell 查存活（cmd 的子进程）。
-   * 本节除了读源码，还有两段**真跑**：机制本身、以及「父进程退出后等待器还活着」。
+   * v1.13.2：载体外面再套一层 wscript.exe（GUI 子系统，没有控制台）隐藏启动，见 buildWaiterLauncher。
+   * 本节除了读源码，还有两段**真跑**：机制本身、以及「父进程退出后等待器还活着」，都走生产同一个 spawnWaiter。
    */
   {
     const fs = require('fs');
     const os = require('os');
     const path = require('path');
     const { spawn } = require('child_process');
-    const { buildWaiterBatch } = require('../electron/updater.js');
+    const { buildWaiterBatch, buildWaiterLauncher, spawnWaiter } = require('../electron/updater.js');
 
     const batch = buildWaiterBatch('C:\\Users\\me\\AppData\\Local\\Temp\\test-tool-update\\test-tool-Setup-1.2.3-x64.exe');
     check('等待器用 PowerShell 查进程存活', /powershell -NoProfile[\s\S]{0,200}?Get-Process -Id %TT_WAIT_PID%/.test(batch), batch.slice(0, 240));
@@ -188,13 +189,26 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     check('有轮询上限（不会永远等下去）', /polls% gtr 240/.test(batch), 'no cap');
     check('留了测试钩子 TT_WAIT_NOOP（生产不设，测试里不能真弹安装包）', /TT_WAIT_NOOP/.test(batch), 'no noop hook');
 
+    const launcher = buildWaiterLauncher();
+    check('隐藏启动器是纯 ASCII 的 VBScript（wscript 是 GUI 子系统，本身没有控制台）',
+      /^[\x09\x0a\x0d\x20-\x7e]*$/.test(launcher) && /CreateObject\("WScript\.Shell"\)/.test(launcher), launcher);
+    check('启动器用 SW_HIDE 起 cmd 且不等它退出（sh.Run cmd, 0, False）',
+      /sh\.Run cmd, 0, False/.test(launcher), launcher);
+    check('启动器从环境取 ComSpec、批处理路径走参数（中文与空格路径不落进 VBS）',
+      /ExpandEnvironmentStrings\("%ComSpec%"\)/.test(launcher) && /WScript\.Arguments\(0\)/.test(launcher), launcher);
+
     const updaterSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'updater.js'), 'utf8');
     const launchBlock = updaterSrc.slice(updaterSrc.indexOf('function launchWhenExited'), updaterSrc.indexOf('async function install'));
     check(
-      '**等待器不是安装目录里的 exe**（用 ComSpec/cmd，别用 process.execPath —— NSIS 按路径判「在运行」）',
-      /spawn\(process\.env\.ComSpec \|\| 'cmd\.exe'/.test(launchBlock) && !/spawn\(process\.execPath/.test(launchBlock),
+      '**等待器不是安装目录里的 exe**（wscript 外壳 + cmd 载体，别用 process.execPath —— NSIS 按路径判「在运行」）',
+      /spawnWaiter\(/.test(launchBlock) && !/spawn\(process\.execPath/.test(launchBlock) && !/spawn\(process\.env\.ComSpec/.test(launchBlock),
       'waiter still runs as app exe'
     );
+    const waiterSpawnBlock = updaterSrc.slice(updaterSrc.indexOf('function spawnWaiter'), updaterSrc.indexOf('async function launchWhenExited'));
+    check('spawnWaiter 用 wscript.exe 起 GUI 外壳（不是控制台程序）',
+      /spawn\('wscript\.exe'/.test(waiterSpawnBlock), 'not wscript');
+    check('等待器 detached 启动（熬过父进程退出），且不再用 detached + windowsHide 组合（Win11 终端会弹窗）',
+      /detached:\s*true/.test(waiterSpawnBlock) && !/windowsHide/.test(waiterSpawnBlock), 'visible console combo back');
     check('launchWhenExited 接住 spawn 的 error 事件', /child\.on\('error'/.test(launchBlock), 'no error handler');
     check('launchWhenExited 有启动握手（等日志文件出现）', /statSync\(logPath\)/.test(launchBlock), 'no handshake');
     check('握手有上限（不会把 IPC 卡死）', /LAUNCH_HANDSHAKE_MS/.test(updaterSrc), 'no deadline');
@@ -219,16 +233,12 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
       fs.writeFileSync(batchPath, buildWaiterBatch('C:/no/such/setup.exe'), 'ascii');
 
       const sleeper = spawn(process.execPath, ['-e', 'setTimeout(function(){}, 60000)'], { stdio: 'ignore' });
-      spawn(process.env.ComSpec || 'cmd.exe', ['/c', batchPath], {
-        stdio: 'ignore',
-        windowsHide: true,
-        env: Object.assign({}, process.env, {
-          TT_WAIT_PID: String(sleeper.pid),
-          TT_WAIT_TARGET: 'C:/no/such/setup.exe',
-          TT_WAIT_LOG: logPath,
-          TT_WAIT_NOOP: '1'
-        })
-      });
+      spawnWaiter(batchPath, dir, Object.assign({}, process.env, {
+        TT_WAIT_PID: String(sleeper.pid),
+        TT_WAIT_TARGET: 'C:/no/such/setup.exe',
+        TT_WAIT_LOG: logPath,
+        TT_WAIT_NOOP: '1'
+      }));
 
       const readLog = () => {
         try {
@@ -276,12 +286,13 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
         TT_WAIT_NOOP: '1'
       });
 
-      // 替身父进程：起完 detached cmd 立刻退出（模拟 app.quit()）
+      // 替身父进程：走生产的 spawnWaiter（wscript 隐藏外壳）起完等待器立刻退出（模拟 app.quit()）
+      const updaterPath = path.join(__dirname, '..', 'electron', 'updater.js');
       const parentScript =
-        'const {spawn}=require("child_process");' +
-        'spawn(process.env.ComSpec||"cmd.exe",["/c",process.argv[1]],{detached:true,stdio:"ignore",windowsHide:true,env:process.env});' +
+        'const {spawnWaiter}=require(process.argv[2]);' +
+        'spawnWaiter(process.argv[1],process.argv[3],process.env);' +
         'process.exit(0);';
-      const parent = spawn(process.execPath, ['-e', parentScript, batchPath], { stdio: 'ignore', env });
+      const parent = spawn(process.execPath, ['-e', parentScript, batchPath, updaterPath, dir], { stdio: 'ignore', env });
       await new Promise((r) => parent.on('exit', r));
 
       const readLog = () => {

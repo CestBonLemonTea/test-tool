@@ -1368,7 +1368,7 @@
  * 颜色一律走变量：绿 = --success（环境已点亮），灰 = --muted（未点亮的客观提示）。
  * ------------------------------------------------------------------ */
 
-/* 站点列表：已点亮 = 小绿标签（可点，点掉就取消环境）。⭐ 留给「收藏」，这里不抢。 */
+/* 站点列表：可切换标签（可点，键盘也能切）。⭐ 留给「收藏」，这里不抢。 */
 .site-env-tag {
   margin: 0;
   cursor: pointer;
@@ -1381,15 +1381,17 @@
   outline-offset: 2px;
   border-radius: var(--radius-sm);
 }
-/* 未点亮 = 文字按钮，默认低调，悬停才显形（列表里大部分站点都不是环境） */
-.site-env-btn {
-  padding: 0;
-  height: auto;
-  font-size: var(--fs-xs);
+/* v1.13.2：未点亮不再是文字按钮，也显示灰色「环境」标签（antd default 灰），悬停才稍微提亮 */
+.site-env-tag-off {
   color: var(--muted);
 }
-.site-env-btn:hover {
+.site-env-tag-off:hover {
   color: var(--primary-text);
+}
+/* 正在保存：不转圈（标签里放不下），降一点透明度并提示忙碌 */
+.site-env-tag-busy {
+  opacity: 0.55;
+  cursor: progress;
 }
 
 /* 根地址派生行：说明 / 必填提示 / 「看着不像完整地址」三种灰字 */

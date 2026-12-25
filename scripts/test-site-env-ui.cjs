@@ -189,11 +189,28 @@ check(
   'formPrefillAsEnv 未接通'
 );
     check('接线：prefill 里非字段键（asEnv）会被带进表单数据', /for \(const k of Object\.keys\(extra\)\) if \(!\(k in init\)\) init\[k\] = extra\[k\]/.test(formSrc), 'prefill dropped');
-    check('列表：站点列有切换入口（未点亮 = 文字按钮「设为环境」）', /设为环境/.test(listColumnsSrc), 'no button');
-    check('列表：已点亮显示绿色小标签「环境」，且不是 ⭐', /site-env-tag/.test(listColumnsSrc) && !/⭐/.test(code(listColumnsSrc)), 'bad marker');
     /* v1.13.1：点完切换这一行会被置顶重排，弹出气泡的节点从鼠标底下移走收不到 mouseleave，
        所以 SiteEnvToggle 的气泡必须受控，并在点击/按键切换时立刻置 false。 */
     const toggleFn = (code(listColumnsSrc).match(/function SiteEnvToggle\b[\s\S]*?\n\}/) || [''])[0];
+    /* v1.13.2：未点亮不再用文字按钮，和已点亮一样是「环境」Tag，只是灰色（color default）；两种状态都可点/可键盘切 */
+    const toggleTags = toggleFn.match(/<Tag\b[^>]*>[\s\S]*?<\/Tag>/g) || [];
+    check(
+      '列表：站点列有切换入口（未点亮 = 灰色「环境」标签，不再是「设为环境」文字按钮）',
+      toggleTags.length === 2 && /color="green"/.test(toggleTags[0]) && /color="default"/.test(toggleTags[1]) &&
+        /site-env-tag-off/.test(toggleTags[1]) && !/<Button\b/.test(toggleFn) && !/^\s*设为环境\s*$/m.test(toggleFn),
+      toggleTags.join(' | ') || 'no tag'
+    );
+    check(
+      '列表：已点亮是绿色「环境」标签、未点亮是灰色「环境」标签（两种状态都显示「环境」两个字，且都能点/键盘切）',
+      toggleTags.length === 2 && toggleTags.every((t) => />\s*环境\s*<\/Tag>$/.test(t)) &&
+        toggleTags.every((t) => /role="button"/.test(t) && /tabIndex=\{0\}/.test(t) && /onClick=\{fire\}/.test(t) && /onKeyDown=\{onKey\}/.test(t)) &&
+        /aria-pressed=\{true\}/.test(toggleTags[0]) && /aria-pressed=\{false\}/.test(toggleTags[1]) &&
+        /color="green"/.test(toggleTags[0]) && /className="site-env-tag"/.test(toggleTags[0]) &&
+        /color="default"/.test(toggleTags[1]) &&
+        /site-env-tag-busy/.test(toggleFn) && /aria-busy=\{busy \? true : undefined\}/.test(toggleFn) &&
+        !/⭐/.test(code(listColumnsSrc)),
+      toggleTags.join(' | ') || 'bad marker'
+    );
     const toggleTips = toggleFn.match(/<Tooltip\b[^>]*>/g) || [];
     check(
       '列表：切换入口的气泡是受控的（open + onOpenChange），没有裸 Tooltip',
@@ -433,7 +450,7 @@ check(
   check('表头：改叫「可切换」且不含「环境」两字（与「环境类型」去撞）', /可切换/.test(asEnvSeg) && !/<span>环境/.test(asEnvSeg), asEnvSeg.slice(0, 220));
   check(
     '表头：可切换挂 Tooltip，说清「进不进右上角环境下拉」+ 怎么取消/加入',
-    /会不会出现在右上角「当前环境」下拉里/.test(asEnvSeg) && /点「设为环境」可加入/.test(asEnvSeg) && /点标签可取消/.test(asEnvSeg),
+    /会不会出现在右上角「当前环境」下拉里/.test(asEnvSeg) && /灰色「环境」点一下加入/.test(asEnvSeg) && /绿色「环境」点一下取消/.test(asEnvSeg),
     asEnvSeg.slice(0, 320)
   );
   check('表头：Tooltip 包在列 title 的 ReactNode 里（antd 列 title 吃 ReactNode）', /key: 'envAsEnv',[\s\S]{0,160}?title: \(\s*[\s\S]{0,120}?<Tooltip/.test(listColumnsSrc), 'title is not a ReactNode tooltip');

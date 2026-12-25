@@ -995,6 +995,54 @@ function buildWaiterBatch(target) {
 const LAUNCH_HANDSHAKE_MS = 1200;
 
 /**
+ * 等待器的隐藏启动器（v1.13.2）。
+ *
+ * 为什么不直接 spawn(cmd, { detached: true, windowsHide: true })：
+ * Win11 默认终端是 Windows Terminal 时，这两个选项一起用会弹出一个**可见的**
+ * 终端窗口（Node 22 实测）。打包跑 npm test 时 test-updater 的真跑段就是这样
+ * 连闪了几个黑框；自动更新点「退出并安装」用的也是这条路，同样会闪。
+ *
+ * 改让 GUI 子系统的 wscript.exe 当外壳（它本身没有控制台），再用
+ * WshShell.Run(cmd, 0, False)：0 = SW_HIDE，False = 不等它退出。
+ * 脚本内纯 ASCII，批处理路径经 WScript.Arguments(0) 传入，返回值与握手不变。
+ *
+ * @returns {string} VBScript 文本（纯 ASCII）
+ */
+function buildWaiterLauncher() {
+  return [
+    'Option Explicit',
+    'Dim sh, cmd',
+    'Set sh = CreateObject("WScript.Shell")',
+    'cmd = Chr(34) & sh.ExpandEnvironmentStrings("%ComSpec%") & Chr(34) & " /d /c " & Chr(34) & WScript.Arguments(0) & Chr(34)',
+    'sh.Run cmd, 0, False',
+    ''
+  ].join('\r\n');
+}
+
+/** 等待器启动器文件名（写在下载目录里，随批处理一起落盘） */
+const WAITER_LAUNCHER_NAME = 'launch-waiter-hidden.vbs';
+
+/**
+ * 以不可见的方式起等待器（v1.13.2：wscript.exe 外壳 + WshShell.Run 的 SW_HIDE）。
+ * detached 是必须的：等待器要熬过父进程退出；wscript 是 GUI 子系统，
+ * 不加 windowsHide（那个组合正是黑框的来源）。
+ *
+ * @param {string} batchPath wait-and-install.cmd 的绝对路径
+ * @param {string} dir 下载目录（启动器 VBS 写在这里）
+ * @param {NodeJS.ProcessEnv} env 透传给等待器的环境（TT_WAIT_*）
+ * @returns {import('child_process').ChildProcess}
+ */
+function spawnWaiter(batchPath, dir, env) {
+  const launcherPath = path.join(dir, WAITER_LAUNCHER_NAME);
+  fs.writeFileSync(launcherPath, buildWaiterLauncher(), 'ascii');
+  return spawn('wscript.exe', ['//B', '//NoLogo', launcherPath, batchPath], {
+    detached: true,
+    stdio: 'ignore',
+    env
+  });
+}
+
+/**
  * 分段下载的 idle 超时（v0.92.0）。
  * 代理抖动 / 连接半开时 net.request 既不发 data 也不发 error —— 没有这个计时器，
  * Promise.all 永远不结算：进度条停在 0%、按钮全无响应，用户只能强杀进程。
@@ -1027,16 +1075,16 @@ async function launchWhenExited(target) {
     fs.writeFileSync(batchPath, buildWaiterBatch(target), 'ascii');
 
     let spawnError = '';
-    const child = spawn(process.env.ComSpec || 'cmd.exe', ['/c', batchPath], {
-      detached: true,
-      stdio: 'ignore',
-      windowsHide: true,
-      env: Object.assign({}, process.env, {
+    // v1.13.2：不再直接 spawn(cmd, { detached, windowsHide }) —— 那会在 Win11 终端上弹可见窗口
+    const child = spawnWaiter(
+      batchPath,
+      dir,
+      Object.assign({}, process.env, {
         TT_WAIT_PID: String(process.pid),
         TT_WAIT_TARGET: target,
         TT_WAIT_LOG: logPath
       })
-    });
+    );
     // spawn 失败不会抛，只会发 'error'：不接住就是「静默成功」（v0.88.1 的坑）
     child.on('error', (e) => {
       spawnError = String((e && e.message) || e);
@@ -1142,6 +1190,8 @@ module.exports = {
   wireAbortSettle,
   // 「先退出再装」的等待器（v0.89.4：cmd 当载体 + PowerShell 查进程，见函数头那圈演进）
   buildWaiterBatch,
+  buildWaiterLauncher,
+  spawnWaiter,
   launchWhenExited,
   DOWNLOAD_PREFIX,
   ASSET_NAME_RE,
