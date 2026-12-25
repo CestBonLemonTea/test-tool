@@ -1154,9 +1154,12 @@ const mockRunDirs: string[] = [];
      */
     saveRecord: async (input: any) => {
       const list = findCollection(input.collection);
-      // 和真实 store 一样：新标签自动收进配置
+      // 和真实 store 一样：只把「本次新加的标签」收进配置（v1.15.4；记录上原有的旧标签不回填）
+      const prev: any = input.id ? list.find((r: any) => r.id === input.id) || null : null;
+      const prevTags: string[] = (prev && Array.isArray(prev.tags) ? prev.tags : []).map((t: any) => String(t || '').trim());
       for (const t of input.tags || []) {
-        if (t && options.tags.indexOf(t) < 0) options.tags.push(t);
+        const s = String(t || '').trim();
+        if (s && prevTags.indexOf(s) < 0 && options.tags.indexOf(s) < 0) options.tags.push(s);
       }
       const conf = (COLLECTION_MAP as any)[input.collection] || { titleField: 'name' };
       const titleField = conf.titleField || 'name';
@@ -2356,6 +2359,47 @@ const mockRunDirs: string[] = [];
         .filter(Boolean);
       (options as any)[key] = clean;
       return clone(options);
+    },
+    /** v1.15.4：删标签前先数一下还有多少条未删除记录带着它（只读） */
+    tagUsage: async (tag: string) => {
+      const t = String(tag === undefined || tag === null ? '' : tag).trim();
+      let count = 0;
+      if (t) {
+        for (const key of Object.keys(db)) {
+          for (const r of db[key] || []) {
+            if (r && r.deleted_at) continue;
+            const arr: any[] = r && Array.isArray(r.tags) ? r.tags : [];
+            if (arr.some((x: any) => String(x).trim() === t)) count++;
+          }
+        }
+      }
+      return { tag: t, count };
+    },
+    /** v1.15.4：连记录带候选一起清掉一个标签（预览没有磁盘，不产生真实备份文件） */
+    tagPurge: async (tag: string) => {
+      const t = String(tag === undefined || tag === null ? '' : tag).trim();
+      if (!t) return { ok: false, code: 'BAD_TAG', message: '标签名不能为空' };
+      let removed = 0;
+      for (const key of Object.keys(db)) {
+        for (const r of db[key] || []) {
+          if (!r || r.deleted_at) continue;
+          const arr: any[] = Array.isArray(r.tags) ? r.tags : [];
+          if (arr.some((x: any) => String(x).trim() === t)) {
+            r.tags = arr.filter((x: any) => String(x).trim() !== t);
+            removed++;
+          }
+        }
+      }
+      const before = options.tags.length;
+      options.tags = options.tags.filter((x: string) => String(x).trim() !== t);
+      return {
+        ok: true,
+        tag: t,
+        removed,
+        backup: '(预览模式无真实备份)',
+        tags: clone(options.tags),
+        noop: removed === 0 && before === options.tags.length
+      };
     },
     clearData: async (target: string) =>
       target === 'local'

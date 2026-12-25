@@ -613,7 +613,7 @@ check('顶层 password：搜不到', !hay3.includes('secret123'), hay3);
   const optEditorSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'OptionEditor.tsx'), 'utf8');
   check(
     'v0.73.4：OptionEditor 有 persist（轻量保存：只写一个 key，不拉全量覆盖别的组）',
-    /const persist = async \(key: string, items: any\[\], label: string\)/.test(optEditorSrc),
+    /const persist = async \(key: string, items: any\[\], label: string(?:, okText\?: string)?\)/.test(optEditorSrc),
     'no persist helper'
   );
   check(
@@ -627,9 +627,9 @@ check('顶层 password：搜不到', !hay3.includes('secret123'), hay3);
     'addString 没 persist'
   );
   check(
-    'v0.73.4：删除选项后立即落盘（removeString 里调 persist）',
-    /const removeString = \([\s\S]{0,500}persist\(key, next, label\)/.test(optEditorSrc),
-    'removeString 没 persist'
+    'v1.15.4：删标签改为先查用量再落盘（askRemoveTag 里调 api.tagUsage，无人在用时 persist 候选移除）',
+    /const askRemoveTag = async \(tag: string\)[\s\S]{0,900}api\.tagUsage\(tag\)[\s\S]{0,700}persist\('tags', next, '标签'/.test(optEditorSrc),
+    'askRemoveTag 没查用量或没 persist'
   );
   check(
     'v0.73.4：添加环境也立即落盘（addEnv 里调 persist）',

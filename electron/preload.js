@@ -127,6 +127,14 @@ contextBridge.exposeInMainWorld('api', {
   clearData: (target) => invoke('data:clear', { target }),
   getOptions: () => invoke('options:get'),
   saveOptions: (key, items) => invoke('options:save', { key, items }),
+  /**
+   * v1.15.4：删标签前的两件事。
+   *   tagUsage(tag) → { tag, count }：多少条未删除的记录还带着它（只读）
+   *   tagPurge(tag) → { ok, removed, backup, tags, code?, message? }：
+   *     先备份整库（backups/data-before-tag-*.db）再从记录和候选里一起摘掉；备份失败一条都不改
+   */
+  tagUsage: (tag) => invoke('tags:usage', { tag }),
+  tagPurge: (tag) => invoke('tags:purge', { tag }),
   // v0.100.2：第三个参数 ids 可选；不传 = 全量（设置页那种整库导出照旧）
   exportData: (includeSecrets, collection, ids) =>
     invoke('data:export', { includeSecrets: !!includeSecrets, collection, ids: Array.isArray(ids) ? ids : null }),

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Button, Input, Select, Tag } from 'antd';
+import { Button, Input, Modal, Select, Tag } from 'antd';
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
@@ -50,6 +50,9 @@ export default function OptionEditor({ only }: Props = {}) {
   const [newModule, setNewModule] = useState('');
   const [newProject, setNewProject] = useState('');
   const [busy, setBusy] = useState('');
+  /** v1.15.4：删标签确认框——记下正在问的那个标签和它的记录用量 */
+  const [tagPending, setTagPending] = useState<{ tag: string; count: number } | null>(null);
+  const [purgingTag, setPurgingTag] = useState(false);
 
   const applyAll = async () => {
     const o = await loadOptions(true);
@@ -102,12 +105,12 @@ export default function OptionEditor({ only }: Props = {}) {
    * 离得很远、很容易漏 —— 列表里已经出现新角色了，用户当然以为已经生效。
    * 现在添加/删除都立即落盘，按钮保留（幂等，点了也不出错）。
    */
-  const persist = async (key: string, items: any[], label: string) => {
+  const persist = async (key: string, items: any[], label: string, okText?: string) => {
     setBusy(key);
     try {
       await api.saveOptions(key, items);
       invalidateOptions();
-      toast(label + '已保存');
+      toast(okText || label + '已保存');
     } catch (e: any) {
       toast('保存失败：' + (e && e.message ? e.message : e), 'error');
     } finally {
@@ -136,17 +139,61 @@ export default function OptionEditor({ only }: Props = {}) {
     persist(key, next, label);
   };
 
-  /** 删一项也立即保存（同一个道理：删了就该生效） */
-  const removeString = (
-    key: string,
-    list: string[],
-    setList: (v: string[]) => void,
-    index: number,
-    label: string
-  ) => {
-    const next = list.filter((_, j) => j !== index);
-    setList(next);
-    persist(key, next, label);
+  /**
+   * v1.15.4：点标签上的 × 不再直接删。
+   *
+   * 先问主进程「还有多少条记录在用它」：
+   *   · 0 条（或问不到）→ 直接从候选列表移除（和以前一样，不动任何记录）；
+   *   · N 条 → 弹确认：默认「仅从候选列表移除」，也可以明确选「同时从 N 条记录里移除」。
+   * 记录上的旧标签保存时不再回填候选（见 store.save），所以「删了又回来」不会再出现。
+   */
+  const askRemoveTag = async (tag: string) => {
+    let count = 0;
+    try {
+      const res: any = await api.tagUsage(tag);
+      count = res && typeof res === 'object' ? Number(res.count) || 0 : 0;
+    } catch (e) {
+      count = 0;
+    }
+    if (count > 0) {
+      setTagPending({ tag, count });
+      return;
+    }
+    const next = tags.filter((x) => x !== tag);
+    setTags(next);
+    persist('tags', next, '标签', '已从候选列表移除「' + tag + '」');
+  };
+
+  /** 仅从候选列表移除：记录上的标签保留，只是下拉和筛选项里不再出现 */
+  const dropTagFromCandidates = (tag: string) => {
+    const next = tags.filter((x) => x !== tag);
+    setTags(next);
+    setTagPending(null);
+    persist('tags', next, '标签', '已从候选列表移除「' + tag + '」，记录上的标签保留');
+  };
+
+  /**
+   * 同时从 N 条记录里移除：主进程先把整库备份一份（backups/data-before-tag-*.db），
+   * 再从记录和候选里一起摘掉；备份失败则一条都不改。回收站里的记录不动。
+   */
+  const purgeTagEverywhere = async (tag: string) => {
+    if (purgingTag) return;
+    setPurgingTag(true);
+    try {
+      const res: any = await api.tagPurge(tag);
+      if (res && res.ok) {
+        setTags(tags.filter((x) => x !== tag));
+        setTagPending(null);
+        invalidateOptions();
+        toast('已从 ' + (Number(res.removed) || 0) + ' 条记录和候选列表里移除「' + tag + '」，清理前已自动备份');
+      } else {
+        toast('清理失败：' + ((res && res.message) || '未知原因'), 'error');
+      }
+    } catch (e: any) {
+      toast('清理失败：' + (e && e.message ? e.message : e), 'error');
+    } finally {
+      setPurgingTag(false);
+    }
   };
 
   /**
@@ -346,14 +393,15 @@ export default function OptionEditor({ only }: Props = {}) {
           {/* v0.73.5：去掉「保存」按钮 —— 添加 / 删除即时落盘 */}
         </div>
         <div className="opt-tags">
-          {tags.map((t, i) => (
+          {tags.map((t) => (
             <Tag
               key={t}
               closable
               onClose={(e) => {
                 e.preventDefault();
-                // v0.73.4：删一项也立即落盘
-                removeString('tags', tags, setTags, i, '标签');
+                // v1.15.4：先查用量，有人在用就弹确认（见 askRemoveTag）
+                if (purgingTag) return;
+                askRemoveTag(t);
               }}
             >
               {t}
@@ -378,7 +426,7 @@ export default function OptionEditor({ only }: Props = {}) {
           </Button>
         </div>
         <div className="muted" style={{ fontSize: 12 }}>
-          新增/编辑记录时手输的标签会自动加到这里，下次直接选
+          删标签时若还有记录在用，会让你选：只移出候选，或连记录一起清（清理前自动备份）。新增/编辑记录时手输的新标签会自动加到这里，下次直接选；记录上原有的旧标签保存时不会回填。
         </div>
       </div>
 
@@ -419,6 +467,46 @@ export default function OptionEditor({ only }: Props = {}) {
           text: (n: number) => `有 ${n} 个页面用了这个项目，删除选项不会改它们的值`
         }
       }) : null}
+
+      {/* v1.15.4：删标签确认框——默认动作是安全的「仅从候选列表移除」，破坏性动作单独标红 */}
+      {tagPending ? (
+        <Modal
+          open
+          width={480}
+          className="tag-remove-modal"
+          title={'删除标签「' + tagPending.tag + '」？'}
+          maskClosable={!purgingTag}
+          closable={!purgingTag}
+          onCancel={() => {
+            if (!purgingTag) setTagPending(null);
+          }}
+          footer={
+            <div className="tag-remove-actions">
+              <Button type="text" disabled={purgingTag} onClick={() => setTagPending(null)}>
+                取消
+              </Button>
+              <Button danger loading={purgingTag} onClick={() => purgeTagEverywhere(tagPending.tag)}>
+                {'同时从 ' + tagPending.count + ' 条记录里移除'}
+              </Button>
+              <Button type="primary" disabled={purgingTag} onClick={() => dropTagFromCandidates(tagPending.tag)}>
+                仅从候选列表移除
+              </Button>
+            </div>
+          }
+        >
+          <p className="tag-remove-lead">
+            还有 <b>{tagPending.count}</b> 条记录带着这个标签。
+          </p>
+          <ul className="tag-remove-options">
+            <li>
+              <b>仅从候选列表移除</b>：记录上的标签原样保留，只是标签下拉和筛选项里不再出现；以后编辑这些记录也不会把旧标签放回候选。
+            </li>
+            <li>
+              <b>同时从 {tagPending.count} 条记录里移除</b>：把这些记录上的这个标签一起摘掉；执行前会自动备份整库，回收站里的记录不动。
+            </li>
+          </ul>
+        </Modal>
+      ) : null}
     </div>
   );
 }

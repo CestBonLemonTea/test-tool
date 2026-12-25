@@ -223,7 +223,9 @@ const unit = [
   // 体验修复：敏感剪贴板到期清空（假定时器/假剪贴板纯逻辑）+ 用例列表精简与计数范围
   'test-clipboard-secret.cjs',
   'test-clipboard-update-backup.cjs',
-  'test-case-list-cleanup.cjs'
+  'test-case-list-cleanup.cjs',
+  // v1.15.4：标签删除语义（先查用量再确认、写前备份）+ 保存记录只并入本次新加标签（不回填旧标签）
+  'test-tag-remove.cjs'
 ];
 
 /**

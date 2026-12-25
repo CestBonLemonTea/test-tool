@@ -428,6 +428,25 @@ function register(deps) {
     return store.saveOptions(String(key || ''), items);
   }));
 
+  /**
+   * 标签用量（v1.15.4，只读）：还有多少条未删除的记录带着这个标签。
+   * 设置页删标签前先问它，决定是直接移出候选还是弹确认让用户选清理方式。
+   */
+  handle('tags:usage', ipcWrap(async (e, { tag } = {}) => {
+    assertUnlocked();
+    return store.tagUsage(tag);
+  }));
+
+  /**
+   * 彻底清理一个标签（v1.15.4）：先落盘并给整库留一份清理前备份
+   * （backups/data-before-tag-<时间>.db），再把标签从未删除记录上摘掉、并从候选里移除。
+   * 备份失败则一条都不改（回 {ok:false, code:'BACKUP_FAILED'}）。
+   */
+  handle('tags:purge', ipcWrap(async (e, { tag } = {}) => {
+    assertUnlocked();
+    return store.purgeTag(tag);
+  }));
+
   handle('data:openDir', async () => {
     const dir = path.dirname(store.dbPath);
     await shell.openPath(dir);

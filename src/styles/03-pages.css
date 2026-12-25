@@ -1747,6 +1747,11 @@
 .opt-value { font-size: var(--fs-xs); min-width: 60px; }
 .opt-tags { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: var(--sp-2); min-height: 24px; }
 .opt-tags .ant-tag { margin-inline-end: 0; }
+/* v1.15.4 删标签确认框：把「只移出候选」和「连记录一起清」的差别摆在同一屏里 */
+.tag-remove-lead { margin: 0 0 var(--sp-2); }
+.tag-remove-options { margin: 0; padding-inline-start: 18px; display: flex; flex-direction: column; row-gap: 6px; font-size: var(--fs-sm); line-height: 1.6; color: var(--text-body); }
+.tag-remove-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.tag-remove-actions .ant-btn { margin-inline-start: 0 !important; }
 
 /* 列表/详情里的多选值：一排小标签 */
 .multi-cell { display: inline-flex; flex-wrap: wrap; gap: 2px; }

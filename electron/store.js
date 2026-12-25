@@ -2293,7 +2293,19 @@ function save(input) {
   const rawExisting = existing ? rawDataById(recordId) : null;
   const payload = JSON.stringify(serializeSafely(collection, finalData, rawExisting));
   const tagStr = Array.isArray(tags) ? tags.join(',') : String(tags || '');
-  if (Array.isArray(tags) && tags.length) mergeTags(tags);
+  /**
+   * v1.15.4：只把「本次新加的标签」并进候选。
+   *
+   * 记录上原有的标签可能早就被用户从候选列表里删掉了（删候选不动记录）；
+   * 编辑这条记录再保存时如果把旧标签原样回填，就成了「删了又自己回来」。
+   * 新建记录没有旧标签，等价于全部并入。
+   */
+  const incomingTags = Array.isArray(tags) ? tags : [];
+  const prevTagSet = new Set(
+    existing && Array.isArray(existing.tags) ? existing.tags.map((t) => String(t || '').trim()) : []
+  );
+  const addedTags = incomingTags.filter((t) => !prevTagSet.has(String(t || '').trim()));
+  if (addedTags.length) mergeTags(addedTags);
 
   if (recordId && existing) {
     run('UPDATE records SET title = ?, data = ?, tags = ?, favorite = ?, updated_at = ?, deleted_at = 0 WHERE id = ?', [
@@ -3395,6 +3407,91 @@ function mergeTags(tags) {
     changed = true;
   }
   if (changed) setMeta('opt.tags', next);
+}
+
+/** 落库的 tags 列（逗号串）拆回数组：去空格、去空项，不改变顺序 */
+function tagListOf(raw) {
+  if (!raw) return [];
+  return String(raw)
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+/**
+ * 标签用量（只读）：还有多少条**未删除**的记录带着这个标签。
+ *
+ * 删标签前先数一下：没人用就直接从候选里移除；有人在用就让用户选
+ * 「仅从候选列表移除」还是「连记录一起清」。回收站里的记录不算在内。
+ */
+function tagUsage(tag) {
+  const t = String(tag === undefined || tag === null ? '' : tag).trim();
+  if (!t) return { tag: '', count: 0 };
+  const rows = all('SELECT tags FROM records WHERE deleted_at = 0');
+  let count = 0;
+  for (const r of rows) {
+    if (tagListOf(r.tags).indexOf(t) >= 0) count++;
+  }
+  return { tag: t, count };
+}
+
+/**
+ * 彻底清理一个标签（v1.15.4）：连记录带候选一起删，但**先备份**。
+ *
+ * 顺序是硬的：
+ *   1. 落盘未决改动 → 给整库留一份 data-before-tag-<时间>.db；备份失败就一条都不改；
+ *   2. 从所有未删除记录上摘掉这个标签（updated_at 不动：不是用户编辑，不把记录顶到最前）；
+ *   3. 候选列表里也去掉，立即落盘。
+ * 回收站里的记录不动（还原后标签仍在，但不会自动回到候选列表）。
+ *
+ * @returns {{ok:boolean, tag?:string, removed?:number, backup?:string, tags?:string[], noop?:boolean, code?:string, message?:string}}
+ */
+function purgeTag(tag) {
+  const t = String(tag === undefined || tag === null ? '' : tag).trim();
+  if (!t) return { ok: false, code: 'BAD_TAG', message: '标签名不能为空' };
+
+  const rows = all('SELECT id, tags FROM records WHERE deleted_at = 0');
+  const hits = [];
+  for (const r of rows) {
+    const arr = tagListOf(r.tags);
+    if (arr.indexOf(t) >= 0) hits.push({ id: r.id, next: arr.filter((x) => x !== t) });
+  }
+  const curTags = getOptions().tags || [];
+  const nextTags = curTags.filter((x) => String(x).trim() !== t);
+  const candidateChanged = nextTags.length !== curTags.length;
+
+  if (!hits.length && !candidateChanged) {
+    return { ok: true, tag: t, removed: 0, backup: '', tags: curTags, noop: true };
+  }
+
+  // 1) 先备份：未决改动落盘失败或备份失败，都不动任何记录
+  const preFlush = flushPersist();
+  if (!preFlush.ok) {
+    return { ok: false, code: 'PERSIST_FAILED', message: '清理前落盘失败，没有改动任何记录：' + (preFlush.error || '未知原因') };
+  }
+  const backupFile = backupWithName('data-before-tag');
+  if (!backupFile) {
+    return { ok: false, code: 'BACKUP_FAILED', message: '清理前备份失败（磁盘或目录不可写），没有改动任何记录' };
+  }
+
+  // 2) 摘掉记录上的标签
+  for (const h of hits) {
+    run('UPDATE records SET tags = ? WHERE id = ?', [h.next.join(','), h.id]);
+  }
+
+  // 3) 候选列表同步去掉，并立即落盘
+  if (candidateChanged) setMeta('opt.tags', nextTags);
+  const flushed = flushPersist();
+  if (!flushed.ok) {
+    return {
+      ok: false,
+      code: 'PERSIST_FAILED',
+      message: '标签已清理，但写盘失败：' + (flushed.error || '未知原因') + '（清理前的备份在：' + backupFile + '）',
+      removed: hits.length,
+      backup: backupFile
+    };
+  }
+  return { ok: true, tag: t, removed: hits.length, backup: backupFile, tags: nextTags };
 }
 
 /* ------------------------------------------------------------------ *
@@ -4627,6 +4724,8 @@ module.exports = {
   clearLocalData,
   getOptions,
   saveOptions,
+  tagUsage,
+  purgeTag,
   exportDbTo,
   inspectDbFile,
   restoreFrom,

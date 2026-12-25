@@ -356,7 +356,7 @@ async function configureCallable(extra) {
     check('mockApi 有 aiReviewConfig 桩', /aiReviewConfig:\s*async/.test(mock));
     check('mockApi 有 aiDraftFlow 桩', /aiDraftFlow:\s*async/.test(mock));
     check('CAPABILITIES 含 configReview / flowDraft', aiCfg.CAPABILITY_KEYS.includes('configReview') && aiCfg.CAPABILITY_KEYS.includes('flowDraft'), aiCfg.CAPABILITY_KEYS);
-check('通道数已抬到 153（v1.15.2 更新缓存能力 +2）', /const EXPECTED_CHANNELS = 153;/.test(read('scripts/test-ipc-unique.cjs')));
+check('通道数已抬到 155（v1.15.4 标签删除能力 +2）', /const EXPECTED_CHANNELS = 155;/.test(read('scripts/test-ipc-unique.cjs')));
   }
 
   const failedCount = results.filter((r) => !r.ok).length;
