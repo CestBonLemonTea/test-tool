@@ -932,11 +932,12 @@ const KIND_LABEL = {
   phone: '手机号',
   email: '邮箱',
   host: '主机名',
-  path: '路径'
+  path: '路径',
+  account: '账号'
 };
 
 /** 固定顺序：同一批数据每次摘要措辞一致，日志 diff 才看得懂（新 kind 只能追加在末尾） */
-const KIND_ORDER = ['secret', 'token', 'jwt', 'idcard', 'phone', 'email', 'host', 'path'];
+const KIND_ORDER = ['secret', 'token', 'jwt', 'idcard', 'phone', 'email', 'host', 'path', 'account'];
 
 /**
  * hits → 一行中文摘要，给 UI 和日志用。

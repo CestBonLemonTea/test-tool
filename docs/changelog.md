@@ -4,6 +4,16 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.17.0（工具箱「数据脱敏」：粘贴 JSON / 日志 / cURL 一键打码 · JSON-aware · 账号类默认打码可关）**：
+
+- 背景：用户提出在工具箱加数据脱敏（粘贴带账密 + token 的 JSON 一键脱敏）。盘点发现 `shared/redact.js` 已有成熟引擎（AI 外发 / 导出 / 运行输出在用），但没有手动粘贴入口；实测直接对 JSON 文本跑 `maskText` 会因 `Authorization: "Bearer xxx"` 正则吞掉结尾引号/括号导致输出不是合法 JSON，且 `username/account` 不算密钥默认不打码——三点决定了这一版的结构。
+- 新增 `shared/redactTool.js`（纯函数，只 require `./redact.js`）：`redactPasted(input,{maskAccounts})` → `{ok,kind:'json'|'text'|'empty',value,hits,count,summary}`。JSON（parse 成对象/数组，去 BOM）走结构分支：`maskAccountsInTree`（账号类键名且原始值为字符串/数字 → `***`，不抹对象型 user）→ `redact.maskByName`（password/token/accessToken/refresh_token/Cookie/Authorization/sessionId/apiKey/…）→ `maskStringLeaves`（每个字符串叶子跑 `maskText`：手机号/邮箱/身份证/JWT/URL 密钥参数等）→ `JSON.stringify(…,null,2)`，输出保证是合法 JSON；纯文本分支 `maskText` + `maskAccountPairsInText`（`username=…` / `"username":"…"` / `账号：…`，名字边界不误伤 myusername / loginUrl；值已 *** 不再命中）。幂等；空入参 kind=empty；原始入参不动。
+- 账号类清单只在工具内：username / userName / user_name / loginName / login_name / login / account / accountName / account_name / user / uid / 账号 / 帐号 / 用户名 / 登录名 / 登录账号（归一后比较）；**不改全站 secretWords 口径**。
+- `shared/redact.js`：`KIND_LABEL` 追加 `account: '账号'`、`KIND_ORDER` 末尾追加 `'account'`（既有规则与顺序不动）→ summarizeHits 输出如 `已脱敏 7 处（密钥 4、手机号 1、邮箱 1、账号 1）`。
+- `src/pages/Toolbox.tsx`：新增「数据脱敏」整行宽卡片（`.tool-card.wide`）—— 左 textarea（aria-label 要脱敏的原文）→「一键脱敏」/「清空」/「账号类也打码」Switch（`redactAccounts` 默认 true，切换即按新开关重算）；右结果区（`.redact-summary` 命中摘要 + `已识别为 JSON · 输出仍是合法 JSON` 徽标 + 只读 textarea + 复制结果）。输入一改清旧结果；空输入 toast；无命中 summary 显示「未发现需要脱敏的内容」且不弹绿色成功 toast；底注「按规则自动打码，不是万能的…只在本页内存里」。说明卡片补一条纯本机。
+- `src/styles/03-pages.css`：追加 `.redact-grid`（两栏，≤1180 退单栏）、`.redact-toggle`、`.redact-summary(.has-hit)`、`.redact-badge`、`.redact-meta`、`.redact-note`；颜色走 tokens；`src/styles.css` 已重拼。
+- 测试：新增 `scripts/test-redact-tool.cjs` 33 项并登记 `scripts/lib/suites.cjs`；`test-redact.cjs` 149/149、`test-share-for-model.cjs` 155/155、`test-skin.cjs` 184/184、`test-theme.cjs` 76/76 全过。
+- 验证：unit **145 套件 / 12695 项**（12683 通过 + 12 显式跳过，111.3s），selfcheck 0 错 0 警；`test-gui-smoke.cjs` 49/49、0 console/page error。浏览器预览实际点过：样例 JSON 一键脱敏 → 合法 JSON、7 处命中（含账号 1）；关开关 → 账号保留、6 处；再开 → 7 处；文本日志脱敏、清空、改输入清结果、空输入 toast、无命中文案均验。
 **v1.16.1（缺陷详情/编辑按原型返工 + 快捷窗跳转后侧边栏分组同步）**：
 
 - 用户实测反馈：① 缺陷详情 / 编辑与原型差太多（直接套了通用 RecordDetail / RecordForm，成了 label 一行值的流水账，还出现「跟随当前环境」「从「接口记录」里选」等不属于缺陷的占位文案）；② 用快捷窗跳到指定模块后，主窗口到了、侧边栏分组却停在旧组（手点过分组标签后尤其容易复现）。

@@ -232,7 +232,9 @@ const unit = [
 'test-bugs-ledger.cjs',
 'test-quick-palette.cjs',
 // v1.16.1：缺陷详情/编辑专属弹窗对齐原型 + 侧边栏分组跟随路由（快捷窗跳转同步高亮）
-'test-v1161-fixes.cjs'
+'test-v1161-fixes.cjs',
+// v1.17.0：工具箱「数据脱敏」卡片（JSON-aware 脱敏 · 账号类默认打码可关 · 纯本地）
+'test-redact-tool.cjs'
 ];
 
 /**

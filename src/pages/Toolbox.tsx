@@ -6,6 +6,7 @@ import api from '../api';
 import { toast } from '../msg';
 import { TIME_UNITS, fmtDuration } from '../utils';
 import RegexTool from './RegexTool';
+import { redactPasted } from '../../shared/redactTool';
 
 const enc = (s: string) => {
   const bytes = new TextEncoder().encode(s);
@@ -38,6 +39,11 @@ export default function Toolbox() {
   const [pwdSymbol, setPwdSymbol] = useState(true);
   const [pwd, setPwd] = useState('');
 
+// 数据脱敏（v1.17.0）：粘 JSON / 日志 / cURL 进来自动打码；账号类默认也打，可关
+const [redactIn, setRedactIn] = useState('');
+const [redactRes, setRedactRes] = useState<any>(null);
+const [redactAccounts, setRedactAccounts] = useState(true);
+
   // 时间计算
   const [calcMode, setCalcMode] = useState<'diff' | 'offset'>('diff');
   const [diffFrom, setDiffFrom] = useState<Dayjs | null>(dayjs());
@@ -65,7 +71,29 @@ export default function Toolbox() {
     toast(label);
   };
 
-  const runHash = async () => {
+  /* ---------- 数据脱敏 ---------- */
+/** 一键脱敏：纯函数 redactPasted（shared/redactTool.js）—— JSON 走结构分支保证输出仍是合法 JSON */
+const doRedact = () => {
+  if (!redactIn.trim()) {
+    toast('先粘贴要脱敏的内容', 'warning');
+    return;
+  }
+  const r = redactPasted(redactIn, { maskAccounts: redactAccounts });
+  setRedactRes(r);
+  // 没扫到命中时不要弹「已脱敏 0 处」的绿色 toast —— 结果区会写明「未发现」，并且提醒不代表安全
+  if (r.count > 0) toast(r.summary);
+};
+const clearRedact = () => {
+  setRedactIn('');
+  setRedactRes(null);
+};
+/** 切换「账号类也打码」：已经出过结果的话按新开关立刻重算，不用再点一次按钮 */
+const toggleRedactAccounts = (v: boolean) => {
+  setRedactAccounts(v);
+  if (redactRes && redactIn.trim()) setRedactRes(redactPasted(redactIn, { maskAccounts: v }));
+};
+
+const runHash = async () => {
     if (!hashIn) {
       toast('先输入内容', 'warning');
       return;
@@ -451,7 +479,79 @@ export default function Toolbox() {
           />
         </div>
 
-        {/* 正则工具整行宽：左右两栏（左输入+检查+测试，右解释树+捕获组），
+        {/* 数据脱敏（v1.17.0）：工具箱整行宽卡片，左输入 / 右结果 —— 纯本机规则打码，不联网、不保存 */}
+      <div className="tool-card wide">
+        <div className="tool-card-title">
+          数据脱敏
+          <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+            粘贴 JSON / 日志 / cURL，一键按规则打码
+          </span>
+        </div>
+        <div className="redact-grid">
+          <div>
+            <Input.TextArea
+              className="code-area"
+              aria-label="要脱敏的原文"
+              value={redactIn}
+              onChange={(e) => {
+                setRedactIn(e.target.value);
+                // 输入一改，旧结果就不再对应当前内容：清掉，免得复制到过期的脱敏稿
+                if (redactRes) setRedactRes(null);
+              }}
+              autoSize={{ minRows: 7, maxRows: 14 }}
+              placeholder={'把要脱敏的内容粘在这里…\n比如带账号、密码、token 的 JSON，请求头，或者一段日志'}
+            />
+            <Space wrap style={{ marginTop: 8 }}>
+              <Button type="primary" size="small" onClick={doRedact}>
+                一键脱敏
+              </Button>
+              <Button size="small" onClick={clearRedact}>
+                清空
+              </Button>
+              <span className="redact-toggle">
+                <Switch size="small" checked={redactAccounts} onChange={toggleRedactAccounts} aria-label="账号类也打码" />
+                <span>账号类也打码</span>
+              </span>
+            </Space>
+          </div>
+          <div>
+            <div className={'redact-summary' + (redactRes ? (redactRes.count ? ' has-hit' : ' no-hit') : '')}>
+              <span>{redactRes ? redactRes.summary : '结果会显示在这边'}</span>
+              {redactRes && redactRes.kind === 'json' ? (
+                <span className="redact-badge">已识别为 JSON · 输出仍是合法 JSON</span>
+              ) : null}
+            </div>
+            <Input.TextArea
+              className="code-area"
+              aria-label="脱敏结果"
+              value={redactRes ? redactRes.value : ''}
+              readOnly
+              autoSize={{ minRows: 7, maxRows: 14 }}
+              placeholder="脱敏后的结果"
+            />
+            <Space wrap style={{ marginTop: 8 }}>
+              <Button
+                size="small"
+                icon={<CopyOutlined />}
+                disabled={!redactRes || !redactRes.value}
+                onClick={() => copy(redactRes ? redactRes.value : '', '已复制脱敏结果')}
+              >
+                复制结果
+              </Button>
+              {redactRes ? (
+                <span className="muted redact-meta">
+                  {redactRes.kind === 'json' ? 'JSON · 2 空格缩进' : '按文本规则替换命中片段'}
+                </span>
+              ) : null}
+            </Space>
+          </div>
+        </div>
+        <div className="redact-note muted">
+          按规则自动打码，不是万能的：姓名、地址、订单号这类不在规则里的不会动 —— 转发前请自己再扫一眼。结果只在本页内存里，刷新或离开就没了。
+        </div>
+      </div>
+
+      {/* 正则工具整行宽：左右两栏（左输入+检查+测试，右解释树+捕获组），
             塞进单列会挤成一条看不清 */}
         <div className="tool-card wide">
           <div className="tool-card-title">
@@ -470,6 +570,7 @@ export default function Toolbox() {
             <div>· 哈希在 Electron 主进程用 Node crypto 计算，支持 MD5 / SHA-1 / SHA-256。</div>
             <div>· 随机密码默认 16 位，已排除易混淆字符（0/O、1/l/I）。</div>
             <div>· 正则工具只按 Java（java.util.regex）方言解释和校验，不做联网、不调模型。</div>
+        <div>· 数据脱敏只用内置规则在本机打码：不联网、不调模型、不保存粘贴的内容。</div>
             <div style={{ marginTop: 8 }}>
               <Tag style={{ fontSize: 11 }}>本地</Tag>
               <Tag style={{ fontSize: 11 }}>离线可用</Tag>

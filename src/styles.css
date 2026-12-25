@@ -6222,6 +6222,65 @@ body {
   word-break: break-all;
 }
 
+
+/* ---------- 数据脱敏（工具箱，v1.17.0） ----------
+ * 整行宽卡片：左输入 + 操作，右结果。窄窗口退回单栏（和 .reg-grid 同一个 1180 断点）。
+ * 颜色全部走 tokens（成功态用 --success-text，JSON 标记用 primary-soft / primary-text）。
+ */
+.redact-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+@media (max-width: 1180px) {
+  .redact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.redact-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-xs, 12px);
+  color: var(--muted);
+}
+.redact-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-height: 24px;
+  margin-bottom: 6px;
+  font-size: var(--fs-xs, 12px);
+  color: var(--muted);
+  line-height: 1.6;
+}
+.redact-summary.has-hit {
+  color: var(--success-text);
+  font-weight: 600;
+}
+.redact-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-xs, 12px);
+  font-weight: 500;
+  white-space: nowrap;
+}
+.redact-meta {
+  font-size: var(--fs-xs, 12px);
+}
+.redact-note {
+  margin-top: 10px;
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.7;
+}
+
 /* ============================================================================
  * 04-antd.css  —— styles.css 的一个片段（不要单独引用，由 scripts/build-styles.cjs 拼接）
  *
