@@ -146,6 +146,8 @@ const DEFAULT_BACKUP_KEEP = 10;
 const BACKUP_KEEP_MIN = 1;
 const BACKUP_KEEP_MAX = 100;
 let backupKeep = DEFAULT_BACKUP_KEEP;
+/** 每日自动备份开关；只影响启动/每小时巡检，不影响手动备份与写回前备份 */
+let autoBackup = true;
 
 /** 把任意输入收成 1..100 的整数；非法值回默认（不让脏配置导致「一份都不留」） */
 function clampBackupKeep(value) {
@@ -162,6 +164,15 @@ function setBackupKeep(value) {
 
 function getBackupKeep() {
   return backupKeep;
+}
+
+function setAutoBackup(value) {
+  autoBackup = value !== false && value !== 'false';
+  return autoBackup;
+}
+
+function getAutoBackup() {
+  return autoBackup;
 }
 
 /**
@@ -966,6 +977,9 @@ async function init(dataDir) {
       persistState: getPersistState()
     };
 
+    // 自动备份开关要在第一次巡检之前生效：否则关着开关的用户一启动仍会先备份一份
+    const bootSettings = getMeta('settings', {}) || {};
+    setAutoBackup(bootSettings.autoBackup);
     // 每日备份：启动跑一次，之后由每小时巡检补（D4）
     const daily = dailyBackupTick();
     startBackupTimer();
@@ -1214,6 +1228,7 @@ function hasLock() {
  */
 function dailyBackupTick() {
   try {
+    if (!autoBackup) return { ok: true, file: '', skipped: 'disabled' };
     const today = new Date().toISOString().slice(0, 10);
     if (getMeta('lastBackup') === today) return { ok: true, file: '', skipped: 'already-today' };
     const file = backup();
@@ -4571,6 +4586,8 @@ module.exports = {
   setBackupKeep,
   getBackupKeep,
   clampBackupKeep,
+  setAutoBackup,
+  getAutoBackup,
   /* ---- D1 / D2 / D4 / D6：写盘可信度与备份巡检 ---- */
   LIST_LIMIT,
   DEFAULT_SAFETY_BACKUP_KEEP,

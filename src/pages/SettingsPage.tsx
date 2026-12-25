@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button, Select, Input, InputNumber, Modal, Tag, Popconfirm, Space, Alert, Switch, Segmented, Progress, Tooltip } from 'antd';
 import {
   LockOutlined,
@@ -23,6 +23,14 @@ import api from '../api';
 import { toast } from '../msg';
 import { fmtTime } from '../utils';
 import { createDebouncedSaver, DebouncedSaver } from '../utils/debounceMap';
+import {
+  subscribeUpdateStore,
+  getUpdateSnapshot,
+  checkForUpdate,
+  startUpdateDownload,
+  cancelUpdateDownload,
+  installReadyUpdate
+} from '../features/update/updateStore';
 
 /** 字节数 → 人类可读（1.2 MB / 850 KB） */
 const fmtBytes = (n: number) => {
@@ -163,31 +171,34 @@ export default function SettingsPage({ boot, onChanged }: Props) {
   const [kbDir, setKbDir] = useState('');
   const [notesDir, setNotesDir] = useState('');
 
-  // 应用内更新
-  const [updating, setUpdating] = useState(false);
-  const [updateState, setUpdateState] = useState<'idle' | 'latest' | 'found' | 'downloading' | 'ready' | 'failed'>('idle');
-  const [updateInfo, setUpdateInfo] = useState<any>(null);
-  const [updatePct, setUpdatePct] = useState(0);
-  const [updateSpeed, setUpdateSpeed] = useState(0);
-  const [updateEta, setUpdateEta] = useState(0);
-  const [updateConns, setUpdateConns] = useState(0);
-  const [updateReceived, setUpdateReceived] = useState(0);
-  const [updateTotal, setUpdateTotal] = useState(0);
-  const [updateError, setUpdateError] = useState('');
-  const [updateFile, setUpdateFile] = useState('');
-  /**
-   * 下载轮次号（v0.87.1）。
-   *
-   * 为什么需要它：取消下载后，**上一轮的 promise 可能还会带着结果回来**（或者干脆不回来）。
-   * 回来的话，它会把界面从「已取消」又拽回「下载中 / 已完成」；
-   * 不回来的话，界面就永远卡在「下载中」（用户真实遇到的就是这个）。
-   * 所以每一轮发一个号：进度回调、结果处理、兜底复位都先对号，对不上就一律不认。
+  /*
+   * 应用内更新：状态住在模块级 store，不随设置页卸载。
+   * 这里只订阅；切去其他页面后主进程继续下载，模块仍接收进度，回来直接看到最新进度/完成态。
    */
-  const downloadSeq = useRef(0);
-  /** updateState 的镜像：兜底定时器里要读「此刻」的状态，不能读闭包里那个旧值 */
-  const updateStateRef = useRef(updateState);
+  const updateSnap = useSyncExternalStore(subscribeUpdateStore, getUpdateSnapshot, getUpdateSnapshot);
+  const updateState = updateSnap.state;
+  const updateInfo = updateSnap.info;
+  const updatePct = updateSnap.pct;
+  const updateSpeed = updateSnap.speed;
+  const updateEta = updateSnap.eta;
+  const updateConns = updateSnap.conns;
+  const updateReceived = updateSnap.received;
+  const updateTotal = updateSnap.total;
+  const updateError = updateSnap.error;
+  const updating = updateState === 'checking';
+  /** 更新包缓存概况（目录、大小、待安装包）；下载状态变化后刷新 */
+  const [updateCache, setUpdateCache] = useState<any>(null);
+  const [cleaningCache, setCleaningCache] = useState(false);
+  const refreshUpdateCache = async () => {
+    try {
+      const r = await api.updateCacheInfo();
+      if (r && r.ok) setUpdateCache(r);
+    } catch (e) {
+      /* 读不到缓存概况不影响更新卡片其他操作 */
+    }
+  };
   useEffect(() => {
-    updateStateRef.current = updateState;
+    refreshUpdateCache();
   }, [updateState]);
   const [clearTarget, setClearTarget] = useState<string | undefined>(undefined);
   const [clearOpen, setClearOpen] = useState(false);
@@ -323,22 +334,13 @@ export default function SettingsPage({ boot, onChanged }: Props) {
 
   /** 检查更新 */
   const doCheckUpdate = async (force?: boolean) => {
-    // 下载中不允许检查更新：否则状态被重置，进度条消失但下载还在跑
-    if (updateState === 'downloading') {
-      toast('正在下载，请先取消或等下载完成');
-      return;
-    }
-    setUpdating(true);
-    setUpdateState('idle');
     try {
-      const res = await api.updateCheck(!!force);
+      const res = await checkForUpdate(!!force);
       if (!res || !res.ok) {
         toast((res && res.message) || '检查更新失败', 'error');
         return;
       }
-      setUpdateInfo(res);
       if (res.hasNew) {
-        setUpdateState('found');
         /*
          * v0.73.1：完整性拿不到就别只说「发现新版本」。
          *
@@ -356,109 +358,35 @@ export default function SettingsPage({ boot, onChanged }: Props) {
           toast(res.cached ? `发现新版本 v${res.latest}（缓存）` : `发现新版本 v${res.latest}`);
         }
       } else {
-        setUpdateState('latest');
         toast(res.cached ? '已是最新版本（缓存）' : '已是最新版本');
       }
     } catch (e: any) {
       toast('检查更新失败：' + (e && e.message ? e.message : e), 'error');
-    } finally {
-      setUpdating(false);
     }
   };
 
   /** 下载安装包 */
   const doDownloadUpdate = async () => {
-    if (!updateInfo || !updateInfo.asset) {
-      toast('没有可下载的安装包', 'error');
-      return;
-    }
-    /*
-     * v0.73.1：先看校验文件拿到没有，再决定要不要下。
-     *
-     * 以前是直接下，被后端以「没有拿到 sha512」拒绝，用户看到的是
-     * 「没有 SHA512」——而真正的失败发生在**更早一步**（取 latest.yml）。
-     * 那种报错会让人以为平台有 bug，实际是网络访问不了 GitHub 的资源域名。
-     * 这里提前拦住并把真正原因和「怎么手动更新」一起说清。
-     */
-    if (updateInfo.integrity && !updateInfo.integrity.ok) {
-      const why = updateInfo.integrity.message || '未知原因';
-      setUpdateState('failed');
-      setUpdateError('拿不到官方校验文件（latest.yml）：' + why + '。可以手动下载安装包。');
-      toast('拿不到校验文件，已停止下载：' + why, 'error');
-      return;
-    }
-    setUpdateState('downloading');
-    setUpdatePct(0);
-    setUpdateSpeed(0);
-    setUpdateEta(0);
-    setUpdateConns(0);
-    setUpdateReceived(0);
-    setUpdateTotal(updateInfo.asset.size || 0);
-    setUpdateError('');
-    const seq = ++downloadSeq.current;
-    const off = api.onUpdateProgress((d: any) => {
-      // 已经被取消（或被新的一轮顶掉）的进度，晚到也不许再改界面
-      if (downloadSeq.current !== seq) return;
-      setUpdatePct(d.pct || 0);
-      setUpdateSpeed(d.speed || 0);
-      setUpdateEta(d.eta || 0);
-      setUpdateConns(d.connections || 0);
-      setUpdateReceived(d.received || 0);
-      setUpdateTotal(d.total || 0);
-    });
-    try {
-      const res = await api.updateDownload(updateInfo.asset);
-      // 取消时兜底已经复位过界面并作废了这一轮：晚到的结果直接丢掉，
-      // 否则「已取消」会被它改回「下载中 / 已完成」。
-      if (downloadSeq.current !== seq) return;
-      if (res && res.ok) {
-        setUpdateFile(res.file);
-        setUpdateState('ready');
-        toast('下载完成');
-      } else if (res && res.cancelled) {
-        setUpdateState('found');
-        toast('已取消下载（已下载部分会保留，重试可续传）');
-      } else {
-        setUpdateState('failed');
-        setUpdateError((res && res.message) || '下载失败');
-        toast((res && res.message) || '下载失败', 'error');
-      }
-    } catch (e: any) {
-      if (downloadSeq.current !== seq) return;
-      setUpdateState('failed');
-      setUpdateError(e && e.message ? e.message : String(e));
-      toast('下载失败：' + (e && e.message ? e.message : e), 'error');
-    } finally {
-      if (typeof off === 'function') off();
+    const res = await startUpdateDownload();
+    if (!res || res.busy) return;
+    if (res.ok) {
+      toast('下载完成');
+    } else if (res.cancelled) {
+      toast('已取消下载（这次没有下完，重试会从头下载）');
+    } else if (res.integrity) {
+      toast('拿不到校验文件，已停止下载：' + (res.message || '未知原因'), 'error');
+    } else {
+      toast((res && res.message) || '下载失败', 'error');
     }
   };
 
   /** 取消下载 */
   const doCancelDownload = async () => {
-    const seq = downloadSeq.current;
     try {
-      await api.updateCancel();
+      await cancelUpdateDownload((text) => toast(text));
     } catch (e: any) {
       toast('取消失败：' + (e && e.message ? e.message : e), 'error');
     }
-    /*
-     * 兜底复位（v0.87.1）。
-     *
-     * 正常路径是「主进程把下载 promise 结算成 cancelled → 上面那段把界面切回『发现新版本』」。
-     * 但用户真实遇到过一次它**没结算**：abort 不必然触发 error，promise 永远挂着，
-     * 界面就停在「下载中」——进度条不动、下载和检查更新都点不动，只能切页回来才恢复。
-     *
-     * 主进程那边已经补了「中断必须结算」，这里再兜一层：2.5 秒还没回来就自己复位并
-     * 作废这一轮（downloadSeq + 1），晚到的结果和进度一律不认。
-     * 宁可让用户重试一次（已下载部分留着、可续传），也不能让他对着一个点不动的按钮发呆。
-     */
-    window.setTimeout(() => {
-      if (downloadSeq.current !== seq) return;
-      if (updateStateRef.current !== 'downloading') return;
-      downloadSeq.current += 1;
-      setUpdateState('found');
-      toast('取消已发出，但下载没在预期时间内停下：按钮已复位，可以直接重试（已下载部分会续传）');
-    }, 2500);
   };
 
   /** 安装：确认后启动安装器，程序自己退出 */
@@ -479,7 +407,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
       cancelText: '稍后',
       onOk: async () => {
         try {
-          const res = await api.updateInstall(updateFile);
+          const res = await installReadyUpdate();
           if (!res || !res.ok) {
             toast((res && res.message) || '启动安装器失败', 'error');
           }
@@ -489,6 +417,46 @@ export default function SettingsPage({ boot, onChanged }: Props) {
         }
       }
     });
+  };
+
+  /** 打开更新包下载目录（固定为系统临时目录下的 test-tool-update） */
+  const doOpenUpdateDir = async () => {
+    try {
+      const r = await api.updateOpenDir();
+      if (!r || !r.ok) toast((r && r.message) || '打开更新缓存目录失败', 'error');
+    } catch (e: any) {
+      toast('打开更新缓存目录失败：' + (e && e.message ? e.message : e), 'error');
+    }
+  };
+
+  /** 清理更新缓存：下载中拒绝；已校验通过、待安装的那一个包保留 */
+  const doCleanUpdateCache = async () => {
+    if (cleaningCache) return;
+    setCleaningCache(true);
+    try {
+      const r = await api.updateCleanup();
+      if (!r) return;
+      if (r.busy) {
+        toast('正在下载更新，暂时不能清理缓存；请等下载结束或先取消下载', 'warning');
+        return;
+      }
+      await refreshUpdateCache();
+      const removedN = (r.removed || []).length;
+      const skippedN = (r.skipped || []).length;
+      if (skippedN) {
+        toast(`已清理 ${removedN} 个文件，释放 ${fmtBytes(r.freedBytes || 0)}；${skippedN} 个文件正被占用，已跳过`, 'warning');
+      } else if (removedN) {
+        toast(`已清理 ${removedN} 个缓存文件，释放 ${fmtBytes(r.freedBytes || 0)}`);
+      } else if ((r.kept || []).length) {
+        toast('当前待安装的更新包已保留，没有其他缓存可清理');
+      } else {
+        toast('更新缓存已经是空的');
+      }
+    } catch (e: any) {
+      toast('清理更新缓存失败：' + (e && e.message ? e.message : e), 'error');
+    } finally {
+      setCleaningCache(false);
+    }
   };
 
   const doPickNotesDir = async () => {    try {
@@ -1387,7 +1355,16 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             所以文案要写明两处都生效，否则用户改完不知道影响面。
           */}
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }} className="muted">
-            <span>每天启动时自动备份一次，保留最近</span>
+            <Tooltip title="关了只停止每天自动备份；手动「立即备份」和 JMX 写回前的备份照常">
+              <Switch
+                size="small"
+                checked={settings.autoBackup !== false}
+                onChange={(checked) => saveSettings({ autoBackup: checked })}
+                aria-label="每日自动备份"
+              />
+            </Tooltip>
+            <span style={{ color: 'var(--text-2)' }}>每日自动备份</span>
+            <span>保留最近</span>
             <InputNumber
               size="small"
               min={1}
@@ -1691,7 +1668,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
                 重试下载
               </Button>
               <span className="muted" style={{ fontSize: 12, marginLeft: 10 }}>
-                已下载的部分会保留，重试时续传
+                重试会从头下载；下载完成后会校验文件完整性
               </span>
             </div>
           ) : null}
@@ -1701,6 +1678,34 @@ export default function SettingsPage({ boot, onChanged }: Props) {
               立即安装并重启
             </Button>
           ) : null}
+
+          <div className="update-cache" style={{ marginTop: 12, paddingTop: 10, borderTop: '1px dashed var(--line-soft)', maxWidth: 680 }}>
+            <div style={{ fontSize: 12, color: 'var(--text-2)', marginBottom: 4 }}>
+              <b>更新包缓存</b>
+              <span className="muted">（下载更新时先放在这里，安装后不会长期保留）</span>
+            </div>
+            <div className="mono muted" style={{ fontSize: 12, wordBreak: 'break-all', lineHeight: 1.7 }}>
+              下载目录：{updateCache && updateCache.dir ? updateCache.dir : '读取中…'}
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap', marginTop: 6 }}>
+              <Button size="small" icon={<FolderOpenOutlined />} onClick={doOpenUpdateDir}>
+                打开下载目录
+              </Button>
+              <Button size="small" icon={<DeleteOutlined />} loading={cleaningCache} disabled={updateState === 'downloading'} onClick={doCleanUpdateCache}>
+                清理更新缓存
+              </Button>
+              <span className="muted" style={{ fontSize: 12 }}>
+                {updateCache && updateCache.fileCount > 0
+                  ? `现有 ${updateCache.fileCount} 个文件 · ${fmtBytes(updateCache.totalBytes || 0)}${updateCache.installerCount ? ` · 其中 ${updateCache.installerCount} 个安装包` : ''}${updateCache.pendingName ? ' · 待安装的包会保留' : ''}`
+                  : updateCache
+                    ? '暂无缓存文件'
+                    : ''}
+              </span>
+            </div>
+            <div className="muted" style={{ fontSize: 12, marginTop: 5, lineHeight: 1.7 }}>
+              下次启动会自动清掉旧安装包与遗留的下载残包；下载失败或取消时本次未下完的包会立即删除。下载中不能清理。
+            </div>
+          </div>
         </div>
       </div>
 

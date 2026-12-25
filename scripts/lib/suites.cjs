@@ -131,6 +131,7 @@ const unit = [
   'test-tip-bar.cjs',
   'test-ui-bricks.cjs',
   'test-updater.cjs',
+  'test-update-cache.cjs',
   'test-v41.cjs',
   'test-vars.cjs',
   // v0.79.0：背景天气特效（雪 / 雨 / 樱花）的粒子纯逻辑 + 四处接线
@@ -221,6 +222,7 @@ const unit = [
   'test-case-pass.cjs',
   // 体验修复：敏感剪贴板到期清空（假定时器/假剪贴板纯逻辑）+ 用例列表精简与计数范围
   'test-clipboard-secret.cjs',
+  'test-clipboard-update-backup.cjs',
   'test-case-list-cleanup.cjs'
 ];
 

@@ -11,6 +11,7 @@ import {
 } from '../options';
 import { toast } from '../msg';
 import api from '../api';
+import { clipboardHint } from '../utils/clipboardHint';
 
 export type AccountRow = {
   label: string;
@@ -238,8 +239,12 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
       toast('这个账号没填密码', 'warning');
       return;
     }
-    await (window as any).api.copy(pwd, true);
-    toast('密码已复制，30 秒后自动清空');
+    try {
+      const receipt = await (window as any).api.copy(pwd, true);
+      toast(clipboardHint('密码已复制', receipt));
+    } catch (e: any) {
+      toast('复制失败：' + (e && e.message ? e.message : e), 'error');
+    }
   };
 
   /**
@@ -257,8 +262,8 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
     const v = String(account || '').trim();
     if (!v) return;
     try {
-      await (window as any).api.copy(v, true);
-      toast('账号已复制，30 秒后自动清空');
+      const receipt = await (window as any).api.copy(v, true);
+      toast(clipboardHint('账号已复制', receipt));
     } catch (e: any) {
       toast('复制失败：' + (e && e.message ? e.message : e), 'error');
     }

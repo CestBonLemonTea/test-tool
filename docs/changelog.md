@@ -4,6 +4,14 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.15.2（三处体验修复 + 更新包缓存方案 A：提示按实际秒数、下载切页不断、自动备份可关、缓存可见可清）**：
+
+- 剪贴板：`electron/clipboard-secret.js` 的 `copy()` 回执由布尔值改为 `{ ok:true, clearAfterSeconds }`（普通内容或关闭自动清空时为 0），到期定时仍按主进程实时设置并只清自己写入的那份；新增 `src/utils/clipboardHint.ts`，设置页、`RecordDetail.tsx`、`AccountsEditor.tsx`、`CollectionPage.tsx` 等复制入口统一按回执生成提示（15 秒就写 15 秒，关闭就明说不自动清），复制失败报错不报成功。真实 Electron 剪贴板探针 15 秒设置下 15.5 秒读回为空；安装包各入口待实机手感复验。
+- 下载后台续跑：新增 `src/features/update/updateStore.ts` 模块级单例，保存下载轮次 `seq`、快照 `UpdateSnapshot`（state/info/pct/speed/eta/conns/received/total/error/file）、进度订阅与轮次守卫；`SettingsPage.tsx` 卸载不再丢状态或取消下载，切回设置页从 store 读真实进度；失败/取消兜底与旧轮次不覆盖新下载保留，mock 对齐。
+- 每日自动备份开关：`shared/settings-schema.js` 新增 `autoBackup`（boolean 默认 true，仅明确 false / 'false' 为关）；`electron/store.js` 新增模块级 `autoBackup`、`setAutoBackup/getAutoBackup`，`init()` 在第一次 `dailyBackupTick()` 前从 meta.settings 恢复，`dailyBackupTick()` 关着返回 `skipped:'disabled'` 不读不写 lastBackup；`electron/main.js` 启动生效，`ipc-settings.js` 保存时立即生效、开回马上补当天一份；只关每日自动，手动备份、JMX 写回备份与迁移/恢复安全副本不受影响。`SettingsPage.tsx` 备份区新增开关（默认开），关闭后说明「只停掉每日自动备份；手动『立即备份』和 JMX 写回前的备份照留」。
+- 更新包缓存（用户拍板方案 A：固定目录 + 自动清旧包/残包 + 设置页展示与清理）：目录仍为 `%TEMP%\test-tool-update`，不新增自定义路径。`electron/updater.js`：`downloadInFlight` 标记进行中；`removeCacheFile`/`pruneOldInstallers(keepName)` 只删匹配的旧版本安装包、保留待安装包；`probe()` 取消可立即结算；`download()` 创建文件前先清旧包、`discardPartial` 重试等待写流释放后删残包（失败/取消/校验不过都删）、`settle` 先复位标记；`cleanup()` 重写为跳过待安装包并回报 removed/skipped/kept/freedBytes，下载中返回 busy；新增 `cacheInfo()` 概况。`ipc-misc.js` 新增 `update:cacheInfo`、`update:openDir`（`shell.openPath`），preload 暴露 `updateCacheInfo` / `updateOpenDir`，mock 同步；主进程 whenReady 在 `loadSettings()` 后 try/catch 调 `updater.cleanup()` 清上次遗留、占用跳过不影响启动。`SettingsPage.tsx` 关于卡片新增「更新包缓存」区：显示下载目录、文件数/占用/安装包数/待安装包，按钮「打开下载目录」「清理更新缓存」（下载中禁用），空缓存点清理有明确回执。
+- 验证与基线：unit **138 套件 / 11971 项**（11965 通过 + 6 显式跳过，131.0s），selfcheck 0 错 0 警（180 脚本）；新增 `scripts/test-clipboard-update-backup.cjs` 58 项、`scripts/test-update-cache.cjs` 30 项（真实临时目录 + 假网络流），`test-updater.cjs` 93 项全过；IPC 方法同步到 153 个（`test-ipc-unique.cjs` 14 项、`test-security.cjs` 226 项、`test-ai-v2.cjs` 67 项）；预览 e2e `_scratch/2026-12-25/walk-ex-fixes.cjs` 13/13 全过（备份开关持久化、缓存区显示/按钮/空清理提示），截图 `_scratch/2026-12-25/ex-fixes-update-cache.png`。未改用例解析/通过状态、AI、JMX 写回等其它功能与包名。
+
 **v1.15.1（五项体验修复：剪贴板到期清空、更新小窗右下角、用例列表更清爽、计数随范围走）**：
 
 - 剪贴板：新增 `electron/clipboard-secret.js`（由 `ipc-misc.js` 接线）统一管理敏感内容的定时清空。到期先 `writeText('')` 再 `clear()`，补上原先只调 `clear()` 在部分 Windows 环境不生效的问题；读回文本先做 CRLF→LF 归一再比对，只清自己写入的内容；连续复制按最近一次重新计时，复制了别的内容后旧任务自动作废。默认 30 秒，设置缺省 / 读取失败时仍保护，0 或负数表示不清空。边界：本机当前会话起 Electron 探针崩溃，只验证了纯逻辑（23 项）与接线，尚未做真实桌面端到端复验，原问题根因未 100% 锁定。

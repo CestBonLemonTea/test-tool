@@ -1037,6 +1037,7 @@ const mockRunDirs: string[] = [];
         currentSiteId: settings.currentSiteId,
         autoLockMinutes: settings.autoLockMinutes,
         clipboardClearSeconds: settings.clipboardClearSeconds,
+        autoBackup: settings.autoBackup,
         openCopyPassword: settings.openCopyPassword, closeAction: settings.closeAction,
         backupKeep: settings.backupKeep,
         hasPin: settings.hasPin,
@@ -1109,6 +1110,8 @@ const mockRunDirs: string[] = [];
        */
       const n = Math.floor(Number(settings.backupKeep));
       settings.backupKeep = isFinite(n) && n > 0 ? Math.max(1, Math.min(100, n)) : 10;
+      // 和真机 schema 一致：只认明确的 false（含字符串 "false"），其余一律视为开启
+      settings.autoBackup = settings.autoBackup !== false && settings.autoBackup !== 'false';
       /*
        * 提示停留时长同理（v0.90.0）：真机的 settings:set 之后由 publicSettings 的
        * resolveTipSeconds 收成 3~20 的整数秒，预览也得一样收 ——
@@ -1335,7 +1338,8 @@ const mockRunDirs: string[] = [];
       } catch (e) {
         /* 预览环境可能没有剪贴板权限 */
       }
-      return true;
+      // 浏览器预览没有主进程定时器，不会在后台清剪贴板；回执必须如实说 0 秒
+      return { ok: true, clearAfterSeconds: 0 };
     },
     openUrl: async (url: string) => {
       window.open(url, '_blank');
@@ -3433,6 +3437,16 @@ const mockRunDirs: string[] = [];
     updateDownload: async () => ({ ok: false, message: '预览模式不支持下载' }),
     updateCancel: async () => ({ ok: true }),
     updateCleanup: async () => ({ ok: true }),
+    updateCacheInfo: async () => ({
+      ok: true,
+      dir: 'C:\\Users\\demo\\AppData\\Local\\Temp\\test-tool-update',
+      totalBytes: 0,
+      fileCount: 0,
+      installerCount: 0,
+      downloading: false,
+      pendingName: ''
+    }),
+    updateOpenDir: async () => ({ ok: false, message: '预览模式不能打开本地文件夹' }),
     updateInstall: async () => ({ ok: false, message: '预览模式不支持安装' }),
     onUpdateProgress: () => () => {},
     notesScan: async () => ({

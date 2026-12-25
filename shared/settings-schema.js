@@ -109,6 +109,8 @@ const SETTINGS = {
   // 备份保留份数：1..100 的整数由 store.setBackupKeep() 收（写库时 + 启动时各一次），
   // 这里只补 undefined，不自己再夹一遍（夹就变成两套事实源了）
   backupKeep: { type: 'number', default: 10, normalize: keepOr(10) },
+  // 每日自动备份开关：只认明确的 false（含导入的字符串 "false"）；不写 lastBackup 的关闭
+  autoBackup: { type: 'boolean', default: true, normalize: (v) => v !== false && v !== 'false' },
   closeAction: { type: 'string', default: 'tray', normalize: oneOf('quit', 'tray') },
 
   /* ---------- 工作区（1 级 + 7 个 2 级子目录，推导在 workspace-derive.js）---------- */

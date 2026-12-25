@@ -148,13 +148,15 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     check('downloadSegment 里 req 与 res 两处都接线了', (updaterSrc.match(/wireAbortSettle\(/g) || []).length >= 3, 'wire up missing');
     check('中断回调带 cancelled:true（上层据此把界面切回「发现新版本」）', /cancelled:\s*true/.test(updaterSrc), 'no cancelled flag');
 
-    /* 界面兜底：主进程哪天又没结算，也不能让用户对着点不动的按钮发呆 */
-    const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'SettingsPage.tsx'), 'utf8');
-    const cancelBlock = settingsSrc.slice(settingsSrc.indexOf('const doCancelDownload'), settingsSrc.indexOf('const doInstallUpdate'));
+    /* 取消兜底与进度轮次保护已搬到 updateStore（切页不断流）：断言跟到新家，防止搬家时丢掉 */
+    const updateStoreSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'features', 'update', 'updateStore.ts'), 'utf8');
+    const cancelBlock = updateStoreSrc.slice(updateStoreSrc.indexOf('export async function cancelUpdateDownload'), updateStoreSrc.indexOf('export async function installReadyUpdate'));
     check('取消路径带兜底复位定时器（window.setTimeout）', /window\.setTimeout/.test(cancelBlock), 'no watchdog');
-    check('兜底复位会作废这一轮（downloadSeq += 1）', /downloadSeq\.current \+= 1/.test(cancelBlock), 'no seq bump');
-    check('兜底复位把状态切回 found', /setUpdateState\('found'\)/.test(cancelBlock), 'no reset');
-    check('进度回调受轮次号保护（晚到的进度不许改界面）', (settingsSrc.match(/downloadSeq\.current !== seq/g) || []).length >= 3, 'no seq guard');
+    check('兜底复位会作废这一轮（seq += 1）', /seq \+= 1/.test(cancelBlock), 'no seq bump');
+    check('兜底复位把状态切回 found', /state: 'found'/.test(cancelBlock), 'no reset');
+    check('进度回调受轮次号保护（晚到的进度不许改界面）', (updateStoreSrc.match(/mine !== seq/g) || []).length >= 3, 'no seq guard');
+    const settingsSrc = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'SettingsPage.tsx'), 'utf8');
+    check('设置页取消按钮走常驻 store，而不是自己发请求', /cancelUpdateDownload\(/.test(settingsSrc) && !/api\.updateCancel/.test(settingsSrc), 'cancel bypass store');
   }
 
   /* ---------- 9. 「先退出，再装」（v0.88.1 起，v0.89.4 定稿）----------

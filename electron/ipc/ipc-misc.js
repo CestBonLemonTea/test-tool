@@ -49,6 +49,7 @@ function register(deps) {
     clipboard,
     getWindow,
     getSettings,
+    shell,
     assertUnlocked,
     assertPathIn,
     rememberPicked,
@@ -80,6 +81,15 @@ function register(deps) {
   handle('update:cancel', async () => updater.cancel());
 
   handle('update:cleanup', async () => updater.cleanup());
+  handle('update:cacheInfo', async () => updater.cacheInfo());
+  handle('update:openDir', async () => {
+    try {
+      const err = await shell.openPath(updater.downloadDir());
+      return err ? { ok: false, message: err } : { ok: true };
+    } catch (e) {
+      return { ok: false, message: String((e && e.message) || e) };
+    }
+  });
 
   handle('update:install', async (e, { file } = {}) => {
     const res = await updater.install(file);

@@ -461,9 +461,9 @@ check('顶层 password：搜不到', !hay3.includes('secret123'), hay3);
     'detail curl copy still secret=false'
   );
   check(
-    'P2-2：详情页 JSON 复制提示写明 30 秒后自动清空',
-    /JSON 已复制，30 秒后自动清空/.test(rdSrc),
-    'json label missing'
+    'v1.15.2：详情页复制提示按主进程回执给实际秒数（不再写死 30 秒）',
+    /clipboardHint\(label, receipt\)/.test(rdSrc) && /JSON 已复制/.test(rdSrc),
+    'dynamic clipboard hint missing'
   );
 
   // recordToText：账号密码 / 密钥变量 / secret 字段必须打码
@@ -588,8 +588,8 @@ check('顶层 password：搜不到', !hay3.includes('secret123'), hay3);
     '账号复制没有共用敏感模式'
   );
   check(
-    'v0.73.5：账号与密码用同一个清空提示（「30 秒后自动清空」）',
-    (editorSrc3.match(/30 秒后自动清空/g) || []).length >= 2,
+    'v1.15.2：账号与密码用同一个回执提示（秒数随设置，不写死）',
+    /clipboardHint\('密码已复制', receipt\)/.test(editorSrc3) && /clipboardHint\('账号已复制', receipt\)/.test(editorSrc3),
     '两处提示文案不一致'
   );
   check(

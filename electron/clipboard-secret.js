@@ -36,22 +36,28 @@ function createSecretClipboard(opts) {
     try { clipboard.clear(); } catch (e) { /* ignore */ }
   }
 
+  /**
+   * @returns {{ ok: true, clearAfterSeconds: number }} 实际生效的自动清空秒数；
+   *   0 表示这次不会定时清空（普通内容，或敏感内容但设置里关了自动清空）。
+   *   界面只按这张回执说人话，不自行猜设置值。
+   */
   function copy(text, secret) {
     const value = String(text === undefined || text === null ? '' : text);
     // 任何一次新复制都让上一份的到期任务失效：不能把后来复制的内容当成旧密码清掉
     generation++;
     cancelTimer();
     clipboard.writeText(value);
-    if (!secret) return true;
+    if (!secret) return { ok: true, clearAfterSeconds: 0 };
 
     let secs = 30;
     try {
       const settings = getSettings();
       if (settings && settings.clipboardClearSeconds !== undefined && settings.clipboardClearSeconds !== null) secs = Number(settings.clipboardClearSeconds);
     } catch (e) { /* 读不到设置也按默认 30 秒保护 */ }
-    if (!(secs > 0)) return true;
+    if (!(secs > 0)) return { ok: true, clearAfterSeconds: 0 };
 
     const mine = generation;
+    const delayMs = Math.round(secs * 1000);
     timer = setTimer(() => {
       if (mine !== generation) return;
       timer = null;
@@ -63,8 +69,8 @@ function createSecretClipboard(opts) {
         stillOurs = true;
       }
       if (stillOurs) wipe();
-    }, Math.round(secs * 1000));
-    return true;
+    }, delayMs);
+    return { ok: true, clearAfterSeconds: delayMs / 1000 };
   }
 
   function cancel() {

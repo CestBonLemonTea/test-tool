@@ -18,6 +18,7 @@ import {
 import api from '../api';
 import { dialogWidthOf } from '../dialogWidth';
 import { toast } from '../msg';
+import { clipboardHint } from '../utils/clipboardHint';
 import { buildCurl, fmtTime, recordToText } from '../utils';
 import JsonTableToggle from './JsonTableToggle';
 import CodeBlock from './CodeBlock';
@@ -553,18 +554,18 @@ export default function RecordDetail({
     const d = record.data || {};
     if (copyFormat === 'json') {
       // P2-2：JSON 是完整原始数据（含密码明文）—— 复制出去同样走 secret=true 定时清空
-      await copy(JSON.stringify(d, null, 2), true, 'JSON 已复制，30 秒后自动清空');
+      await copy(JSON.stringify(d, null, 2), true, 'JSON 已复制');
       return;
     }
     if (copyFormat === 'curl') {
       // 和列表页同一个口径：按当前环境拼完整地址再复制（拼不出来退回记录里的 url）
       // P2-2：cURL 含鉴权头 / 密钥，和 json / text 一样走 secret=true（剪贴板定时清空）
-      await copy(buildCurl(record, envUrlOf(record)), true, 'cURL 已复制，30 秒后自动清空');
+      await copy(buildCurl(record, envUrlOf(record)), true, 'cURL 已复制');
       return;
     }
     // P2-2：文本里账号密码 / 密钥已打码（recordToText 默认脱敏），
     // 剪贴板照样走 secret=true 定时清空 —— 和 json / curl 同一口径
-    await copy(recordToText(record, conf, links), true, '整条已复制，30 秒后自动清空');
+    await copy(recordToText(record, conf, links), true, '整条已复制');
   };
   const recordId = record ? record.id : '';
 
@@ -762,12 +763,12 @@ export default function RecordDetail({
     // 走 IPC，preload 缺失 / 剪贴板被占用时会 reject：裸 await 会变成 unhandled rejection，
     // 而后面那句 toast 照样报「已复制」—— 剪贴板空着，提示说复制好了
     try {
-      await api.copy(String(text), secret);
+      const receipt = await api.copy(String(text), secret);
+      toast(secret ? clipboardHint(label, receipt) : label);
     } catch (e: any) {
       toast('复制失败：' + (e && e.message ? e.message : e), 'error');
       return;
     }
-    toast(label);
   };
 
   /**
@@ -802,13 +803,13 @@ export default function RecordDetail({
       const s = await api.settings();
       if (data.password && (!s || s.openCopyPassword !== false)) {
         try {
-          await api.copy(String(data.password), true);
+          const receipt = await api.copy(String(data.password), true);
+          toast(clipboardHint('已用浏览器打开，密码已复制', receipt) + ' —— 切过去 Ctrl+V');
         } catch (e: any) {
           // 页面开了、密码没写上：说清是哪一半失败，别让人以为密码已经在剪贴板里
           toast('已用浏览器打开，但密码没复制成功：' + (e && e.message ? e.message : e), 'warning');
           return;
         }
-        toast('已用浏览器打开，密码已复制 —— 切过去 Ctrl+V');
         return;
       }
     } catch (e) {
@@ -958,13 +959,13 @@ export default function RecordDetail({
               aria-label={(showSecret[f.key] ? '隐藏' : '显示') + '「' + (f.label || '该字段') + '」明文'}
               onClick={() => setShowSecret((prev) => ({ ...prev, [f.key]: !prev[f.key] }))}
             />
-            {/* 复制的是敏感值：把「30 秒后自动清空剪贴板」写进名字，别让人以为复制完就一直躺在剪贴板里 */}
+            {/* 复制的是敏感值：读屏名字说明到期规则由设置决定，具体秒数看主进程回执的提示 */}
             <Button
               type="text"
               size="small"
               icon={<CopyOutlined />}
-              aria-label={'复制「' + (f.label || '该字段') + '」到剪贴板（30 秒后自动清空）'}
-              onClick={() => copy(raw, true, '已复制，30 秒后自动清空剪贴板')}
+              aria-label={'复制「' + (f.label || '该字段') + '」到剪贴板（敏感内容，自动清空按设置）'}
+              onClick={() => copy(raw, true, '已复制')}
             />
           </Space>
         );

@@ -366,6 +366,8 @@ contextBridge.exposeInMainWorld('api', {
   updateDownload: (asset) => invoke('update:download', { asset }),
   updateCancel: () => invoke('update:cancel'),
   updateCleanup: () => invoke('update:cleanup'),
+  updateCacheInfo: () => invoke('update:cacheInfo'),
+  updateOpenDir: () => invoke('update:openDir'),
   updateInstall: (file) => invoke('update:install', { file }),
   onUpdateProgress: (cb) => {
     const handler = (_e, data) => cb(data);

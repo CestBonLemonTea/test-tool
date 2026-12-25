@@ -22,6 +22,7 @@ import {
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
+import { clipboardHint } from '../utils/clipboardHint';
 // 列宽分配（v0.81.1）：下限抬升 + 亏空再分配，纯函数，单独放在 shared/ 便于单测
 import { allocateWidths } from '../../shared/columnWidths';
 // P2-1：搜索要排除的敏感字段和主进程同一个事实源（store.js 的 searchableDataExpr 也读它）
@@ -1383,18 +1384,18 @@ export default function CollectionPage({
       剪贴板是空的，提示说复制好了。
     */
     try {
-      await api.copy(String(text), secret);
+      const receipt = await api.copy(String(text), secret);
+      toast(secret ? clipboardHint(label, receipt) : label);
     } catch (e: any) {
       toast('复制失败：' + (e && e.message ? e.message : e), 'error');
       return;
     }
-    toast(label);
   };
 
   /**
    * 列表行内「复制」：行为由 capabilities.copyKinds[0] 决定。
    *
-   * accounts → 优先默认账号密码（30 秒后自动清空）
+   * accounts → 优先默认账号密码（按设置秒数自动清空，提示以主进程回执为准）
    * sql      → 打开变量填充弹窗
    * curl     → 生成 cURL
    * text     → 整条记录转人话文本
@@ -1413,13 +1414,13 @@ export default function CollectionPage({
         return;
       }
       const target = list.find((a) => a.isDefault) || list[0];
-      if (target.password) return copy(target.password, true, '密码已复制，30 秒后自动清空');
+      if (target.password) return copy(target.password, true, '密码已复制');
       /*
        * P2-2：账号也是登录凭据的一半 —— AccountsEditor 里点账号复制一直走 secret=true
        * （用户明确要求「账号与密码共用同一套定时清空机制」），这里以前漏了，传的是 false。
        * 对齐后两处提示文案也一致。
        */
-      if (target.account) return copy(target.account, true, '账号已复制，30 秒后自动清空');
+      if (target.account) return copy(target.account, true, '账号已复制');
       toast('这个账号没填账号或密码', 'warning');
       return;
     }
@@ -1436,10 +1437,10 @@ export default function CollectionPage({
        * P2-2：cURL 里可能带着鉴权头 / 密码 / 密钥 —— 和详情页 copyAsFormat 同一个口径，
        * 一律走 secret=true（主进程 30 秒后内容没变就清空剪贴板）。
        */
-      return copy(buildCurl(r, envUrlOf(r)), true, 'cURL 已复制，30 秒后自动清空');
+      return copy(buildCurl(r, envUrlOf(r)), true, 'cURL 已复制');
     }
     // P2-2：整条文本里有账号密码 / 变量值 —— 和详情页 copyAsFormat 对齐，走 secret=true
-    return copy(recordToText(r, conf, linkMap), true, '整条已复制，30 秒后自动清空');
+    return copy(recordToText(r, conf, linkMap), true, '整条已复制');
   };
 
   /**
@@ -1521,14 +1522,14 @@ export default function CollectionPage({
 
     if (target.password && openCopy) {
       try {
-        await api.copy(target.password, true);
+        const receipt = await api.copy(target.password, true);
+        const who = target.label || target.account || '账号';
+        toast(clipboardHint(`已打开，${who} 的密码已复制`, receipt) + ' —— 切过去 Ctrl+V');
       } catch (e: any) {
         // 页面确实开了，只是剪贴板没写上：说清是哪一半失败，别让人以为密码在里面
         toast('已用浏览器打开，但密码没复制成功：' + (e && e.message ? e.message : e), 'warning');
         return;
       }
-      const who = target.label || target.account || '账号';
-      toast(`已打开，${who} 的密码已复制 —— 切过去 Ctrl+V`);
     } else {
       toast('已用浏览器打开');
     }

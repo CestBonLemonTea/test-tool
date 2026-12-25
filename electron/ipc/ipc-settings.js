@@ -165,6 +165,15 @@ function register(deps) {
     }
 
     /**
+     * 每日自动备份开关：立刻作用到数据层。重新打开时马上补当天这一份，
+     * 不用等下一个小时巡检；关着时手动「立即备份」与 jmx 写回前的备份仍照常。
+     */
+    if (patch && patch.autoBackup !== undefined) {
+      settings.autoBackup = store.setAutoBackup(settings.autoBackup);
+      if (settings.autoBackup) store.dailyBackupTick();
+    }
+
+    /**
      * 工作区变了 → 立刻重新推导 7 个子目录，并把缺的目录建出来。
      *
      * 为什么必须在这里做：

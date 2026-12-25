@@ -90,7 +90,7 @@ check('换行比较不改正文：行尾空格仍算不同内容', normalizeClip
 {
   const h = setup({ settings: undefined });
   const ret = h.secret.copy('SuperSecret123', true);
-  check('敏感复制默认 30 秒：返回 true、只挂一个定时器、未到期原文仍在', ret === true && h.pending() === 1 && h.board === 'SuperSecret123' && h.advance(29999) === undefined && h.board === 'SuperSecret123' && h.pending() === 1);
+  check('敏感复制默认 30 秒：回执带实际清空秒数、只挂一个定时器、未到期原文仍在', !!ret && ret.ok === true && ret.clearAfterSeconds === 30 && h.pending() === 1 && h.board === 'SuperSecret123' && h.advance(29999) === undefined && h.board === 'SuperSecret123' && h.pending() === 1, ret);
   h.advance(1);
   check('到 30 秒：先写空文本再 clear，剪贴板被清空且定时器归零', h.board === '' && h.pending() === 0 && h.clearCalls() === 1 && h.calls.join('|') === 'write:SuperSecret123|write:|clear', h.calls);
 }

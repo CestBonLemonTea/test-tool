@@ -291,6 +291,9 @@ const envSiteFields = realModule(path.join(ROOT, 'src', 'features', 'env', 'site
  */
 const dialogWidthMod = realModule(path.join(ROOT, 'src', 'dialogWidth.ts'));
 
+// v1.15.2：详情页复制密码/在浏览器打开的提示走剪贴板真实回执（copy 文案不再写死 30 秒）
+realModule(path.join(ROOT, 'src', 'utils', 'clipboardHint.ts'));
+
 /*
  * v0.90.0：siteFields 增加了两条提示（「这段里没认出变量」/「导入 N 个变量」），走 src/msg.ts。
  * 本套件只验字段占位符，不需要真的弹提示；登记一个空壳，别把真的 tip store 拖进来

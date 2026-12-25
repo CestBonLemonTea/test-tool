@@ -57,6 +57,8 @@ const ASSET_NAME_RE = /^test-tool-Setup-[\w.\-]+\.exe$/i;
 
 /** 最近一次「下载 + 校验通过」的安装包（install 只认它） */
 let pendingInstall = null;
+/** 下载从创建落盘文件到 Promise 结算为止；这期间清理缓存必须让路 */
+let downloadInFlight = false;
 
 /* ============================================================
  * v0.73.2：让更新请求跟随系统代理
@@ -509,6 +511,41 @@ function downloadDir() {
   return dir;
 }
 
+/** 更新目录里的单个文件；目录本身、子目录不碰。返回是否真的删掉了。 */
+function removeCacheFile(file) {
+  try {
+    fs.unlinkSync(file);
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+
+/**
+ * 清掉旧的安装包：只认本产品的 Setup exe，别的文件不动。
+ * 正在写入的下载、以及已经校验通过待安装的那个包都跳过。
+ */
+function pruneOldInstallers(keepName) {
+  if (downloadInFlight) return { ok: false, busy: true, removed: [], skipped: [] };
+  const dir = downloadDir();
+  const removed = [];
+  const skipped = [];
+  let names = [];
+  try {
+    names = fs.readdirSync(dir);
+  } catch (e) {
+    return { ok: true, removed, skipped };
+  }
+  for (const name of names) {
+    if (!ASSET_NAME_RE.test(name)) continue;
+    const pendingName = pendingInstall && pendingInstall.file ? path.basename(pendingInstall.file) : '';
+    if (name === keepName || name === pendingName) continue;
+    if (removeCacheFile(path.join(dir, name))) removed.push(name);
+    else skipped.push(name);
+  }
+  return { ok: true, removed, skipped };
+}
+
 /** 探测远端文件：总大小 + 是否支持 Range */
 function probe(url) {
   return new Promise((resolve) => {
@@ -520,6 +557,7 @@ function probe(url) {
     }
     req.setHeader('User-Agent', 'test-tool-updater');
     req.setHeader('Range', 'bytes=0-0');
+    activeReqs.push(req);
 
     let settled = false;
     /* idle 计时器：收到数据就重置；超时把这一段判失败（上层负责重试） */
@@ -556,6 +594,8 @@ function probe(url) {
       if (settled) return;
       clearIdle();
       settled = true;
+      const at = activeReqs.indexOf(req);
+      if (at >= 0) activeReqs.splice(at, 1);
       try {
         req.abort();
       } catch (e) {
@@ -564,6 +604,7 @@ function probe(url) {
       resolve(v);
     };
 
+    wireAbortSettle(req, () => cancelled, () => done({ ok: false, cancelled: true, message: '已取消' }));
     req.on('response', (res) => {
       const code = res.statusCode;
       const cr = res.headers['content-range'];
@@ -773,7 +814,12 @@ function download(asset, onProgress) {
     pendingInstall = null;
 
     const info = await probe(asset.url);
-    if (!info.ok) return resolve({ ok: false, message: '探测文件失败：' + (info.message || '') });
+    if (!info.ok) {
+      return resolve(
+        info.cancelled ? { ok: false, cancelled: true, message: '已取消' } : { ok: false, message: '探测文件失败：' + (info.message || '') }
+      );
+    }
+    if (cancelled) return resolve({ ok: false, cancelled: true, message: '已取消' });
     const total = info.total || Number(asset.size) || 0;
     if (!total) return resolve({ ok: false, message: '拿不到文件大小' });
 
@@ -781,13 +827,35 @@ function download(asset, onProgress) {
     const parts = useMulti ? CONCURRENCY : 1;
     const segSize = Math.ceil(total / parts);
 
+    // 开新下载前先清掉之前留下的旧版本安装包（同名的下面会被截断重写）
+    pruneOldInstallers(safeName);
+    downloadInFlight = true;
+    const discardPartial = async () => {
+      // Windows 上失败分支的写流是异步关闭的：刚 destroy 完立刻 unlink 可能报占用，短暂重试几次
+      for (let attempt = 0; attempt < 20; attempt += 1) {
+        if (removeCacheFile(file)) return true;
+        let exists = true;
+        try {
+          fs.lstatSync(file);
+        } catch (e) {
+          exists = false;
+        }
+        if (!exists) return true;
+        await new Promise((r) => setTimeout(r, 25));
+      }
+      return false;
+    };
+    const settle = (result) => {
+      downloadInFlight = false;
+      resolve(result);
+    };
     try {
       if (fs.existsSync(file)) fs.unlinkSync(file);
       const fd = fs.openSync(file, 'w');
       fs.ftruncateSync(fd, total);
       fs.closeSync(fd);
     } catch (e) {
-      return resolve({ ok: false, message: '创建文件失败：' + ((e && e.message) || e) });
+      return settle({ ok: false, message: '创建文件失败：' + ((e && e.message) || e) });
     }
 
     let received = 0;
@@ -858,19 +926,27 @@ function download(asset, onProgress) {
 
     const results = await Promise.all(tasks);
 
-    if (cancelled) return resolve({ ok: false, cancelled: true, message: '已取消' });
+    if (cancelled) {
+      await discardPartial();
+      return settle({ ok: false, cancelled: true, message: '已取消' });
+    }
 
     const bad = results.find((r) => !r.ok);
-    if (bad) return resolve({ ok: false, message: '下载失败：' + (bad.message || '未知错误') });
+    if (bad) {
+      await discardPartial();
+      return settle({ ok: false, message: '下载失败：' + (bad.message || '未知错误') });
+    }
 
     let actual = 0;
     try {
       actual = fs.statSync(file).size;
     } catch (e) {
-      return resolve({ ok: false, message: '下载完成但文件读不到' });
+      await discardPartial();
+      return settle({ ok: false, message: '下载完成但文件读不到' });
     }
     if (actual !== total) {
-      return resolve({ ok: false, message: `文件大小不符（期望 ${total}，实际 ${actual}）` });
+      await discardPartial();
+      return settle({ ok: false, message: `文件大小不符（期望 ${total}，实际 ${actual}）` });
     }
 
     /**
@@ -879,12 +955,8 @@ function download(asset, onProgress) {
      */
     const gotSha = await sha512OfFile(file).catch(() => '');
     if (gotSha !== expectedSha) {
-      try {
-        fs.unlinkSync(file);
-      } catch (e) {
-        /* ignore */
-      }
-      return resolve({
+      await discardPartial();
+      return settle({
         ok: false,
         code: 'SHA512_MISMATCH',
         message: '安装包校验失败（sha512 不一致），已删除，请重试'
@@ -893,25 +965,83 @@ function download(asset, onProgress) {
 
     // 记下来：install() 只认这一次校验通过的文件
     pendingInstall = { file, sha512: expectedSha };
-    resolve({ ok: true, file, sha512: gotSha });
+    settle({ ok: true, file, sha512: gotSha });
   });
 }
 
-/** 清理下载残留 */
+/**
+ * 清理更新缓存。正在下载时拒绝（不能把写了一半的文件从下载器脚下抽走）；
+ * 已校验通过、正等着「立即安装并重启」的那个安装包保留，其余缓存文件尽量删，
+ * 被占用删不掉的记在 skipped 里，下次启动或手动再清。返回实际删除项与释放字节。
+ */
 function cleanup() {
+  if (downloadInFlight) return { ok: false, busy: true, removed: [], skipped: [], kept: [], freedBytes: 0 };
   const dir = downloadDir();
+  const removed = [];
+  const skipped = [];
+  const kept = [];
+  let freedBytes = 0;
+  let names = [];
   try {
-    for (const f of fs.readdirSync(dir)) {
+    names = fs.readdirSync(dir);
+  } catch (e) {
+    return { ok: true, removed, skipped, kept, freedBytes };
+  }
+  const pendingPath = pendingInstall && pendingInstall.file ? pendingInstall.file : '';
+  for (const f of names) {
+    const full = path.join(dir, f);
+    if (pendingPath && path.resolve(full).toLowerCase() === path.resolve(pendingPath).toLowerCase()) {
+      kept.push(f);
+      continue;
+    }
+    let size = 0;
+    try {
+      const st = fs.lstatSync(full);
+      if (!st.isFile() && !st.isSymbolicLink()) continue;
+      size = st.size;
+    } catch (e) {
+      continue;
+    }
+    if (removeCacheFile(full)) {
+      removed.push(f);
+      freedBytes += size;
+    } else {
+      skipped.push(f);
+    }
+  }
+  return { ok: true, removed, skipped, kept, freedBytes };
+}
+
+/** 设置页显示的更新缓存概况（只读，不创建/删除任何文件之外的东西） */
+function cacheInfo() {
+  const dir = path.join(app.getPath('temp'), 'test-tool-update');
+  const files = [];
+  let totalBytes = 0;
+  let installerCount = 0;
+  try {
+    for (const name of fs.readdirSync(dir)) {
       try {
-        fs.unlinkSync(path.join(dir, f));
+        const st = fs.statSync(path.join(dir, name));
+        if (!st.isFile()) continue;
+        files.push({ name, size: st.size });
+        totalBytes += st.size;
+        if (ASSET_NAME_RE.test(name)) installerCount += 1;
       } catch (e) {
-        /* ignore */
+        /* 文件恰好在清理/消失，忽略这一项 */
       }
     }
   } catch (e) {
-    /* ignore */
+    /* 目录还不存在 = 空缓存 */
   }
-  return { ok: true };
+  return {
+    ok: true,
+    dir,
+    totalBytes,
+    fileCount: files.length,
+    installerCount,
+    downloading: downloadInFlight,
+    pendingName: pendingInstall && pendingInstall.file ? path.basename(pendingInstall.file) : ''
+  };
 }
 
 /** 路径是否落在下载目录内（用 resolved 路径按分隔符比较，兄弟目录不算） */
@@ -1188,6 +1318,8 @@ module.exports = {
   download,
   cancel,
   cleanup,
+  cacheInfo,
+  pruneOldInstallers,
   install,
   // 安全相关的纯函数（单测用，不参与业务）
   isAllowedUpdateUrl,

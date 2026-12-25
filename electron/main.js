@@ -5,6 +5,7 @@ const path = require('path');
 const fs = require('fs');
 const store = require('./store');
 const demo = require('./demo');
+const updater = require('./updater');
 const sharedHelpers = require('./shared-helpers');
 const ipcGuard = require('./ipc-guard');
 const navGuard = require('./nav-guard');
@@ -251,6 +252,7 @@ function loadSettings() {
    * 这里收一次：设置里存了脏值（比如手改 settings 成 0）也不能变成「一份都不留」。
    */
   settings.backupKeep = store.setBackupKeep(settings.backupKeep);
+  settings.autoBackup = store.setAutoBackup(settings.autoBackup);
 
   // 代码项目目录：默认 {文档}\Project（和「文档\测试工作台」同级）
   if (!settings.projectDir) {
@@ -792,6 +794,19 @@ app.whenReady().then(async () => {
     logStartup('store init ok | ' + storeInitSummary(initInfo));
     loadSettings();
     logStartup('settings loaded, casesDir=' + settings.casesDir);
+
+    /**
+     * 更新缓存自动清理：上个版本留下的安装包、更新小窗的脚本/日志都在临时目录里。
+     * 启动时没有下载/待安装，能删的直接删；仍被占用的跳过并留给下次，不能影响开库和建窗。
+     */
+    try {
+      const cache = updater.cleanup();
+      if ((cache.removed && cache.removed.length) || (cache.skipped && cache.skipped.length)) {
+        logStartup('update cache: removed=' + (cache.removed || []).length + ', skipped=' + (cache.skipped || []).length);
+      }
+    } catch (e) {
+      logStartup('update cache cleanup failed: ' + ((e && e.message) || e));
+    }
 
     /**
      * 首次启动写入示例数据（只写一次）。
