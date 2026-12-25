@@ -93,6 +93,32 @@ function monoTip(text: string, className: string, maxWidth = 520) {
  */
 const CELL_ANCHOR_STYLE: React.CSSProperties = { display: 'block', minWidth: 0 };
 
+/*
+ * v1.13.1：「鼠标没动就别再弹」闸。
+ *
+ * 只把自己的气泡受控关掉还不够 —— 排查时看到第二种现象：点了「环境」取消后这一行置顶，
+ * 原来在它上面的那一行滑到了鼠标底下；Chrome 在布局变化后会按新的命中结果补发
+ * mouseenter/mouseover，那一行自己的气泡就「自动」弹了出来，用户没动鼠标，看起来仍是
+ * 旧气泡没消失。点亮「设为环境」时 Button 换成 Tag 也是同一个道理（新节点在鼠标底下）。
+ * 所以切换那一刻把闸落下：期间所有站点开关的「想打开」一律不理，直到收到真实的
+ * pointermove / mousemove（人真的动了鼠标）才放行。键盘操作不落闸。
+ */
+let siteEnvTipMuted = false;
+let siteEnvTipMuteArmed = false;
+function muteSiteEnvTipUntilPointerMoves() {
+  siteEnvTipMuted = true;
+  if (siteEnvTipMuteArmed || typeof document === 'undefined') return;
+  siteEnvTipMuteArmed = true;
+  const release = () => {
+    siteEnvTipMuted = false;
+    siteEnvTipMuteArmed = false;
+    document.removeEventListener('pointermove', release, true);
+    document.removeEventListener('mousemove', release, true);
+  };
+  document.addEventListener('pointermove', release, true);
+  document.addEventListener('mousemove', release, true);
+}
+
 /** 站点显示名（标题优先，其次 data.name） */
 export function siteNameOf(site: any): string {
   if (!site) return '';
@@ -109,9 +135,24 @@ export function siteNameOf(site: any): string {
  */
 function SiteEnvToggle({ site, busy, onToggle }: { site: any; busy?: boolean; onToggle?: (s: any, next: boolean) => void }) {
   const on = siteIsEnv(site);
+  /*
+   * v1.13.1：气泡改为受控开合，点完就收，而且直到鼠标真的动了才允许再弹。
+   * 点「设为环境」/「环境」后这一行会被重新排序（刚改过的置顶），弹出气泡的按钮从鼠标底下
+   * 移走了 —— 浏览器不会再发 mouseleave，不受控的 Tooltip 就一直挂在原地；而且点亮前后
+   * Button 和 Tag 是两种节点，触发节点本身也被换掉了。更隐蔽的是：别的行会滑到鼠标底下，
+   * Chrome 补发 mouseenter 让它自己的气泡弹出来（见上面 muteSiteEnvTipUntilPointerMoves）。
+   * 所以：点击 → 自己的 open 立刻置 false → 落闸 → 真实的鼠标移动才放行。
+   */
+  const [tipOpen, setTipOpen] = useState(false);
+  const onTipOpenChange = (next: boolean) => {
+    if (next && siteEnvTipMuted) return; // 落闸期间：布局变化补发的 hover 不算数
+    setTipOpen(next);
+  };
   const fire = (e: React.MouseEvent) => {
     e.stopPropagation();
+    setTipOpen(false);
     if (busy || !onToggle) return;
+    muteSiteEnvTipUntilPointerMoves();
     onToggle(site, !on);
   };
   /* 键盘用户也要能切：Enter/Space 冒泡到行上会开详情，所以同样要拦 */
@@ -120,12 +161,13 @@ function SiteEnvToggle({ site, busy, onToggle }: { site: any; busy?: boolean; on
     if (busy || !onToggle) return;
     if (e.key === 'Enter' || e.key === ' ' || e.key === 'Spacebar') {
       e.preventDefault();
+      setTipOpen(false);
       onToggle(site, !on);
     }
   };
   if (on) {
     return (
-      <Tooltip title="这条站点就是可选的环境；点一下取消（取消后环境下拉里不再出现它）">
+      <Tooltip open={tipOpen} onOpenChange={onTipOpenChange} title="这条站点就是可选的环境；点一下取消（取消后环境下拉里不再出现它）">
         <Tag
           color="green"
           className="site-env-tag"
@@ -141,7 +183,7 @@ function SiteEnvToggle({ site, busy, onToggle }: { site: any; busy?: boolean; on
     );
   }
   return (
-    <Tooltip title="把这条站点设为环境（出现在右上角「当前环境」下拉里）">
+    <Tooltip open={tipOpen} onOpenChange={onTipOpenChange} title="把这条站点设为环境（出现在右上角「当前环境」下拉里）">
       <Button
         type="link"
         size="small"

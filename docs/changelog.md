@@ -4,6 +4,14 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.13.1 的行为变化（修 v1.13.0 的「环境开关」气泡残留）**：
+
+- 现象：网站管理「可切换」列点「设为环境」或点绿色「环境」标签取消后，记录按「最近修改」置顶重排；鼠标不动时，提示气泡仍挂在屏幕上（旧节点被替换没收到 mouseleave；Chrome 在布局变化后给鼠标底下的新节点补发 mouseenter，邻居行的工具提示也会被顺手打开）
+- 修复：`src/features/env/listColumns.tsx` 的 `SiteEnvToggle` 两处 `Tooltip` 改为受控 `open`/`onOpenChange`，点击先 `setTipOpen(false)` 再切换；新增模块级 `muteSiteEnvTipUntilPointerMoves()` 落闸，文档级捕获 `pointermove` + `mousemove` 才放行；键盘路径（`onKey`）只收起不挂闸；不改排序、不改编排/落盘逻辑
+- 测试：`scripts/test-site-env-ui.cjs` 138 → **143 项**（受控 open、点击顺序、落闸监听与生效、键盘不挂闸）；全量 unit **132 套件 / 11751 项**（11745 通过 + 6 项显式跳过，129.4s）；预览版真实鼠标/键盘实走 **22 项**（修复前旧产物同脚本 9/16）；`selfcheck` 0 错 0 警
+- 文档：`README.md` 版本与测试基线；`docs/接续指南.md` 状态表；`scripts/release-notes/v1.13.1.md`
+- 顺带看到未改：预览 mock 的站点没给 `asEnv`，「可切换」列初始全部点亮；真实安装包不受影响
+
 **v1.13.0 的行为变化（网站管理环境标签改为「标签 + 名称」同行，环境字段改单选）**：
 
 - 列表：`shared/collections.js` 的 `sites.listFields` 移除 `env`（不再单独成列），首列在名称前渲染环境 Tag（复用 `api-method-tag` 样式，类名 `site-env-badge`，避免与「可切换」列原有的 `site-env-tag` 冲突）；颜色 / 文案取 `ENV_OPTIONS`（测试绿 / 预发金 / 生产红 / 其他灰）。`filterField` 仍为 `env`，右栏「环境」筛选保留

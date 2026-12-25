@@ -191,6 +191,42 @@ check(
     check('接线：prefill 里非字段键（asEnv）会被带进表单数据', /for \(const k of Object\.keys\(extra\)\) if \(!\(k in init\)\) init\[k\] = extra\[k\]/.test(formSrc), 'prefill dropped');
     check('列表：站点列有切换入口（未点亮 = 文字按钮「设为环境」）', /设为环境/.test(listColumnsSrc), 'no button');
     check('列表：已点亮显示绿色小标签「环境」，且不是 ⭐', /site-env-tag/.test(listColumnsSrc) && !/⭐/.test(code(listColumnsSrc)), 'bad marker');
+    /* v1.13.1：点完切换这一行会被置顶重排，弹出气泡的节点从鼠标底下移走收不到 mouseleave，
+       所以 SiteEnvToggle 的气泡必须受控，并在点击/按键切换时立刻置 false。 */
+    const toggleFn = (code(listColumnsSrc).match(/function SiteEnvToggle\b[\s\S]*?\n\}/) || [''])[0];
+    const toggleTips = toggleFn.match(/<Tooltip\b[^>]*>/g) || [];
+    check(
+      '列表：切换入口的气泡是受控的（open + onOpenChange），没有裸 Tooltip',
+      toggleTips.length === 2 && toggleTips.every((t) => /open=\{tipOpen\}/.test(t) && /onOpenChange=\{onTipOpenChange\}/.test(t)),
+      toggleTips.join(' | ') || 'SiteEnvToggle 里没找到 Tooltip'
+    );
+    const fireFn = (toggleFn.match(/const fire = [\s\S]*?\n {2}\};/) || [''])[0];
+    check(
+      '列表：鼠标点切换时先收起气泡（行重排后不会残留）',
+      /setTipOpen\(false\)/.test(fireFn) && /onToggle\(site, !on\)/.test(fireFn) && fireFn.indexOf('setTipOpen(false)') < fireFn.indexOf('onToggle(site, !on)'),
+      fireFn || '没找到 fire'
+    );
+    /* 只关自己不够：置顶后别的行滑到鼠标底下，Chrome 会补发 mouseenter 把它的气泡弹出来。
+       所以点击时必须落闸（真实 pointermove/mousemove 才放行），闸期间 onOpenChange(true) 被忽略。 */
+    const srcCode = code(listColumnsSrc);
+    const gateFn = (srcCode.match(/function muteSiteEnvTipUntilPointerMoves\(\)[\s\S]*?\n\}/) || [''])[0];
+    check(
+      '列表：点击切换时落闸，鼠标真的动了才放行（pointermove + mousemove）',
+      /onToggle\(site, !on\)/.test(fireFn) && fireFn.indexOf('muteSiteEnvTipUntilPointerMoves()') >= 0 && fireFn.indexOf('muteSiteEnvTipUntilPointerMoves()') < fireFn.indexOf('onToggle(site, !on)'),
+      fireFn || '没找到 fire'
+    );
+    check(
+      '列表：闸期间布局变化补发的 hover 不弹气泡；放行时摘掉两个监听',
+      /siteEnvTipMuted\s*=\s*true/.test(gateFn) && /pointermove['"],\s*release/.test(gateFn) && /mousemove['"],\s*release/.test(gateFn) &&
+        /if \(next && siteEnvTipMuted\) return;/.test(srcCode) && /setTipOpen\(next\);/.test(srcCode),
+      gateFn || '没找到闸'
+    );
+    const keyFn = (toggleFn.match(/const onKey = [\s\S]*?\n {2}\};/) || [''])[0];
+    check(
+      '列表：键盘 Enter/空格切换时也收起气泡（键盘不落闸，免得挡住下一次 Tab 的提示）',
+      /setTipOpen\(false\)/.test(keyFn) && keyFn.indexOf('setTipOpen(false)') < keyFn.indexOf('onToggle(site, !on)') && !/muteSiteEnvTipUntilPointerMoves/.test(keyFn),
+      keyFn || '没找到 onKey'
+    );
   });
 }
 
