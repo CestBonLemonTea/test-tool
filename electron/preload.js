@@ -293,6 +293,9 @@ contextBridge.exposeInMainWorld('api', {
   caseOpen: (file) => invoke('cases:openFile', { file }),
   caseReveal: (file) => invoke('cases:reveal', { file }),
   casePickDir: () => invoke('cases:pickDir'),
+  // 用例通过状态：只读写本地 meta，绝不改用例 md
+  caseStatusAll: () => invoke('cases:statusAll'),
+  caseStatusSet: (payload) => invoke('cases:statusSet', payload),
 
   jmxScan: (root) => invoke('jmx:scan', { root }),
   jmxDetail: (file) => invoke('jmx:detail', { file }),

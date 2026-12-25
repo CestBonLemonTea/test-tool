@@ -1,5 +1,5 @@
 import React, { useDeferredValue, useEffect, useMemo, useRef, useState } from 'react';
-import { Table, Input, Button, Tag, Drawer, Empty, Tooltip, Alert } from 'antd';
+import { Table, Input, Button, Tag, Drawer, Empty, Tooltip, Alert, Checkbox } from 'antd';
 import {
   ReloadOutlined,
   SearchOutlined,
@@ -22,6 +22,15 @@ import FilterPopover from '../components/FilterPopover';
 import StateError from '../components/states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from '../components/states/LoadingRows';
 import { caseHay, matchHay, normalizeKeyword } from '../utils/searchIndex';
+import CasePassTag from '../components/CasePassTag';
+import {
+  caseFingerprint,
+  caseIdentity,
+  normRelPath,
+  resolveCaseState,
+  toggleWholeState,
+  toggleExpectState
+} from '../../shared/caseStatus';
 
 /** 每页条数（分页受控，页码收敛时也用这个数） */
 const PAGE_SIZE = 50;
@@ -50,15 +59,19 @@ type CaseItem = {
   type: string;
   corePath: boolean;
   tags: string[];
-  pre: { depth: number; text: string }[];
-  steps: { depth: number; text: string }[];
-  expects: { depth: number; text: string }[];
+  pre: { depth: number; text: string; label?: string }[];
+  steps: { depth: number; text: string; no?: number }[];
+  expects: { depth: number; text: string; resultNo?: number }[];
   notes: { depth: number; text: string }[];
   checklist: { depth: number; text: string; done?: boolean }[];
   chainMeta: string[];
   assertions: { dim: string; text: string }[];
   covers: string[];
   line: number;
+  tpId?: string;
+  tpIds?: string[];
+  statusKey?: string;
+  fingerprint?: string;
 };
 
 type CaseFile = {
@@ -73,6 +86,11 @@ type CaseFile = {
   mtime: number;
   size: number;
 };
+
+/** 主进程给新扫描结果打好了身份；mock / 旧扫描结果在这里按同一规则补算。 */
+const statusKeyOf = (file: CaseFile, item: CaseItem) =>
+  item.statusKey || normRelPath(file.relPath) + '\u001f' + caseIdentity(item);
+const fingerprintOf = (item: CaseItem) => item.fingerprint || caseFingerprint(item);
 
 const fmtTime = (ms: number) => {
   const d = new Date(ms);
@@ -140,6 +158,12 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   // v1.3.0：两维都改多选（同维取或、跨维取与），空数组 = 这一维不筛
   const [riskFilters, setRiskFilters] = useState<string[]>([]);
   const [kindFilters, setKindFilters] = useState<string[]>([]);
+  const [resultFilters, setResultFilters] = useState<string[]>([]);
+  // 本地通过状态：key = 文件相对路径 + TP 编号（旧用例退回文件 + 标题）。
+  const [caseStates, setCaseStates] = useState<Record<string, any>>({});
+  const [statusReady, setStatusReady] = useState(false);
+  const [busyKeys, setBusyKeys] = useState<Record<string, boolean>>({});
+  const busyKeyRef = useRef<Set<string>>(new Set());
   const [detail, setDetail] = useState<{ file: CaseFile; item: CaseItem } | null>(null);
   const [caseLinks, setCaseLinks] = useState<any[]>([]);
   const [apiMap, setApiMap] = useState<Record<string, any>>({});
@@ -216,14 +240,82 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
     }
   };
 
+  const statusOfItem = (file: CaseFile, item: CaseItem) =>
+    resolveCaseState(caseStates[statusKeyOf(file, item)], fingerprintOf(item), item.expects.length);
+
   useEffect(() => {
     load();
+    let alive = true;
+    const read = (api as any).caseStatusAll;
+    if (typeof read === 'function') {
+      Promise.resolve(read())
+        .then((res: any) => {
+          if (!alive) return;
+          if (res && res.ok && res.items && typeof res.items === 'object') {
+            setCaseStates(res.items);
+            setStatusReady(true);
+          } else {
+            toast((res && res.message) || '读取用例通过状态失败，本次先不能标记', 'error');
+          }
+        })
+        .catch((e: any) => {
+          if (alive) toast('读取用例通过状态失败：' + (e && e.message ? e.message : e), 'error');
+        });
+    }
+    return () => {
+      alive = false;
+    };
   }, []);
+
+  /**
+   * 保存一条用例的状态。只走 cases:statusSet（主进程写本地 meta），md 一个字节都不碰。
+   * 写成功后才更新界面；失败保留原状态并提示，避免「界面勾了、实际没存」。
+   */
+  const saveCaseState = async (file: CaseFile, item: CaseItem, next: { passed: boolean; manual: boolean; checked: number[] }) => {
+    const key = statusKeyOf(file, item);
+    const fp = fingerprintOf(item);
+    if (!statusReady || !item.expects.length || busyKeyRef.current.has(key)) return;
+    busyKeyRef.current.add(key);
+    setBusyKeys((prev) => ({ ...prev, [key]: true }));
+    try {
+      const res = await (api as any).caseStatusSet({ key, fingerprint: fp, state: next });
+      if (!res || !res.ok) {
+        toast((res && res.message) || '用例状态没有保存，请再试一次', 'error');
+        return;
+      }
+      const saved = res.state || { passed: false, manual: false, checked: [] };
+      setCaseStates((prev) => {
+        const cp = { ...prev };
+        if (!saved.passed && !(saved.checked || []).length) delete cp[key];
+        else cp[key] = { fingerprint: fp, passed: !!saved.passed, manual: !!saved.manual, checked: saved.checked || [] };
+        return cp;
+      });
+    } catch (e: any) {
+      toast('保存用例状态失败：' + (e && e.message ? e.message : e), 'error');
+    } finally {
+      busyKeyRef.current.delete(key);
+      setBusyKeys((prev) => {
+        const cp = { ...prev };
+        delete cp[key];
+        return cp;
+      });
+    }
+  };
+
+  const flipWhole = (file: CaseFile, item: CaseItem) => {
+    const cur = statusOfItem(file, item);
+    return saveCaseState(file, item, toggleWholeState(cur, item.expects.length));
+  };
+
+  const flipExpect = (file: CaseFile, item: CaseItem, index: number) => {
+    const cur = statusOfItem(file, item);
+    return saveCaseState(file, item, toggleExpectState(cur, index, item.expects.length));
+  };
 
   // 换目录 / 改筛选 / 重新扫描 → 回第 1 页（分页受控，不靠 antd 自己记）
   useEffect(() => {
     setPage(1);
-  }, [dirFilter, fileFilter, riskFilters, kindFilters, keyword, data]);
+  }, [dirFilter, fileFilter, riskFilters, kindFilters, resultFilters, keyword, data]);
 
   // 选中的目录自动展开（不然点了目录看不到它下面的文件）
   useEffect(() => {
@@ -307,7 +399,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
    * 都要用，两份规则迟早对不上（点进去 3 条、胶囊上写 4 条，这种 bug 最难查）。
    */
   const passes = useMemo(
-    () => (row: any, risks: string[], kinds: string[]) => {
+    () => (row: any, risks: string[], kinds: string[], outcomes: string[] = []) => {
       const { item, file, _hay } = row;
       if (!inScope(file, dirFilter, fileFilter)) return false;
       if (kinds.length && kinds.indexOf(item.kind) < 0) return false;
@@ -328,21 +420,27 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
         );
         if (!hit) return false;
       }
+      // 结果维：通过 = 整条标签是绿的（手动确认也算），未标记 = 不是绿的；两项同维多选取或。
+      if (outcomes.length) {
+        const passed = statusOfItem(row.file, row.item).passed;
+        const hit = outcomes.some((o: string) => (o === 'passed' ? passed : o === 'untested' ? !passed : false));
+        if (!hit) return false;
+      }
       return matchHay(_hay, kw);
     },
-    [dirFilter, fileFilter, kw]
+    [dirFilter, fileFilter, kw, caseStates, statusReady]
   );
 
   const filtered = useMemo(
-    () => flat.filter((row) => passes(row, riskFilters, kindFilters)),
-    [flat, passes, riskFilters, kindFilters]
+    () => flat.filter((row) => passes(row, riskFilters, kindFilters, resultFilters)),
+    [flat, passes, riskFilters, kindFilters, resultFilters]
   );
 
   /** 按「风险 × 格式」两个自由参数数条数：筛选卡的胶囊和「全部」行都靠它 */
   const countCases = useMemo(
-    () => (risks: string[], kinds: string[]) => {
+    () => (risks: string[], kinds: string[], outcomes: string[] = []) => {
       let n = 0;
-      for (const row of flat) if (passes(row, risks, kinds)) n++;
+      for (const row of flat) if (passes(row, risks, kinds, outcomes)) n++;
       return n;
     },
     [flat, passes]
@@ -362,9 +460,9 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
         title: '风险',
         values: riskFilters,
         rows: [
-          { value: 'smoke', label: '冒烟', count: countCases(['smoke'], kindFilters) },
-          { value: 'core', label: '核心路径', count: countCases(['core'], kindFilters) },
-          { value: 'high', label: '高风险', count: countCases(['high'], kindFilters) }
+          { value: 'smoke', label: '冒烟', count: countCases(['smoke'], kindFilters, resultFilters) },
+          { value: 'core', label: '核心路径', count: countCases(['core'], kindFilters, resultFilters) },
+          { value: 'high', label: '高风险', count: countCases(['high'], kindFilters, resultFilters) }
         ]
       },
       {
@@ -372,15 +470,24 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
         title: '格式',
         values: kindFilters,
         rows: [
-          { value: 'standard', label: '标准 TC', count: countCases(riskFilters, ['standard']) },
-          { value: 'chain', label: '回归链路', count: countCases(riskFilters, ['chain']) }
+          { value: 'standard', label: '标准 TC', count: countCases(riskFilters, ['standard'], resultFilters) },
+          { value: 'chain', label: '回归链路', count: countCases(riskFilters, ['chain'], resultFilters) }
+        ]
+      },
+      {
+        key: 'result',
+        title: '结果',
+        values: resultFilters,
+        rows: [
+          { value: 'passed', label: '通过', count: countCases(riskFilters, kindFilters, ['passed']) },
+          { value: 'untested', label: '未标记', count: countCases(riskFilters, kindFilters, ['untested']) }
         ]
       }
     ],
-    [riskFilters, kindFilters, countCases]
+    [riskFilters, kindFilters, resultFilters, countCases]
   );
 
-  const activeDimCount = (riskFilters.length ? 1 : 0) + (kindFilters.length ? 1 : 0);
+  const activeDimCount = (riskFilters.length ? 1 : 0) + (kindFilters.length ? 1 : 0) + (resultFilters.length ? 1 : 0);
 
   const pickDim = (key: string, value: string) => {
     // 点一项 = 切换它（不再替换整维）：和集合页同一套多选语义
@@ -388,12 +495,14 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
       prev.indexOf(v) >= 0 ? prev.filter((x) => x !== v) : prev.concat(v);
     if (key === 'risk') setRiskFilters((prev) => toggle(prev, value));
     else if (key === 'kind') setKindFilters((prev) => toggle(prev, value));
+    else if (key === 'result') setResultFilters((prev) => toggle(prev, value));
   };
 
   /** 「全部」行 = 清掉这一维 */
   const clearDim = (key: string) => {
     if (key === 'risk') setRiskFilters([]);
     else if (key === 'kind') setKindFilters([]);
+    else if (key === 'result') setResultFilters([]);
   };
 
   const columns: any[] = [
@@ -409,6 +518,13 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
           .join('\n');
         return (
           <div className="case-title-cell" title={hover}>
+            {c.expects.length ? (
+              <CasePassTag
+                passed={statusOfItem(row.file, c).passed}
+                busy={!!busyKeys[statusKeyOf(row.file, c)]}
+                onToggle={() => flipWhole(row.file, c)}
+              />
+            ) : null}
             {c.corePath ? (
               <Tooltip title="核心路径">
                 <span className="case-core">🛤️</span>
@@ -494,9 +610,10 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
     const lines: string[] = [];
     lines.push(`### ${c.title}`);
     if (c.module) lines.push(`模块：${c.module}${c.branch ? ' / ' + c.branch : ''}`);
-    if (c.pre.length) lines.push('前置：\n' + c.pre.map((x) => '- ' + x.text).join('\n'));
+    if (c.pre.length) lines.push('前置：\n' + c.pre.map((x) => '- ' + (x.label ? x.label + '：' : '') + x.text).join('\n'));
     if (c.steps.length) lines.push('操作：\n' + c.steps.map((x, i) => `${i + 1}. ${x.text}`).join('\n'));
-    if (c.expects.length) lines.push('预期：\n' + c.expects.map((x) => '- ' + x.text).join('\n'));
+    if (c.expects.length)
+      lines.push('预期：\n' + c.expects.map((x) => '- ' + (x.resultNo ? '结果' + x.resultNo + '：' : '') + x.text).join('\n'));
     if (c.assertions.length)
       lines.push('断言迹：' + c.assertions.map((a) => `${a.dim}:${a.text}`).join(' ｜ '));
     lines.push(`来源：${file.relPath}`);
@@ -505,7 +622,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   };
 
   /** 任何筛选生效中（空状态据此区分「没数据」和「筛不出来」） */
-  const hasAnyFilter = !!(keyword || dirFilter || fileFilter || riskFilters.length || kindFilters.length);
+  const hasAnyFilter = !!(keyword || dirFilter || fileFilter || riskFilters.length || kindFilters.length || resultFilters.length);
 
   /** 空状态里的下一步：清空筛选（数据其实在，别引导用户去重新扫描） */
   const clearFilters = () => {
@@ -514,6 +631,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
     setFileFilter('');
     setRiskFilters([]);
     setKindFilters([]);
+    setResultFilters([]);
   };
 
   /**
@@ -524,7 +642,11 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
    * 这里按 dimKey 组参数，新维度只要在 filterDims 里登记就能接上。
    */
   const totalOf = (dimKey: string) =>
-    countCases(dimKey === 'risk' ? [] : riskFilters, dimKey === 'kind' ? [] : kindFilters);
+    countCases(
+      dimKey === 'risk' ? [] : riskFilters,
+      dimKey === 'kind' ? [] : kindFilters,
+      dimKey === 'result' ? [] : resultFilters
+    );
 
   /**
    * 筛选浮层（v1.3.0）：坐在工具行右端，点开盖在列表上，不占页面高度。
@@ -533,7 +655,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
   const filterTrigger = (
     <FilterPopover
       dims={filterDims}
-      total={countCases([], [])}
+      total={countCases([], [], [])}
       totalOf={totalOf}
       activeCount={activeDimCount}
       note={'按当前 ' + flat.length + ' 条统计（只统计已索引的用例，不是磁盘全部）'}
@@ -551,7 +673,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
         <div>
           <h1 className="page-title">测试用例</h1>
           <div className="page-desc">
-            只读索引 markdown 用例（{data && data.root ? data.root : '未配置目录'}），不写回文件
+            只读索引 markdown 用例（{data && data.root ? data.root : '未配置目录'}），不写回文件；通过状态只存本地
           </div>
         </div>
         <div className="page-head-right">
@@ -807,6 +929,13 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
         title={
           detail ? (
             <div className="case-drawer-title">
+              {detail.item.expects.length ? (
+                <CasePassTag
+                  passed={statusOfItem(detail.file, detail.item).passed}
+                  busy={!!busyKeys[statusKeyOf(detail.file, detail.item)]}
+                  onToggle={() => flipWhole(detail.file, detail.item)}
+                />
+              ) : null}
               {/* 抽屉标题占 h2 这一层：页头 h1 → 抽屉 h2 → 正文小节 h3，不跳级。
                   字号/字重靠 styles.css 的 .case-drawer-title h2 从容器继承，视觉不变。 */}
               <h2>{detail.item.title}</h2>
@@ -870,6 +999,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
                 <ul className="case-list">
                   {detail.item.pre.map((x, i) => (
                     <li key={i} style={{ marginLeft: (x.depth - 1) * 14 }}>
+                      {x.label ? <span className="case-pre-label">{x.label}：</span> : null}
                       {x.text}
                     </li>
                   ))}
@@ -890,13 +1020,35 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
 
             {detail.item.expects.length ? (
               <section className="case-section">
-                <h3>预期</h3>
-                <ul className="case-list">
-                  {detail.item.expects.map((x, i) => (
-                    <li key={i} style={{ marginLeft: Math.max(0, (x.depth - 1) * 14) }}>
-                      {x.text}
-                    </li>
-                  ))}
+                <h3>
+                  预期结果
+                  <span className="case-expect-count muted">
+                    已确认 {statusOfItem(detail.file, detail.item).checked.length} / {detail.item.expects.length}
+                  </span>
+                </h3>
+                <ul className="case-expect-list">
+                  {detail.item.expects.map((x, i) => {
+                    const checked = statusOfItem(detail.file, detail.item).checked.indexOf(i) >= 0;
+                    const busy = !!busyKeys[statusKeyOf(detail.file, detail.item)];
+                    const text = (x.resultNo ? '结果' + x.resultNo + '：' : '') + x.text;
+                    return (
+                      <li
+                        key={i}
+                        className={'case-expect-item' + (checked ? ' is-checked' : '')}
+                        style={{ marginLeft: Math.max(0, (x.depth - 1) * 14) }}
+                      >
+                        <Checkbox
+                          className="case-expect-check"
+                          checked={checked}
+                          disabled={!statusReady || busy}
+                          aria-label={(checked ? '取消确认：' : '确认已通过：') + text}
+                          onChange={() => flipExpect(detail.file, detail.item, i)}
+                        >
+                          {text}
+                        </Checkbox>
+                      </li>
+                    );
+                  })}
                 </ul>
               </section>
             ) : null}

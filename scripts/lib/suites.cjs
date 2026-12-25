@@ -216,7 +216,9 @@ const unit = [
   // v1.3.2：详情滚动位置对齐整像素（假 rAF 真跑 + 三个容器接线 + 反「拿 scroll-snap 冒充」）
   'test-scroll-snap.cjs',
   // v1.14.0：半静默更新小窗（真 Windows PowerShell + WinForms 演示跑：安装中动画/完成 100%/失败不谎报）
-  'test-update-progress.cjs'
+  'test-update-progress.cjs',
+  // v1.15.0：用例通过状态（新模板解析、两套勾选逻辑、指纹失效、只写本地、界面接线）
+  'test-case-pass.cjs'
 ];
 
 /**

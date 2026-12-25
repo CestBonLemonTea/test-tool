@@ -10,6 +10,7 @@ const caseIndex = require('../cases');
 const { pickPaths } = require('./dialog-pick');
 const openapifile = require('../openapifile');
 const { acceptScanRoot } = require('../shared-helpers');
+const { CASE_RESULT_KEY, cleanCaseState } = require('../../shared/caseStatus');
 
 /**
  * 注册本域的 IPC 通道。deps 的形状见 ./ipc-deps.js（main.js 的 registerIpc 注入）。
@@ -17,7 +18,7 @@ const { acceptScanRoot } = require('../shared-helpers');
  * @param {import('./ipc-deps').IpcDeps} deps
  */
 function register(deps) {
-  const { handle, dialog, shell, getWindow, getSettings, saveSettings, assertUnlocked, assertPathIn, rememberPicked } = deps;
+  const { handle, dialog, shell, getWindow, getSettings, saveSettings, assertUnlocked, assertPathIn, rememberPicked, store } = deps;
 
   // ---- 用例索引（只读，文件为准） ----
   handle('cases:scan', async (e, { root } = {}) => {
@@ -59,6 +60,40 @@ function register(deps) {
     saveSettings();
     rememberPicked(settings.casesDir);
     return { ok: true, dir: settings.casesDir };
+  });
+
+  // ---- 用例通过状态（只存本地 meta，不写回用例 md） ----
+  const readResults = () => {
+    const raw = store.getMeta(CASE_RESULT_KEY, {});
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+    const out = {};
+    for (const k of Object.keys(raw)) {
+      const v = raw[k];
+      if (!v || typeof v !== 'object' || Array.isArray(v) || typeof v.fingerprint !== 'string') continue;
+      out[k] = { fingerprint: v.fingerprint, passed: v.passed === true, manual: v.passed === true && v.manual === true, checked: Array.isArray(v.checked) ? v.checked.filter((x) => Number.isInteger(x) && x >= 0 && x <= 100000) : [] };
+    }
+    return out;
+  };
+
+  handle('cases:statusAll', async () => {
+    assertUnlocked();
+    return { ok: true, items: readResults() };
+  });
+
+  handle('cases:statusSet', async (e, { key, fingerprint, state } = {}) => {
+    assertUnlocked();
+    const k = typeof key === 'string' ? key : '';
+    const fp = typeof fingerprint === 'string' ? fingerprint : '';
+    if (!k || k.length > 2000 || !/^[0-9a-f]{16}$/.test(fp)) {
+      return { ok: false, code: 'BAD_ARGUMENT', message: '用例身份或指纹不合法，本次状态没有保存' };
+    }
+    const clean = cleanCaseState(state);
+    if (!clean) return { ok: false, code: 'BAD_ARGUMENT', message: '状态格式不合法，本次没有保存' };
+    const all = readResults();
+    if (!clean.passed && !clean.checked.length) delete all[k];
+    else all[k] = { fingerprint: fp, passed: clean.passed, manual: clean.manual, checked: clean.checked };
+    store.setMeta(CASE_RESULT_KEY, all);
+    return { ok: true, key: k, state: all[k] ? { passed: all[k].passed, manual: all[k].manual, checked: all[k].checked } : { passed: false, manual: false, checked: [] } };
   });
 
   /* ==================== OpenAPI 文件直接解析 ==================== *

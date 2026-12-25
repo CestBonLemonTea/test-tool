@@ -2619,6 +2619,20 @@ body {
  */
 .case-title-cell { display: flex; align-items: center; gap: 6px; min-width: 0; overflow: hidden; white-space: nowrap; }
 .case-core { font-size: var(--fs-sm); flex: 0 0 auto; }
+/* 整条用例的「通过」标签：复刻环境标签的灰 / 绿两态，列表与抽屉共用。 */
+.case-pass-tag {
+  margin: 0 !important;
+  flex: 0 0 auto;
+  cursor: pointer;
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  white-space: nowrap;
+  user-select: none;
+}
+.case-pass-tag-off { color: var(--muted); }
+.case-pass-tag-off:hover { color: var(--primary-text); }
+.case-pass-tag:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; border-radius: var(--radius-sm); }
+.case-pass-tag-busy { opacity: 0.55; cursor: progress; }
 .case-title { flex: 0 1 auto; min-width: 90px; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .case-title-tags { display: flex; align-items: center; gap: 4px; flex-wrap: nowrap; flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .case-title-tags .ant-tag { margin: 0; }
@@ -2644,6 +2658,15 @@ body {
 .case-section h3 { margin: 0 0 var(--sp-1); font-size: var(--fs-base); color: var(--text-body); }
 .case-list { margin: 0; padding-left: var(--sp-4); color: var(--text); font-size: var(--fs-base); line-height: 1.75; }
 .case-check { margin-right: var(--sp-1); color: var(--primary); }
+.case-pre-label { font-weight: 500; color: var(--text-body); }
+/* 预期结果：每条一个勾选框；已确认只改勾，不划掉、不改正文颜色，方便对照。 */
+.case-expect-list { list-style: none; margin: 0; padding: 0; color: var(--text); font-size: var(--fs-base); line-height: 1.75; }
+.case-expect-item + .case-expect-item { margin-top: 2px; }
+.case-expect-check { display: flex; align-items: flex-start; margin: 0 !important; color: var(--text); white-space: normal; }
+.case-expect-check .ant-checkbox { margin-top: 5px; }
+.case-expect-check .ant-checkbox + span { color: var(--text); }
+.case-expect-item.is-checked .case-expect-check .ant-checkbox + span { color: var(--text); text-decoration: none; }
+.case-expect-count { margin-left: var(--sp-2); font-weight: 400; font-size: var(--fs-xs); }
 .assert-list { display: flex; flex-direction: column; gap: 6px; }
 .assert-row { display: flex; gap: 8px; align-items: flex-start; font-size: var(--fs-base); line-height: 1.6; }
 

@@ -9,6 +9,7 @@
 
 import { COLLECTION_MAP } from '../shared/collections';
 import { buildTemplate, templateFileName } from '../shared/importTemplate';
+import { stampCaseStatus, cleanCaseState } from '../shared/caseStatus';
 /**
  * v0.74.4：生成目标的元数据从**唯一事实源**读，不再手写一份。
  *
@@ -719,6 +720,8 @@ export function installMockIfNeeded() {
   const options = seedOptions();
   let settings: Record<string, any> = { ...MOCK_SETTINGS_DEFAULTS };
   let locked = false;
+  // 用例通过状态（预览模式只放内存，刷新页面就是未标记；和真机一样绝不改用例内容）。
+  let caseStatuses: Record<string, any> = {};
 
   // 用例 ↔ 接口关联（预览模式的内存版，和真实 store 的软键一致）
   const CASE_FILE = '模块A重构/TC_模块A重构_第三次迭代_混合_2026_10_08_修正版.md';
@@ -2356,7 +2359,8 @@ const mockRunDirs: string[] = [];
         : { ok: true, target, removed: 0, bytes: 0 },
     exportDb: async () => ({ ok: false, message: '预览模式不支持导出整库' }),
     restoreBackup: async () => ({ ok: false, message: '预览模式不支持恢复备份' }),
-    caseScan: async () => ({
+    caseScan: async () => {
+      const res: any = {
       root: 'D:\\demo\\cases（预览模式模拟）',
       totalCases: 9,
       totalFiles: 4,
@@ -2641,7 +2645,26 @@ const mockRunDirs: string[] = [];
           ]
         }
       ]
-    }),
+    };
+      for (const f of res.files) stampCaseStatus(f.cases, f.relPath);
+      return res;
+    },
+    caseStatusAll: async () => ({ ok: true, items: clone(caseStatuses) }),
+    caseStatusSet: async (payload: any) => {
+      const key = payload && typeof payload.key === 'string' ? payload.key : '';
+      const fp = payload && typeof payload.fingerprint === 'string' ? payload.fingerprint : '';
+      if (!key || key.length > 512 || !/^[0-9a-f]{16}$/.test(fp)) {
+        return { ok: false, message: '用例状态参数不合法，没有保存' };
+      }
+      const clean = cleanCaseState(payload && payload.state);
+      if (!clean) return { ok: false, message: '用例状态格式不对，没有保存' };
+      if (!clean.passed && !clean.checked.length) {
+        delete caseStatuses[key];
+        return { ok: true, key, state: { passed: false, manual: false, checked: [] } };
+      }
+      caseStatuses[key] = { fingerprint: fp, passed: clean.passed, manual: clean.manual, checked: clean.checked };
+      return { ok: true, key, state: clone(clean) };
+    },
     caseOpen: async () => ({ ok: true }),
     caseReveal: async () => ({ ok: true }),
     casePickDir: async () => ({ ok: false, message: '预览模式请直接编辑输入框' }),

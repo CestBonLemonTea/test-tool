@@ -12,6 +12,7 @@
 const fs = require('fs');
 const path = require('path');
 const { MAX_DEPTH, MAX_FILES, MAX_BYTES, MAX_TOTAL_BYTES, formatBytes } = require('./limits');
+const { stampCaseStatus } = require('../shared/caseStatus');
 
 const RISK_RE = /(🔴|🟡|🟢|高风险|中风险|低风险|高|中|低)/;
 const CATS = ['冒烟', '功能', '异常', '边界', '兼容', '性能', '安全', '高级', '回归', '数据', '接口', 'UI', '可用性'];
@@ -19,6 +20,11 @@ const SECTION_RE =
   /^\s*[-*]\s*(?:\*\*)?(前置条件|前置|操作步骤|操作|步骤|预期结果|预期|备注|检查项)(?:\*\*)?\s*[：:]\s*(.*)$/;
 const CHECK_RE = /^\s*[-*]\s*\[([ xX])\]\s*(.*)$/;
 const ITEM_RE = /^\s*(?:\d+[.、)]|[-*])\s+(.*)$/;
+// 2026-12-18 模板：-基础前置：…； / 1.动作； / -结果1：…；  （全部零缩进、符号紧贴文字）
+const NEW_PRE_RE = /^-(基础前置|数据前置|环境前置|环境（规则）前置|环境\/规则前置|环境\(规则\)前置|规则前置)[：:]\s*(.*)$/;
+const NEW_STEP_RE = /^(\d+)\.(\S.*)$/;
+const NEW_RESULT_RE = /^-结果(\d+)[：:]\s*(.*)$/;
+const EXPECT_CHILD_RE = /^\s+-\s*(三维断言迹|⬜)\s*[：:]?\s*(.*)$/;
 const SECTION_MAP = {
   前置条件: 'pre',
   前置: 'pre',
@@ -37,25 +43,35 @@ function stripBom(s) {
 
 function parseTitleTags(raw) {
   const tags = [];
+  const tpIds = [];
+  const tpRe = /\[(TP-[^\]\s]+)\]/g;
+  let tm;
+  while ((tm = tpRe.exec(raw))) tpIds.push(tm[1].trim());
+  const withoutTp = raw.replace(tpRe, ' ');
   const re = /\[([^\]]{1,14})\]/g;
   let m;
-  while ((m = re.exec(raw))) tags.push(m[1].trim());
+  while ((m = re.exec(withoutTp))) tags.push(m[1].trim());
   let risk = '';
   let type = '';
   for (const t of tags) {
-    if (!risk && RISK_RE.test(t)) {
+    // 旧代码用 RISK_RE.test(t)：[高级] 里含「高」会被误认成风险。只认独立的风险标签。
+    if (!risk && /^(?:🔴|🟡|🟢)|^(?:高|中|低)(?:风险)?$/.test(t)) {
       risk = t;
       continue;
     }
     if (!type && CATS.some((c) => t.indexOf(c) >= 0)) type = t;
   }
   const corePath = raw.indexOf('🛤') >= 0;
-  const title = raw
+  const title = withoutTp
     .replace(/\[[^\]]{1,14}\]/g, ' ')
     .replace(/🛤️?/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
-  return { title, risk, type, corePath, tags };
+  return { title, risk, type, corePath, tags, tpIds, tpId: tpIds[0] || '' };
+}
+
+function dropTailSemi(s) {
+  return String(s || '').replace(/\s*[；;]\s*$/u, '').trim();
 }
 
 function depthOf(line) {
@@ -140,6 +156,8 @@ function parseMarkdown(raw, filePath) {
       type: tags.type,
       corePath: tags.corePath,
       tags: tags.tags,
+      tpIds: tags.tpIds,
+      tpId: tags.tpId,
       pre: [],
       steps: [],
       expects: [],
@@ -240,11 +258,47 @@ function parseMarkdown(raw, filePath) {
       continue;
     }
 
+    // 新模板（2026-12-18 起）：标题独占一行，下面是同节点续行。只认符号紧贴文字的写法，
+    // 旧模板的 `  - 基础前置：…` / `1. 动作` / `  - 结果1：…` 继续走下面的通用分支。
+    if (section === 'pre') {
+      const pm = NEW_PRE_RE.exec(line);
+      if (pm) {
+        const body = dropTailSemi(pm[2]);
+        if (body) cur.pre.push({ depth: 0, text: body, label: pm[1] });
+        continue;
+      }
+    }
+    if (section === 'steps') {
+      const stm = NEW_STEP_RE.exec(line);
+      if (stm) {
+        const body = dropTailSemi(stm[2]);
+        if (body) cur.steps.push({ depth: 0, text: body, no: Number(stm[1]) });
+        continue;
+      }
+    }
+    if (section === 'expects') {
+      const em = NEW_RESULT_RE.exec(line);
+      if (em) {
+        const body = dropTailSemi(em[2]);
+        if (body) cur.expects.push({ depth: 0, text: body, resultNo: Number(em[1]) });
+        continue;
+      }
+      const km = EXPECT_CHILD_RE.exec(line);
+      if (km) {
+        // 断言迹单独解析到 assertions；⬜ 是附加检查项/备注，绝不能算成一条「预期结果」。
+        if (km[1] === '⬜') cur.notes.push({ depth: 1, text: '⬜ ' + dropTailSemi(km[2]) });
+        continue;
+      }
+    }
+
     if (section === 'pre' || section === 'steps' || section === 'expects' || section === 'notes') {
       pushItem(cur[section], line, section);
     }
   }
   flush();
+
+  // 稳定身份 + 内容指纹：每条用例单独算，供本地通过状态绑定/失效（不写回 md）。
+  stampCaseStatus(cases, filePath ? path.basename(filePath) : '');
 
   return { fileTitle, fileMeta, cases };
 }
@@ -358,6 +412,7 @@ function scanCases(root, opts) {
           size: stat.size
         });
         out.totalCases += parsed.cases.length;
+        stampCaseStatus(parsed.cases, relPath);
       } catch (e) {
         out.errors.push({ file: relPath, message: String((e && e.message) || e) });
       }
