@@ -227,6 +227,11 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
       psBuf[0] === 0xEF && psBuf[1] === 0xBB && psBuf[2] === 0xBF && /正在更新 测试工作台/.test(psSrc), 'no bom/ui text');
     check('小窗是自己画的 WinForms 卡片（无边框、圆角、白底、置顶）',
       /System\.Windows\.Forms\.Form/.test(psSrc) && /FormBorderStyle\]::None/.test(psSrc) && /TopMost = \$true/.test(psSrc) && /New-RoundedPath/.test(psSrc), 'not custom form');
+    check('动画不闪：通过 WinForms 自己的 protected setter 打开双缓冲，且安装/请求提权动画帧只让进度条区域失效（不整窗擦白重画）',
+      /\$script:dbProp = \[System\.Windows\.Forms\.Control\]\.GetProperty\('DoubleBuffered', \$script:nonPublic\)/.test(psSrc) &&
+        /\$script:dbProp\.SetValue\(\$form, \$true, \$null\)/.test(psSrc) && !/\$form\.UpdateStyles\(\)/.test(psSrc) &&
+        /\$script:barInvalidRect = New-Object System\.Drawing\.Rectangle/.test(psSrc) &&
+        /\$form\.Invalidate\(\$script:barInvalidRect\)/.test(psSrc), 'flicker guard missing');
     check('安装入口是静默 NSIS：/S + runas + 隐藏窗口（只弹 UAC，不再一步步点向导）',
       /\$psi\.Arguments = '\/S'/.test(psSrc) && /\$psi\.Verb = 'runas'/.test(psSrc) && /ProcessWindowStyle\]::Hidden/.test(psSrc), 'not silent');
     check('只有安装器退出码为 0 才走成功分支', /\$code -eq 0\) \{ Complete-Uinstall 'installer' \}/.test(psSrc) && /Set-Ufail \('安装器返回错误/.test(psSrc), 'exit code unchecked');

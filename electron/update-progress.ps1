@@ -81,10 +81,19 @@ $form.TopMost = $true
 $form.BackColor = [System.Drawing.Color]::White
 $form.ClientSize = New-Object System.Drawing.Size($W, $H)
 $form.AutoScaleMode = [System.Windows.Forms.AutoScaleMode]::None
+# v1.14.0 实机反馈修复：动画每 33ms 重绘一次。WinForms 默认不双缓冲，整窗 Invalidate 会先擦白再画，
+# 肉眼就是整扇窗频闪。打开双缓冲（全部在后台位图里画完再一次性上屏），并且动画时只让进度条那一小块失效。
+# WinForms 把 DoubleBuffered 设成 protected，PowerShell 直接点不到；用反射调它自己的 setter。
+# setter 内部就是 SetStyle(OptimizedDoubleBuffer | AllPaintingInWmPaint)，句柄创建前设置已够生效；
+# UpdateStyles 同样是 protected，这里不需要也不会去点。
+$script:nonPublic = [System.Reflection.BindingFlags]::Instance -bor [System.Reflection.BindingFlags]::NonPublic
+$script:dbProp = [System.Windows.Forms.Control].GetProperty('DoubleBuffered', $script:nonPublic)
+$script:dbProp.SetValue($form, $true, $null)
 $regionPath = New-RoundedPath ([single]0) ([single]0) ([single]$W) ([single]$H) ([single](12 * $sc))
 $form.Region = New-Object System.Drawing.Region($regionPath)
 $regionPath.Dispose()
 $form.BackColor = [System.Drawing.Color]::White
+$script:barInvalidRect = New-Object System.Drawing.Rectangle([int](22 * $sc), [int](80 * $sc), [int](336 * $sc), [int](12 * $sc))
 
 $script:fmtLeft = New-Object System.Drawing.StringFormat
 $script:fmtLeft.Alignment = [System.Drawing.StringAlignment]::Near
@@ -281,7 +290,7 @@ function Start-Uinstaller {
 }
 
 $form.Add_Shown({
-  Write-Ulog 'progress window shown'
+    Write-Ulog ('progress window shown doubleBuffered=' + $script:dbProp.GetValue($form, $null))
   $script:anim = 0.0
   if ($script:demoMs -gt 0) {
     $script:state = 'installing'
@@ -336,7 +345,11 @@ $script:timer.Add_Tick({
       $form.Close()
       return
     }
-    $form.Invalidate()
+    if ($script:state -eq 'installing' -or $script:state -eq 'launching') {
+      $form.Invalidate($script:barInvalidRect)
+    } else {
+      $form.Invalidate()
+    }
   } catch {
     Write-Ulog ('timer error: ' + $_.Exception.Message)
   }

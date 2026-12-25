@@ -40,6 +40,7 @@ const pngSize = (p) => {
     if (exit === 'timeout') { try { child.kill(); } catch (e) { /* ignore */ } }
     const txt = read(log);
     check('演示模式能走完整套：启动→显示→（不弹 UAC）→成功→自动关闭，退出码 0', exit === 0, { exit, txt });
+    check('动画防频闪：窗体开启双缓冲、动画帧只重绘进度条区域（实跑日志证明 DoubleBuffered=True）', /progress window shown doubleBuffered=True/.test(txt), txt);
     check('日志证明没有真的请求提权或启动安装器', /demo mode: pretend install/.test(txt) && !/requesting elevation/.test(txt) && !/silent installer running/.test(txt), txt);
     check('安装阶段拍到不确定进度的画面', /screenshot saved: -installing.png/.test(txt) && fs.existsSync(base + '-installing.png'), txt);
     check('完成态拍到 100% 的画面，且与安装中是两张不同的图', /update demo succeeded/.test(txt) && /screenshot saved: -done.png/.test(txt) && fs.existsSync(base + '-done.png'), txt);
