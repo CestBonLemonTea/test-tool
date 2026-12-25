@@ -467,9 +467,9 @@ export default function SettingsPage({ boot, onChanged }: Props) {
       title: '安装新版本',
       content: (
         <div style={{ fontSize: 13, lineHeight: 1.8 }}>
-          <div>先退出当前程序，等进程真的结束后，安装程序会自动启动。</div>
+          <div>点确认后程序会退出，随后出现一个更新小窗，静默完成安装并自动打开新版本。</div>
           <div style={{ marginTop: 8, color: 'var(--muted)' }}>
-            安装时可能弹出 UAC 确认框，点「是」即可。
+            小窗开始安装前可能弹出 UAC 确认框，点「是」即可；安装阶段不用再点下一步。
             <br />
             你的数据（密码库、用例、笔记）不受影响。
           </div>

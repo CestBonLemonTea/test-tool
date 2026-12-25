@@ -950,6 +950,9 @@ function isInsideDownloadDir(p) {
  * 循环里再调 `powershell -Command "Get-Process ..."` 查存活（它是 cmd 的子进程，不需要自己存活）。
  * 顺带避开了 tasklist（会卡）和代码页（批处理内容全 ASCII，参数走环境变量）。
  *
+ * v1.14.0：进程退出后不再直接 start 安装包，而是拉起 update-progress.ps1 小窗；
+ * 小窗以 /S 静默启动 NSIS 并报告分阶段进度（不确定阶段只播动画，不编百分比）。
+ *
  * `TT_WAIT_NOOP` 只给自动化测试用：置 1 时不真的启动安装包，只写日志。
  * 生产代码永远不设它 —— 测试里 `start` 一个假安装包会弹窗，不能那么干。
  *
@@ -979,12 +982,13 @@ function buildWaiterBatch(target) {
     '  ping -n 2 127.0.0.1 >nul',
     '  goto wait',
     ')',
-    '>>"%TT_WAIT_LOG%" echo [%TIME%] pid gone, launching setup',
+    '>>"%TT_WAIT_LOG%" echo [%TIME%] pid gone, starting update progress',
     'if defined TT_WAIT_NOOP (',
     '  >>"%TT_WAIT_LOG%" echo [%TIME%] noop mode, skip launch',
     ') else (',
-    '  start "" "%TT_WAIT_TARGET%"',
-    '  >>"%TT_WAIT_LOG%" echo [%TIME%] launch issued',
+    '  >>"%TT_WAIT_LOG%" echo [%TIME%] progress helper launch issued',
+    '  powershell -NoProfile -STA -ExecutionPolicy Bypass -WindowStyle Hidden -File "%TT_WAIT_SCRIPT%"',
+    '  >>"%TT_WAIT_LOG%" echo [%TIME%] progress helper returned',
     ')',
     'endlocal',
     ''
@@ -1021,6 +1025,9 @@ function buildWaiterLauncher() {
 
 /** 等待器启动器文件名（写在下载目录里，随批处理一起落盘） */
 const WAITER_LAUNCHER_NAME = 'launch-waiter-hidden.vbs';
+
+/** 半静默更新小窗脚本：从 asar 读出后复制到下载目录再交给 PowerShell 执行 */
+const UPDATE_PROGRESS_NAME = 'update-progress.ps1';
 
 /**
  * 以不可见的方式起等待器（v1.13.2：wscript.exe 外壳 + WshShell.Run 的 SW_HIDE）。
@@ -1065,6 +1072,7 @@ const SEGMENT_MAX_ATTEMPTS = 3;
 async function launchWhenExited(target) {
   const dir = downloadDir();
   const batchPath = path.join(dir, 'wait-and-install.cmd');
+  const progressPath = path.join(dir, UPDATE_PROGRESS_NAME);
   const logPath = path.join(dir, 'launcher.log');
   try {
     try {
@@ -1072,6 +1080,7 @@ async function launchWhenExited(target) {
     } catch (e) {
       /* 上次的日志，删掉免得握手误判 */
     }
+    fs.writeFileSync(progressPath, fs.readFileSync(path.join(__dirname, UPDATE_PROGRESS_NAME)));
     fs.writeFileSync(batchPath, buildWaiterBatch(target), 'ascii');
 
     let spawnError = '';
@@ -1082,7 +1091,9 @@ async function launchWhenExited(target) {
       Object.assign({}, process.env, {
         TT_WAIT_PID: String(process.pid),
         TT_WAIT_TARGET: target,
-        TT_WAIT_LOG: logPath
+        TT_WAIT_LOG: logPath,
+        TT_WAIT_SCRIPT: progressPath,
+        TT_WAIT_RELAUNCH: process.execPath
       })
     );
     // spawn 失败不会抛，只会发 'error'：不接住就是「静默成功」（v0.88.1 的坑）

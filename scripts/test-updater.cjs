@@ -183,9 +183,9 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     check('等待器用 PowerShell 查进程存活', /powershell -NoProfile[\s\S]{0,200}?Get-Process -Id %TT_WAIT_PID%/.test(batch), batch.slice(0, 240));
     check('**不许用 tasklist**（它在 detached 隐藏控制台里会卡死）', !/tasklist/.test(batch), 'tasklist came back');
     check('批处理是纯 ASCII（按 ascii 写盘，中文路径走环境变量）', /^[\x09\x0a\x0d\x20-\x7e]*$/.test(batch), 'non-ascii');
-    check('参数走环境变量（不把中文路径拼进命令行）', /%TT_WAIT_TARGET%/.test(batch) && /%TT_WAIT_LOG%/.test(batch), 'no env');
+    check('参数走环境变量（不把中文路径拼进命令行）', /%TT_WAIT_PID%/.test(batch) && /%TT_WAIT_LOG%/.test(batch) && /%TT_WAIT_SCRIPT%/.test(batch), 'no env');
     check('先写日志再干活（握手依据）', batch.indexOf('waiter start') < batch.indexOf(':wait'), batch);
-    check('最后才 start 安装包', /start "" "%TT_WAIT_TARGET%"/.test(batch), batch);
+    check('最后才拉起更新小窗（v1.14.0 起不再直接 start 会弹向导的安装包）', /powershell -NoProfile -STA[\s\S]*?-File "%TT_WAIT_SCRIPT%"/.test(batch) && !/start "" "%TT_WAIT_TARGET%"/.test(batch), batch);
     check('有轮询上限（不会永远等下去）', /polls% gtr 240/.test(batch), 'no cap');
     check('留了测试钩子 TT_WAIT_NOOP（生产不设，测试里不能真弹安装包）', /TT_WAIT_NOOP/.test(batch), 'no noop hook');
 
@@ -219,6 +219,30 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
     check('兜底仍在：等待器没起来时改为立刻拉起安装包', /shell\.openPath\(target\)/.test(installBlock), 'no fallback');
     check('兜底时把原因带回去（不再静默）', /等待进程没起来/.test(installBlock), 'silent fallback');
     check('四道闸一个没少', /isInsideDownloadDir\(target\)/.test(installBlock) && /safeAssetName\(/.test(installBlock) && /UNVERIFIED/.test(installBlock) && /verifyFileSha512\(target, expected\)/.test(installBlock), 'gate removed');
+
+    /* ---- v1.14.0：半静默小窗（PowerShell + WinForms，真实脚本在 electron/update-progress.ps1） ---- */
+    const psBuf = fs.readFileSync(path.join(__dirname, '..', 'electron', 'update-progress.ps1'));
+    const psSrc = psBuf.toString('utf8');
+    check('小窗脚本存在、是 UTF-8 带 BOM（Windows PowerShell 5.1 读中文 UI 的必要条件）',
+      psBuf[0] === 0xEF && psBuf[1] === 0xBB && psBuf[2] === 0xBF && /正在更新 测试工作台/.test(psSrc), 'no bom/ui text');
+    check('小窗是自己画的 WinForms 卡片（无边框、圆角、白底、置顶）',
+      /System\.Windows\.Forms\.Form/.test(psSrc) && /FormBorderStyle\]::None/.test(psSrc) && /TopMost = \$true/.test(psSrc) && /New-RoundedPath/.test(psSrc), 'not custom form');
+    check('安装入口是静默 NSIS：/S + runas + 隐藏窗口（只弹 UAC，不再一步步点向导）',
+      /\$psi\.Arguments = '\/S'/.test(psSrc) && /\$psi\.Verb = 'runas'/.test(psSrc) && /ProcessWindowStyle\]::Hidden/.test(psSrc), 'not silent');
+    check('只有安装器退出码为 0 才走成功分支', /\$code -eq 0\) \{ Complete-Uinstall 'installer' \}/.test(psSrc) && /Set-Ufail \('安装器返回错误/.test(psSrc), 'exit code unchecked');
+    check('不确定的安装阶段只播不确定动画、不伪造百分比或文件数（安装中右侧是「请稍候」）',
+      /\$script:state -eq 'installing'\) \{ \$status = '正在安装更新'; \$right = '请稍候'/.test(psSrc) && /\$script:anim % 1000/.test(psSrc) && /只有「安装器已退出/.test(psSrc) && !/\d+\s*\/\s*\d+\s*个文件/.test(psSrc.replace(/^\s*#.*$/gm, '')), 'fake percent');
+    check('100% 只在 done 状态整条填满后显示', /if \(\$script:state -eq 'done'\) \{[^}]*DrawString\(\$right/.test(psSrc) || (/\$script:state -eq 'done'\) \{ \$status = '更新完成，正在启动'; \$right = '100%'/.test(psSrc) && /\$g\.FillPath\(\$bBlue, \$track\)/.test(psSrc)), 'done progress missing');
+    check('装完自动重新打开应用；打不开时明确让用户手动开（不谎报失败也没把人晾着）',
+      /Start-Process -FilePath \$script:relaunch/.test(psSrc) && /请手动打开测试工作台/.test(psSrc), 'no relaunch');
+    check('失败不静默：窗口留在原地显示原因，可点「重试」或 × 回到旧版本',
+      /function Set-Ufail/.test(psSrc) && /'重试'/.test(psSrc) && /user clicked retry/.test(psSrc) && /old app reopened after failure\/cancel/.test(psSrc), 'error state missing');
+    check('安装中不响应关闭（避免用户以为点了 × 就取消了静默安装）', /\$script:state -ne 'error'\) \{ return \} # 安装中不提供关闭/.test(psSrc), 'close allowed while installing');
+    check('updater 把脚本从 asar 复制到下载目录再交路径给等待器（PowerShell 不能直接执行 asar 里的文件）',
+      /fs\.writeFileSync\(progressPath, fs\.readFileSync\(path\.join\(__dirname, UPDATE_PROGRESS_NAME\)\)\)/.test(launchBlock) && /TT_WAIT_SCRIPT: progressPath/.test(launchBlock) && /TT_WAIT_RELAUNCH: process\.execPath/.test(launchBlock), 'not copied');
+    const settingsSrc2 = fs.readFileSync(path.join(__dirname, '..', 'src', 'pages', 'SettingsPage.tsx'), 'utf8');
+    check('设置页的安装确认文案讲清楚新体验：会退出→更新小窗→静默装完并自动打开，UAC 仍要点是',
+      /随后出现一个更新小窗，静默完成安装并自动打开新版本/.test(settingsSrc2) && /UAC 确认框，点「是」即可；安装阶段不用再点下一步/.test(settingsSrc2), 'old copy');
 
     const miscSrc = fs.readFileSync(path.join(__dirname, '..', 'electron', 'ipc', 'ipc-misc.js'), 'utf8');
     const installIpc = miscSrc.slice(miscSrc.indexOf("handle('update:install'"), miscSrc.indexOf("handle('apis:sync'"));
@@ -262,7 +286,7 @@ check('非法值不崩', typeof compareVersion('abc', 'def') === 'number');
 
       try { sleeper.kill(); } catch (e) { /* ignore */ }
       check('【真跑】目标一死就走到启动那一步', await waitFor(() => /pid gone/.test(readLog()), 12000), readLog());
-      check('【真跑】noop 钩子生效（测试里不会真弹安装包）', /noop mode/.test(readLog()), readLog());
+      check('【真跑】noop 钩子生效（测试里不会真弹安装包）', await waitFor(() => /noop mode/.test(readLog()), 2000), readLog());
 
       try {
         fs.rmSync(dir, { recursive: true, force: true });
