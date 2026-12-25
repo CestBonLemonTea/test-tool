@@ -4,6 +4,13 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.15.1（五项体验修复：剪贴板到期清空、更新小窗右下角、用例列表更清爽、计数随范围走）**：
+
+- 剪贴板：新增 `electron/clipboard-secret.js`（由 `ipc-misc.js` 接线）统一管理敏感内容的定时清空。到期先 `writeText('')` 再 `clear()`，补上原先只调 `clear()` 在部分 Windows 环境不生效的问题；读回文本先做 CRLF→LF 归一再比对，只清自己写入的内容；连续复制按最近一次重新计时，复制了别的内容后旧任务自动作废。默认 30 秒，设置缺省 / 读取失败时仍保护，0 或负数表示不清空。边界：本机当前会话起 Electron 探针崩溃，只验证了纯逻辑（23 项）与接线，尚未做真实桌面端到端复验，原问题根因未 100% 锁定。
+- 更新小窗：`electron/update-progress.ps1` 的窗体改为 `StartPosition=Manual`，按 `Screen.PrimaryScreen.WorkingArea` 和 DPI 缩放的 12px 间距固定到主屏工作区右下角（不压任务栏、不溢出）；`test-update-progress.cjs` 11 项全过，真实 WinForms 演示日志验证了尺寸与 bounds。脚本必须保留 UTF-8 BOM，否则 Windows PowerShell 5.1 解析中文报错且无日志。
+- 用例列表：`src/pages/CasePage.tsx` 的列定义只留「用例」72% 与「模块 / 分支」28%，去掉「断言迹」「文件」列；详情抽屉里的「三维断言迹」、修改时间、打开源文件，以及「复制本用例」里的断言迹和来源文件都保留。`shared/caseTree.js` 新增 `countCasesInScope(files, dirFilter, fileFilter)`，工具条分母改用当前目录/文件范围的条数，关键词、风险、结果等筛选只缩分子；整库截断的安全提示仍如实说整库数字。新增 `scripts/test-case-list-cleanup.cjs` 17 项，预览实测目录 `7 / 7`、单文件 `3 / 3`、关键词无命中 `0 / 3`、全部 `9 / 9`；原通过状态预览回归 38 项全过。
+- 验证与基线：unit **136 套件 / 11882 项**（11876 通过 + 6 项显式跳过，157.5s）；新增 `scripts/test-clipboard-secret.cjs` 23 项、`scripts/test-case-list-cleanup.cjs` 17 项，`test-update-progress.cjs` 扩到 11 项；selfcheck 0 错 0 警（174 脚本）；正式与预览产物均已重建。适用范围只涉及这三处，其它功能、公开接口、数据格式未改。
+
 **v1.15.0（测试用例：新模板可读 + 预期勾选 / 整条通过只存本地）**：
 
 - 为什么：现场用例开始用「标题独占一行、下面零缩进续行」的新写法（`-基础前置：…` / `1.动作` / `-结果N：…`），旧解析器把整段塞进一条步骤，预期结果数不出来；而上线/回归时「这条用例到底验过没有」也只能靠脑子记。
