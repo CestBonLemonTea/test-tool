@@ -55,7 +55,10 @@ const ELECTRON_DIR = path.join(__dirname, '..', 'electron');
  * v0.87.0：再加 ai:suggestLocators（阶段 4 元素定位建议）→ 142 + 1 = 143 */
 // +2 用例通过状态（v1.15.0）：cases:statusAll / cases:statusSet（写本地 meta，不碰用例 md）
 // +2 标签删除（v1.15.4）：tags:usage / tags:purge（先查用量再决定只移候选还是连记录一起清）
-const EXPECTED_CHANNELS = 155;
+// +1 接口记录「发一次」（v1.16.0，批 A）：api:send
+// +1 缺陷清单保存（v1.16.0，批 C）：bugs:exportFile
+// （v1.16.0 合并时实测：155 + 2 = 157；批 C 只加了 bugs:exportFile 这一个通道）
+const EXPECTED_CHANNELS = 157;
 
 /**
  * 递归列出 electron/ 下所有 .js。
@@ -120,7 +123,7 @@ for (const file of listJs(ELECTRON_DIR)) {
 }
 
 check('没有重复的 IPC 通道', dups.length === 0, dups);
-check('方法总数 = ' + EXPECTED_CHANNELS + '（v1.15.4 新增 tags:usage / tags:purge 后应为 155）', seen.size === EXPECTED_CHANNELS, seen.size);
+check('方法总数 = ' + EXPECTED_CHANNELS + '（v1.16.0 新增 api:send / bugs:exportFile 后应为 157）', seen.size === EXPECTED_CHANNELS, seen.size);
 
 /* 反向验证：故意造一个重复能被抓出来 */
 {

@@ -2175,7 +2175,21 @@ const mockRunDirs: string[] = [];
         { key: 'k1', pattern: 'Cannot invoke "<STR>" because "<STR>" is null', count: 2, sample: 'Cannot invoke "Response.getStatusCode()" because "response" is null', tests: [{ id: '2', name: '空用户名登录失败', status: 'broken' }, { id: '3', name: '错误密码登录失败', status: 'broken' }] }
       ]
     }),
-    allureFlaky: async () => ({ ok: true, runs: 2, flaky: [{ fullName: 't1', name: '正确用户名和密码登录成功', history: ['passed', 'failed', 'passed'], flaky: true }], errors: [] }),
+      /** v1.16.0 预览桩：接口记录「发一次」—— 固定回一份 200 的示例响应（不真发请求） */
+  sendApi: async (payload: any) => ({
+    ok: true,
+    status: 200,
+    statusText: 'OK',
+    durationMs: 128,
+    sizeBytes: 128,
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ code: 0, message: 'ok', data: { orderNo: 'SO202612260001', amount: '99.90' } }),
+    truncated: false,
+    url: String((payload && payload.url) || '')
+  }),
+  /** v1.16.0 预览桩：全局快捷窗事件（预览里没有主进程热键，永远不触发） */
+  onQuickSearch: (_cb: any) => () => {},
+allureFlaky: async () => ({ ok: true, runs: 2, flaky: [{ fullName: 't1', name: '正确用户名和密码登录成功', history: ['passed', 'failed', 'passed'], flaky: true }], errors: [] }),
     allureArchive: async (payload: any) => ({
       ok: true,
       // 预览里不落库，给个假 id 让「去测试执行看看」的跳转能跑通
@@ -3566,6 +3580,8 @@ const mockRunDirs: string[] = [];
       return { ok: true, file: name, count: payload.records.length };
     },
     importData: async () => ({ ok: false, message: '预览模式不支持导入（正式版可用）' }),
+    /** v1.16.0 预览桩：缺陷清单保存 —— 预览里不落盘，回一个 ok 让界面提示已保存（file 只回文件名） */
+    exportBugsFile: async (payload: any) => ({ ok: true, file: String((payload && payload.filename) || '') }),
     info: async () => ({
       version: '0.1.0-preview',
       dataDir: '(浏览器预览)',

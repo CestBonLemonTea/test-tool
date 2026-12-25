@@ -527,6 +527,97 @@ function createWindow() {
   }
 }
 
+/**
+ * v1.16.0：全局快捷窗（Quick Palette）—— 托盘「快速搜索」与全局热键 Ctrl+Alt+K 共用。
+ *
+ *   1. 把主窗口拉起来：被最小化先 restore，再 show + focus；
+ *   2. 往渲染层发 `palette:open`，由 src/components/QuickPalette.tsx 打开搜索浮层。
+ *
+ * 锁屏（locked === true）时**只把窗口显示出来**（看到的是锁屏页），绝不下发 palette:open ——
+ * 否则浮层会越过锁屏让人搜到记录。
+ *
+ * 窗口不存在时要先 createWindow()。新窗口的渲染层还没订阅事件（要等 boot 完成、
+ * 解锁态下 QuickPalette 挂载并打上 data-tt-palette="ready" 标记），所以这里等
+ * did-finish-load 之后再轮询这个标记，就绪才发；等不到也最多等 8 秒后补发一次。
+ */
+function openQuickPalette() {
+  /** 把窗口拉起来；窗口不存在 / 已销毁返回 false */
+  const reveal = (w) => {
+    if (!w) return false;
+    if (typeof w.isDestroyed === 'function' && w.isDestroyed()) return false;
+    if (typeof w.isMinimized === 'function' && w.isMinimized()) w.restore();
+    w.show();
+    w.focus();
+    return true;
+  };
+
+  const notify = (w) => {
+    if (locked) return; // 锁屏期间绝不下发 palette:open
+    if (!w || (typeof w.isDestroyed === 'function' && w.isDestroyed())) return;
+    try {
+      w.webContents.send('palette:open');
+    } catch (e) {
+      logStartup('palette:open send failed: ' + ((e && e.message) || e));
+    }
+  };
+
+  if (win) {
+    reveal(win);
+    notify(win);
+    return;
+  }
+
+  /* 窗口不存在（极少见：窗口被真正销毁但进程还在）→ 新建，等渲染层订阅好了再发 */
+  createWindow();
+  const created = win;
+  if (!created || !created.webContents) return;
+  if (locked) return; // 新窗口显示的是锁屏页，不发 palette:open
+
+  let sent = false;
+  const fire = () => {
+    if (sent) return;
+    sent = true;
+    if (win !== created) return;
+    notify(created);
+  };
+  const probe = (attempt) => {
+    if (sent) return;
+    if (win !== created) return;
+    if (typeof created.isDestroyed === 'function' && created.isDestroyed()) return;
+    if (attempt >= 80) {
+      fire();
+      return;
+    }
+    let check = null;
+    try {
+      if (typeof created.webContents.executeJavaScript === 'function') {
+        check = created.webContents.executeJavaScript(
+          "document.documentElement.getAttribute('data-tt-palette') === 'ready'"
+        );
+      }
+    } catch (e) {
+      check = null;
+    }
+    if (check && typeof check.then === 'function') {
+      check.then(
+        (ok) => {
+          if (ok) fire();
+          else setTimeout(() => probe(attempt + 1), 100);
+        },
+        () => setTimeout(() => probe(attempt + 1), 100)
+      );
+      return;
+    }
+    /* 没有 executeJavaScript（测试桩等）：给渲染层一点挂载时间后直接发 */
+    setTimeout(fire, 300);
+  };
+  if (typeof created.webContents.once === 'function') {
+    created.webContents.once('did-finish-load', () => probe(0));
+  } else {
+    setTimeout(fire, 300);
+  }
+}
+
 function createTray() {
   const trayPath = path.join(__dirname, '..', 'build', 'tray.png');
   if (!fs.existsSync(trayPath)) return;
@@ -536,6 +627,7 @@ function createTray() {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: '显示主窗口', click: () => { if (win) { win.show(); win.focus(); } else createWindow(); } },
+        { label: '快速搜索  Ctrl+Alt+K', click: () => openQuickPalette() },
         { label: '立即锁定', click: () => { locked = true; if (win) win.webContents.send('app:locked'); } },
         { type: 'separator' },
         { label: '退出', click: () => { appWithFlag.isQuitting = true; app.quit(); } }
@@ -852,6 +944,17 @@ app.whenReady().then(async () => {
       });
     } catch (e) {
       /* 热键被占用时忽略 */
+    }
+    /*
+     * v1.16.0：全局快捷窗 Ctrl+Alt+K。
+     * 被别的程序占用时 register 返回 false（不抛错）—— 记一行日志就好，静默降级：
+     * 托盘菜单「快速搜索  Ctrl+Alt+K」是同一入口，仍然可用。
+     */
+    try {
+      const paletteShortcutOk = globalShortcut.register('Control+Alt+K', () => openQuickPalette());
+      if (!paletteShortcutOk) logStartup('global shortcut Control+Alt+K not registered (occupied or failed)');
+    } catch (e) {
+      logStartup('global shortcut Control+Alt+K failed: ' + ((e && e.message) || e));
     }
     initialized = true;
     logStartup('startup complete');

@@ -1,0 +1,369 @@
+/* 06-api-send.css —— 本功能的局部样式（追加在 05-features 之后） */
+
+/* ============================================================
+ * v1.16.0（批 A）：接口记录「发一次」结果面板 + 缺陷台账「步骤」只读表
+ * 全部用 01-tokens 的主题变量，深浅主题跟随；只作用于 .api-send-* / .steps-table。
+ * ============================================================ */
+
+/* 头部「发一次」按钮外层：disabled 的 antd Button 不触发鼠标事件，靠这层接住悬停出 Tooltip */
+.api-send-trigger-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+.api-send-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-bottom: var(--sp-3, 12px);
+  padding: var(--sp-3, 12px);
+  border: 1px solid var(--primary-line, var(--line));
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-md, 8px);
+  background: var(--panel, #fff);
+  box-shadow: var(--shadow-card, 0 1px 3px rgba(24, 28, 40, 0.06));
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+  color: var(--text-body, var(--text, #1f2430));
+}
+
+/* ---- 状态行：状态码 / 耗时 / 大小 ---- */
+.api-send-pending {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  color: var(--text-2, var(--muted, #5a6275));
+  font-size: var(--fs-sm, 12px);
+}
+
+.api-send-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  min-width: 0;
+  font-size: var(--fs-sm, 12px);
+}
+
+.api-send-status.is-failed {
+  padding: 6px 8px;
+  border: 1px solid var(--danger-line, #f0c2bd);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--danger-soft, #fff1f0);
+}
+
+.api-send-code {
+  margin-inline-end: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.api-send-metric {
+  color: var(--text-2, var(--muted, #5a6275));
+  white-space: nowrap;
+}
+
+.api-send-metric b {
+  color: var(--text, #1f2430);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.api-send-trunc {
+  margin-inline-end: 0;
+  font-size: var(--fs-xs, 11px);
+}
+
+.api-send-fail-msg {
+  flex: 1;
+  min-width: 0;
+  color: var(--danger-text, #7a2019);
+  font-weight: 500;
+  word-break: break-word;
+}
+
+/* 请求行：方法 + 地址，一行省略，悬停 title 看全 */
+.api-send-req {
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: var(--fs-xs, 11px);
+  line-height: 1.5;
+  color: var(--text-3, var(--muted, #5a6275));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+/* ---- 本次响应 / 结构对比两个分区 ---- */
+.api-send-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.api-send-section-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: var(--fs-sm, 12px);
+  font-weight: 600;
+  color: var(--text-body, var(--text, #1f2430));
+}
+
+.api-send-section-sub {
+  font-size: var(--fs-xs, 11px);
+  font-weight: 400;
+}
+
+.api-send-panel .code-block {
+  margin: 0;
+}
+
+.api-send-note {
+  padding: 2px 0;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.api-send-same {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--success-text, #1f6b41);
+  font-size: var(--fs-sm, 12px);
+  font-weight: 600;
+}
+
+.api-send-same::before {
+  content: '✓';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 15px;
+  height: 15px;
+  border-radius: 50%;
+  background: var(--success-soft, #e8f7ee);
+  border: 1px solid var(--success-line, #c6ebd5);
+  font-size: 10px;
+  line-height: 1;
+}
+
+.api-send-binary {
+  padding: 8px 10px;
+  border: 1px dashed var(--line-strong, var(--line, #e9ebf3));
+  border-radius: var(--radius-sm, 4px);
+  background: var(--fill, var(--bg-subtle, #f7f8fc));
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 12px;
+  line-height: 1.6;
+  color: var(--text-body, var(--text, #1f2430));
+  word-break: break-all;
+}
+
+.api-send-binary-note {
+  margin-left: 4px;
+  font-family: inherit;
+  color: var(--text-3, var(--muted, #5a6275));
+}
+
+/* ---- 结构对比：汇总 + 变化表 ---- */
+.api-send-diff-sum {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.api-send-chip {
+  margin-inline-end: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.api-send-diff-total {
+  font-size: 12px;
+}
+
+.api-send-diff-wrap {
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--line, #e9ebf3);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--panel, #fff);
+}
+
+.api-send-diff {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  line-height: 1.55;
+}
+
+.api-send-diff th {
+  padding: 5px 8px;
+  text-align: left;
+  font-weight: 500;
+  font-size: 12px;
+  color: var(--text-3, var(--muted, #5a6275));
+  background: var(--bg-subtle, var(--fill, #f7f8fc));
+  border-bottom: 1px solid var(--line, #e9ebf3);
+  white-space: nowrap;
+}
+
+.api-send-diff td {
+  padding: 5px 8px;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line-faint, var(--line-soft, #f0f2f8));
+  color: var(--text-body, var(--text, #1f2430));
+  word-break: break-word;
+}
+
+.api-send-diff tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.api-send-diff-no {
+  width: 30px;
+  text-align: right;
+  color: var(--text-3, var(--muted, #5a6275));
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.api-send-diff-line {
+  color: var(--text-2, var(--muted, #5a6275));
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.api-send-diff-path {
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 12px;
+  color: var(--text, #1f2430);
+  word-break: break-all;
+}
+
+.api-send-diff-change {
+  font-family: var(--font-mono, Consolas, monospace);
+  font-size: 12px;
+  white-space: normal;
+  word-break: break-word;
+}
+
+.api-send-diff-judge {
+  white-space: nowrap;
+}
+
+/* 破坏性变化：行首一条红色竖线 + 很淡的警示底色，不靠颜色单独承担信息（文字里还有 ⚠ 破坏性） */
+.api-send-diff tr.is-breaking td {
+  background: var(--danger-soft, #fff1f0);
+}
+
+.api-send-diff tr.is-breaking td:first-child {
+  box-shadow: inset 2px 0 0 var(--danger, #b42318);
+}
+
+.api-send-judge {
+  white-space: nowrap;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.api-send-judge.is-breaking {
+  color: var(--danger, #b42318);
+}
+
+.api-send-judge.is-safe {
+  color: var(--text-3, var(--muted, #5a6275));
+  font-weight: 500;
+}
+
+/* ---- 动作区：回填 / 复制对比 / 记入执行账本 ---- */
+.api-send-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px dashed var(--line-soft, #f0f2f8);
+}
+
+.api-send-actions-gap {
+  flex: 1;
+}
+
+.api-send-tip-wrap {
+  display: inline-flex;
+  align-items: center;
+}
+
+/* ---- 记入执行账本小 Modal ---- */
+.api-send-ledger {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: var(--fs-sm, 12px);
+}
+
+.api-send-ledger-fixed {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft, #f0f2f8);
+  border-radius: var(--radius-sm, 4px);
+  background: var(--bg-subtle, var(--fill, #f7f8fc));
+  color: var(--text-2, var(--muted, #5a6275));
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.api-send-ledger-ref {
+  min-width: 0;
+  word-break: break-all;
+}
+
+.api-send-field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.api-send-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2, var(--muted, #5a6275));
+}
+
+/* ---- 缺陷台账「步骤」只读小表（# | 步骤 | 预期结果） ---- */
+.steps-table {
+  margin-top: 2px;
+  table-layout: fixed;
+}
+
+.steps-table th,
+.steps-table td {
+  vertical-align: top;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+  line-height: 1.6;
+}
+
+.steps-table .steps-col-no {
+  width: 34px;
+}
+
+.steps-table .steps-col-step {
+  width: 42%;
+}
+
+.steps-table .steps-no {
+  width: 34px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}

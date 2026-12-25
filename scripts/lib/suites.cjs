@@ -225,7 +225,12 @@ const unit = [
   'test-clipboard-update-backup.cjs',
   'test-case-list-cleanup.cjs',
   // v1.15.4：标签删除语义（先查用量再确认、写前备份）+ 保存记录只并入本次新加标签（不回填旧标签）
-  'test-tag-remove.cjs'
+  'test-tag-remove.cjs',
+// v1.16.0：窄门（发一次 + 契约结构 diff + 记入执行账本）、回归对比、缺陷台账、全局快捷窗
+'test-api-send.cjs',
+'test-report-diff.cjs',
+'test-bugs-ledger.cjs',
+'test-quick-palette.cjs'
 ];
 
 /**

@@ -7,6 +7,7 @@ import api from '../api';
 import { toast } from '../msg';
 import { COLLECTION_MAP } from '../../shared/collections';
 import VarsEditor, { parseVars, serializeVars } from './VarsEditor';
+import StepsTableEditor, { normalizeSteps } from './StepsTableEditor';
 import { EnvVarsEditor, ENV_VARS_FIELD, dropEmptyEnvVars } from '../features/env/siteFields';
 import { siteIsEnv } from '../../shared/envResolve';
 import SiteBaseUrlField from './SiteBaseUrlField';
@@ -115,7 +116,6 @@ function payloadSizeProblem(conf: any, payload: any): string {
   }
   return '';
 }
-
 type Props = {
   open: boolean;
   conf: any;
@@ -127,7 +127,6 @@ type Props = {
   onClose: () => void;
   onSaved: (rec: any) => void;
 };
-
 /**
  * 关联下拉：平铺按环境排序，每条都带「· 环境」后缀，避免同名站点分不清。
  * 目标集合没有 env 字段时就只显示名称。
@@ -187,7 +186,6 @@ function buildLinkOptions(
     envById
   };
 }
-
 export default function RecordForm({ open, conf, record, prefill, warnings, onClose, onSaved }: Props) {
   const [data, setData] = useState<any>({});
   const [tagArr, setTagArr] = useState<string[]>([]);
@@ -371,7 +369,8 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         const first = raw.find((x: any) => x !== undefined && x !== null && String(x).trim() !== '');
         init[f.key] = first === undefined ? '' : String(first).trim();
       } else {
-        init[f.key] = raw !== undefined ? raw : f.default || '';
+        // defaultToday（bugs.foundAt）：新建时默认「今天」；其余字段照旧吃 field.default
+        init[f.key] = raw !== undefined ? raw : f.defaultToday ? dayjs().format('YYYY-MM-DD') : f.default || '';
       }
     }
     /**
@@ -508,10 +507,9 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
             }
           }
         }
-        // 页面元素：丢掉空行 + 序列化成 JSON
-        if (f.type === 'elements' && payload[f.key]) {
-          payload[f.key] = dropEmptyElements(payload[f.key]);
-        }
+        // 页面元素：丢掉空行 + 序列化成 JSON（steps 同样在保存时丢空行，落库只留有效步骤）
+        if (f.type === 'elements' && payload[f.key]) payload[f.key] = dropEmptyElements(payload[f.key]);
+        if (f.type === 'steps') payload[f.key] = normalizeSteps(payload[f.key]);
         /**
          * 环境变量（variables）：保存时丢掉「变量名空着」的行。
          *
@@ -717,6 +715,8 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         return <ScenePicker value={v} onChange={(next) => set(f.key, next)} placeholder={f.placeholder} />;
       case 'vars':
         return <VarsEditor value={v} onChange={(next) => set(f.key, next)} sqlText={String(data.sql || '')} />;
+      case 'steps':
+        return <StepsTableEditor value={v} onChange={(next) => set(f.key, next)} />;
       /**
        * 环境变量（v0.81.0，网站管理的 variables）。
        * 和上面的 vars 不是一回事：那个是 SQL 占位符说明，这个是「跟环境走的键值 + 密钥标记」，

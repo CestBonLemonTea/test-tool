@@ -711,6 +711,91 @@ const COLLECTIONS = [
       },
       { key: 'note', label: '备注', type: 'textarea', placeholder: '这个流程测什么、前置条件…（选填）' }
     ]
+  },
+  /**
+   * 缺陷记录（v1.16.0，批 C）。
+   *
+   * 单人测试、单人使用的缺陷台账：没有负责人 / 指派人 / 流转，只记录「发现了什么、修没修、怎么复现」。
+   * 核心理念是**标题 + 严重级就能存**，其余字段随时回来补：
+   *   · name 必填；severity / status 都有 default（新建时 RecordForm 会灌默认值）；
+   *   · siteId / apiRef / runRef 是三条 link，列表里靠 linkMap 解析成可读名字；
+   *   · steps 是 v1.16.0 新增的字段类型（值形状 Array<{step, expect}>），表单里用 StepsTableEditor，
+   *     只读详情由 RecordDetail 按 type === 'steps' 渲染；
+   *   · 其它字段和别的集合一样，自动进导入模板 / JSON 导出。
+   *
+   * 列表列：严重级 / 状态 / 发现环境 / 关联接口 / 发现日期 —— CollectionPage 的 renderListField
+   * 本来就支持 select（Tag）、link（linkMap 可读名）、date（YYYY-MM-DD 文本），不用为 bugs 特判列渲染。
+   * 右栏筛选用 status（最常切的维度：还有哪些没修完）。
+   */
+  {
+    key: 'bugs',
+    name: '缺陷记录',
+    group: '资产',
+    icon: 'BugOutlined',
+    desc: '记缺陷、追修复，标题加严重级就能存',
+    titleField: 'name',
+    titlePlaceholder: '如：订单详情接口 amount 从数字变字符串',
+    listFields: ['severity', 'status', 'siteId', 'apiRef', 'foundAt'],
+    filterField: 'status',
+    actions: [],
+    capabilities: {
+      open: null,
+      copyKinds: ['text'],
+      sync: null,
+      showRunLog: false,
+      // 缺陷值得钉在工具条「收藏」里（同 sqls / apis）
+      favorite: true,
+      // 全量 JSON 备份仍走「导出」；「导出清单」是 bugs 专属的页头按钮，不走这张表
+      headerActions: ['importData', 'importTemplate', 'exportData', 'refresh'],
+      titleWidthPct: 36
+    },
+    fields: [
+      { key: 'name', label: '标题', type: 'text', required: true, placeholder: '如：订单详情接口 amount 从数字变字符串' },
+      /**
+       * 严重级 5 档，顺序即下拉顺序（从重到轻）。value 就是落库的中文标签 ——
+       * 导出（shared/bugExport.js）按这 5 个值映射 Jira Priority，别单独改名。
+       */
+      {
+        key: 'severity',
+        label: '严重级',
+        type: 'select',
+        options: [
+          { value: '致命', label: '致命', color: 'red' },
+          { value: '严重', label: '严重', color: 'volcano' },
+          { value: '一般', label: '一般', color: 'gold' },
+          { value: '轻微', label: '轻微', color: 'cyan' },
+          { value: '建议', label: '建议', color: 'default' }
+        ],
+        default: '一般'
+      },
+      /** 状态 5 档：已关闭 / 不修 算「已关闭」（导出默认只导未关闭） */
+      {
+        key: 'status',
+        label: '状态',
+        type: 'select',
+        options: [
+          { value: '待处理', label: '待处理', color: 'gold' },
+          { value: '处理中', label: '处理中', color: 'blue' },
+          { value: '已修待验', label: '已修待验', color: 'purple' },
+          { value: '已关闭', label: '已关闭', color: 'green' },
+          { value: '不修', label: '不修', color: 'default' }
+        ],
+        default: '待处理'
+      },
+      { key: 'siteId', label: '发现环境', type: 'link', linkTo: 'sites', placeholder: '从「网站管理」里选，可留空' },
+      { key: 'apiRef', label: '关联接口', type: 'link', linkTo: 'apis', placeholder: '从「接口记录」里选，可留空' },
+      { key: 'runRef', label: '关联执行', type: 'link', linkTo: 'runs', placeholder: '从「测试执行」里选，可留空' },
+      { key: 'caseRef', label: '关联用例', type: 'text', placeholder: 'TC 编号或用例名，可留空' },
+      // defaultToday：新建时由 RecordForm 灌「今天」（YYYY-MM-DD），见 RecordForm 的初始化循环
+      { key: 'foundAt', label: '发现日期', type: 'date', defaultToday: true },
+      { key: 'fixedIn', label: '修复版本', type: 'text', placeholder: '如：v1.16.1（还没修可留空）' },
+      /**
+       * 复现步骤与预期：新字段类型 steps，值形状 Array<{step, expect}>。
+       * label 就写「复现步骤与预期」—— 不加括注、表格下方不挂说明（用户明确要求）。
+       */
+      { key: 'steps', label: '复现步骤与预期', type: 'steps' },
+      { key: 'note', label: '备注', type: 'textarea', placeholder: '其它想记的…' }
+    ]
   }
 ];
 

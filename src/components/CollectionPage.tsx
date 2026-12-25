@@ -40,6 +40,8 @@ import { ServerImportButton } from '../features/env/ServerImport';
 import ChangeImpactModal from './ChangeImpactModal';
 import ImportReportModal from './ImportReportModal';
 import CurlImportModal from './CurlImportModal';
+// v1.16.0（批 C）：缺陷记录专属的「导出清单」弹窗（Markdown / 通用 CSV / Jira CSV）
+import BugExportModal from './BugExportModal';
 import PageShell from './shell/PageShell';
 import { parseAccounts, accountTagsOf, AccountRow } from './AccountsEditor';
 import { OverflowTip } from './OverflowTip';
@@ -428,6 +430,18 @@ export default function CollectionPage({
   } | null>(null);
   const [formPrefill, setFormPrefill] = useState<any>(null);
   const [formWarnings, setFormWarnings] = useState<any[]>([]);
+  /*
+   * v1.16.0（批 C）缺陷台账：
+   *   bugExportOpen —— 「导出清单」弹窗（只对 bugs 集合出现）
+   *   bugQuick*     —— 快速新建：只问标题 + 严重级，回车即存；其余字段存完在详情里点「编辑」补
+   */
+  const [bugExportOpen, setBugExportOpen] = useState(false);
+  const [bugQuickOpen, setBugQuickOpen] = useState(false);
+  const [bugQuickName, setBugQuickName] = useState('');
+  const [bugQuickSeverity, setBugQuickSeverity] = useState('一般');
+  const [bugQuickBusy, setBugQuickBusy] = useState(false);
+  /** 快速新建的标题输入框：弹窗打开动画结束后把焦点放进来（回车即存才顺手） */
+  const bugQuickInputRef = useRef<any>(null);
   const [varTarget, setVarTarget] = useState<any>(null);
   const [linkMap, setLinkMap] = useState<Record<string, string>>({});
   /**
@@ -1104,7 +1118,38 @@ export default function CollectionPage({
     }
   };
 
+  /* ------------------------------------------------------------------ *
+   * v1.16.0（批 C）：缺陷记录的两处专属交互（其它集合一行不走）
+   *
+   *   快速新建 —— 只问标题 + 严重级（默认取字段 default「一般」）；状态默认「待处理」。
+   *             回车即存；「保存并继续补充」存完直接进完整编辑表单。
+   *   导出清单 —— 页头按钮打开 BugExportModal；范围 / 格式 / 预览 / 复制 / 保存都在那个组件里，
+   *             本页只负责把整批记录和 linkMap（id → 可读名字）递进去。
+   *
+   * 为什么用 conf.key === 'bugs' 而不是往 capabilities 加字段：
+   *   capabilities 的类型在 features/collections/capabilities.ts 里是封闭清单（本批不改那个文件），
+   *   同页的 flows（AI 草拟流程按钮）也是按 key 判的；两处都是「只给一个集合的专属入口」。
+   * ------------------------------------------------------------------ */
+  const bugFields = conf.key === 'bugs' ? conf.fields || [] : [];
+  const bugSeverityField = bugFields.find((f: any) => f.key === 'severity');
+  const bugStatusField = bugFields.find((f: any) => f.key === 'status');
+  const bugSeverityOptions = bugSeverityField ? fieldOptions(bugSeverityField, opts) : [];
+  const bugDefaultSeverity = String((bugSeverityField && bugSeverityField.default) || '一般');
+  /** 默认状态读字段 default（唯一事实源在 shared/collections.js），别在这儿另抄一份 */
+  const bugDefaultStatus = String((bugStatusField && bugStatusField.default) || '待处理');
+
   const openCreate = () => {
+    /*
+     * 缺陷记录走「快速新建」：标题 + 严重级就能存（核心理念），不把一长串表单拍在脸上。
+     * 其余字段（环境 / 接口 / 关联执行 / 用例 / 复现步骤…）存完点详情里的「编辑」随时补。
+     */
+    if (conf.key === 'bugs') {
+      setBugQuickName('');
+      setBugQuickSeverity(bugDefaultSeverity);
+      setBugQuickBusy(false);
+      setBugQuickOpen(true);
+      return;
+    }
     setFormRecord(null);
     /*
      * v0.81.3：新建站点显式写 `asEnv: false`。
@@ -1118,6 +1163,60 @@ export default function CollectionPage({
     setFormWarnings([]);
     setFormSeq((n) => n + 1);
     setFormOpen(true);
+  };
+
+  /**
+   * 快速新建缺陷 → 落库。
+   *
+   * 载荷字段名就是 shared/collections.js 的契约（name / severity / status），
+   * 和批 B「回归对比一键建缺陷」调的是同一个 api.saveRecord。
+   *   thenEdit=false：存完打开这条的详情窗口（确认记下了，要补字段点「编辑」）
+   *   thenEdit=true ：存完直接打开完整编辑表单（RecordForm），保存后仍是同一条记录
+   */
+  const saveBugQuick = async (thenEdit: boolean) => {
+    const name = String(bugQuickName || '').trim();
+    if (!name) {
+      toast('请填写缺陷标题', 'error');
+      return;
+    }
+    if (bugQuickBusy) return;
+    setBugQuickBusy(true);
+    try {
+      // 发现日期默认今天（和 RecordForm 的 defaultToday 同一口径）：快速新建只问标题 + 严重级，
+      // 日期不该逼用户填，但落库就带着——列表「发现日期」列当场有值，导出也不会空着。
+      const now = new Date();
+      const today = now.getFullYear() + '-' + pad2(now.getMonth() + 1) + '-' + pad2(now.getDate());
+      const saved: any = await api.saveRecord({
+        collection: 'bugs',
+        data: {
+          name,
+          severity: bugQuickSeverity || bugDefaultSeverity,
+          status: bugDefaultStatus,
+          foundAt: today
+        },
+        tags: [],
+        favorite: false
+      });
+      setBugQuickBusy(false);
+      setBugQuickOpen(false);
+      toast('已记下缺陷');
+      await loadAll();
+      onCounts();
+      if (saved && saved.id) {
+        if (thenEdit) {
+          setFormRecord(saved);
+          setFormPrefill(null);
+          setFormWarnings([]);
+          setFormSeq((n) => n + 1);
+          setFormOpen(true);
+        } else {
+          setDetail(saved);
+        }
+      }
+    } catch (e: any) {
+      setBugQuickBusy(false);
+      toast('保存失败：' + (e && e.message ? e.message : e), 'error');
+    }
   };
 
   /**
@@ -1147,7 +1246,8 @@ export default function CollectionPage({
       */
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'n') {
         e.preventDefault();
-        if (typing || formOpen) return;
+        // v1.16.0：缺陷的快速新建弹窗开着时同样不重开（否则会把已敲的标题清空）
+        if (typing || formOpen || bugQuickOpen) return;
         openCreate();
         return;
       }
@@ -1162,8 +1262,8 @@ export default function CollectionPage({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-    // formOpen 进依赖：Ctrl+N 的「表单已打开就跳过」判断要读到最新的值
-  }, [detail, formOpen]);
+    // formOpen / bugQuickOpen 进依赖：Ctrl+N 的「表单已打开就跳过」判断要读到最新的值
+  }, [detail, formOpen, bugQuickOpen]);
 
   /** cURL 解析完成 → 关弹窗，用解析结果预填表单 */
   const onCurlImport = (parsed: any) => {
@@ -2433,6 +2533,14 @@ export default function CollectionPage({
       onCounts();
     },
     onLogRun: (rec: any) => onLogRun && onLogRun(rec),
+  /*
+   * v1.16.0：详情里保存了记录（接口记录「发一次」回填响应示例）后，
+   * 把最新记录写回 detail 并刷新列表 —— 否则窗口里还是旧示例，用户以为没保存。
+   */
+  onRecordUpdated: (saved: any) => {
+    if (saved && saved.id) setDetail(saved);
+    loadAll();
+  },
     onOpenCase,
     onNavigate,
     /**
@@ -2535,7 +2643,7 @@ export default function CollectionPage({
       actions={
         <>
           <Button type="primary" icon={<PlusOutlined />} onClick={openCreate}>
-            新增
+            {conf.key === 'bugs' ? '新建缺陷' : '新增'}
           </Button>
           {conf.key === 'flows' ? (
             <Button
@@ -2544,6 +2652,20 @@ export default function CollectionPage({
               title={flowDraftOpen ? '收起 AI 草拟流程' : '展开 AI 草拟流程'}
             >
               AI 草拟流程
+            </Button>
+          ) : null}
+          {/*
+            v1.16.0（批 C）：缺陷记录专属的「导出清单」。
+            只对 bugs 集合出现；导出范围 / 格式 / 预览都在 BugExportModal 里（纯本地生成，不改库）。
+            全量 JSON 备份仍走右侧「⋯ → 导出」。
+          */}
+          {conf.key === 'bugs' ? (
+            <Button
+              icon={<DownloadOutlined />}
+              onClick={() => setBugExportOpen(true)}
+              title="导出缺陷清单：未关闭 / 全部；Markdown / 通用 CSV / Jira CSV"
+            >
+              导出清单
             </Button>
           ) : null}
           <Dropdown
@@ -2874,8 +2996,12 @@ export default function CollectionPage({
                   size="page"
                   kind="no-data"
                   object={conf.name}
-                  desc="录入第一条之后，就能在这里一键复制 / 打开 / 关联报告"
-                  action={{ label: '新增', onClick: openCreate }}
+                  desc={
+                    conf.key === 'bugs'
+                      ? '记录测试中发现的问题；标题 + 严重级就能存，其余随时补'
+                      : '录入第一条之后，就能在这里一键复制 / 打开 / 关联报告'
+                  }
+                  action={{ label: conf.key === 'bugs' ? '新建缺陷' : '新增', onClick: openCreate }}
                 />
               )
             }}
@@ -2924,6 +3050,104 @@ export default function CollectionPage({
           if (detail && saved && detail.id === saved.id) setDetail(saved);
         }}
       />
+
+      {/*
+        v1.16.0（批 C）：缺陷清单导出（只对 bugs 集合挂）。
+        records 传整批已载入的记录（范围过滤在 shared/bugExport.js 的 builder 里做，和预览同一份入参）；
+        linkMap 是进集合时解析好的「关联记录 id → 标题」，导出里显示可读名字而不是 id。
+      */}
+      {conf.key === 'bugs' ? (
+        <BugExportModal
+          open={bugExportOpen}
+          records={all}
+          linkMap={linkMap}
+          onClose={() => setBugExportOpen(false)}
+        />
+      ) : null}
+
+      {/*
+        v1.16.0（批 C）：缺陷「快速新建」—— 只问标题 + 严重级，回车即存。
+        严重级选项 / 默认值都来自 shared/collections.js 的字段定义，不在页面里另写一份枚举。
+      */}
+      {/*
+        focusTriggerAfterClose={false}：关掉「关闭后把焦点还给触发按钮」。
+        回车保存时，焦点若被恢复到页头的「新建缺陷」，同一次回车的 keyup / keypress
+        会把那个按钮又点一遍 —— 看起来就像弹窗没关、标题还被清空了。
+        焦点改由 afterOpenChange 主动放进标题框（autoFocus 会被弹窗自己的聚焦盖掉）。
+      */}
+      <Modal
+        open={bugQuickOpen}
+        title="新建缺陷"
+        width={DIALOG_W.sm}
+        destroyOnClose
+        focusTriggerAfterClose={false}
+        afterOpenChange={(opened: boolean) => {
+          if (!opened) return;
+          const el: any = bugQuickInputRef.current;
+          if (el && typeof el.focus === 'function') el.focus();
+        }}
+        onCancel={() => {
+          if (!bugQuickBusy) setBugQuickOpen(false);
+        }}
+        footer={
+          <div className="bug-quick-foot">
+            <Button onClick={() => setBugQuickOpen(false)} disabled={bugQuickBusy}>
+              取消
+            </Button>
+            <Button loading={bugQuickBusy} onClick={() => saveBugQuick(true)}>
+              保存并继续补充
+            </Button>
+            <Button type="primary" loading={bugQuickBusy} onClick={() => saveBugQuick(false)}>
+              保存（Enter）
+            </Button>
+          </div>
+        }
+      >
+        <div className="bug-quick">
+          <div className="bug-quick-label">
+            标题 <span className="bug-quick-req">*</span>
+          </div>
+          <Input
+            ref={bugQuickInputRef}
+            autoFocus
+            value={bugQuickName}
+            placeholder="一句话说清现象，如：订单详情接口 amount 从数字变字符串"
+            maxLength={200}
+            onChange={(e) => setBugQuickName(e.target.value)}
+            onPressEnter={(e: any) => {
+              // 中文输入法组字时按回车是在上屏，不当作提交
+              if (e && e.nativeEvent && e.nativeEvent.isComposing) return;
+              saveBugQuick(false);
+            }}
+            style={{ marginBottom: 14 }}
+          />
+          <div className="bug-quick-label">严重级</div>
+          <div className="bug-quick-sev" role="group" aria-label="严重级">
+            {bugSeverityOptions.map((o: any) => {
+              const val = String(o.value);
+              return (
+                <button
+                  key={val}
+                  type="button"
+                  className={'bug-quick-pill' + (bugQuickSeverity === val ? ' is-on' : '')}
+                  aria-pressed={bugQuickSeverity === val}
+                  onClick={() => setBugQuickSeverity(val)}
+                  onKeyDown={(e: any) => {
+                    // 原型口径「保存（Enter）」：选完严重级直接按回车就存，不用再点回标题框
+                    if (e && e.key === 'Enter') {
+                      e.preventDefault();
+                      saveBugQuick(false);
+                    }
+                  }}
+                >
+                  {o.label}
+                </button>
+              );
+            })}
+          </div>
+          <div className="bug-quick-more">更多字段（环境 / 接口 / 用例 / 复现步骤 …）可选，保存后点「编辑」随时补。</div>
+        </div>
+      </Modal>
 
       <VarFillModal
         open={!!varTarget}

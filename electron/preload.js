@@ -399,7 +399,22 @@ contextBridge.exposeInMainWorld('api', {
   linkRemove: (id) => invoke('links:remove', { id }),
   linkPrune: () => invoke('links:prune'),
 
-  info: () => invoke('app:info')
+    /**
+   * v1.16.0：接口记录「发一次」—— 主进程替渲染层发一次 HTTP 请求（10 秒超时 / 响应体上限都在主进程）。
+   * 传的是已经解析好的请求参数：{ method, url, headers, body }
+   */
+  sendApi: (payload) => invoke('api:send', payload),
+  /**
+   * v1.16.0：全局快捷窗 —— 主进程收到 Ctrl+Alt+K 后给窗口发 palette:open；
+   * 返回取消订阅函数（组件卸载时解绑）。
+   */
+  onQuickSearch: (cb) => {
+    const handler = (_e, data) => cb(data);
+    ipcRenderer.on('palette:open', handler);
+    return () => ipcRenderer.removeListener('palette:open', handler);
+  },
+  exportBugsFile: (payload) => invoke('bugs:exportFile', payload),
+info: () => invoke('app:info')
 });
 
 /**

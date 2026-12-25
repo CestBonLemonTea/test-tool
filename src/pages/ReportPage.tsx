@@ -101,6 +101,92 @@ type FlakyItem = {
   flaky: boolean;
 };
 
+/** 回归对比里的一条用例摘要（shared/reportDiff.js 的 item，不带 trace/steps 等大字段） */
+type DiffItem = {
+  key: string;
+  name: string;
+  /** 本次的原始状态；disappeared 为 '' */
+  status: string;
+  /** 基准的原始状态；基准里没有时为 '' */
+  oldStatus: string;
+  /** Allure 的 suite 标签（可能为空串） */
+  suite?: string;
+};
+
+type DiffStats = { total: number; passed: number; failed: number; broken: number; skipped: number; unknown: number };
+
+/** shared/reportDiff.js 的返回 + allure:flaky handler 附带的报告身份（oldDir/newDir…） */
+type DiffResult = {
+  ok: boolean;
+  summary: { newFail: number; fixed: number; stillFail: number; newPass: number; disappeared: number };
+  newFail: DiffItem[];
+  fixed: DiffItem[];
+  stillFail: DiffItem[];
+  newPass: DiffItem[];
+  disappeared: DiffItem[];
+  oldStats: DiffStats;
+  newStats: DiffStats;
+  oldDir?: string;
+  newDir?: string;
+  oldAt?: number;
+  newAt?: number;
+};
+
+/** 路径 → 最后一段目录名（回归对比卡片标题；Windows / POSIX 分隔符都认） */
+function reportBaseName(dir: string): string {
+  const parts = String(dir || '').split(/[\\/]/).filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : String(dir || '');
+}
+
+/** 对比里的原始状态 → 人话（卡片和行内小字用） */
+function diffStatusLabel(s: string): string {
+  if (s === 'passed') return '通过';
+  if (s === 'failed') return '失败';
+  if (s === 'broken') return '异常';
+  if (s === 'skipped') return '跳过';
+  if (s === 'unknown') return '未知';
+  return s || '—';
+}
+
+const EMPTY_DIFF_STATS: DiffStats = { total: 0, passed: 0, failed: 0, broken: 0, skipped: 0, unknown: 0 };
+
+/**
+ * 回归对比顶部的一张报告卡：基准 / 本次。
+ * 报告名取目录最后一段（完整路径挂在 Tooltip 上），数字来自 shared/reportDiff 的 oldStats/newStats。
+ * 「失败」= failed + broken —— 与对比口径一致（broken 也算挂）。
+ */
+function DiffReportCard(props: { tag: string; hint: string; dir: string; stats?: DiffStats }) {
+  const st = props.stats || EMPTY_DIFF_STATS;
+  const fail = (st.failed || 0) + (st.broken || 0);
+  return (
+    <div className="rdiff-card">
+      <div className="rdiff-card-head">
+        <span className="rdiff-card-tag">{props.tag}</span>
+        <span className="rdiff-card-hint">{props.hint}</span>
+      </div>
+      <Tooltip title={props.dir || '（未知目录）'}>
+        <div className="rdiff-card-name">{reportBaseName(props.dir) || '（未知目录）'}</div>
+      </Tooltip>
+      <div className="rdiff-card-stats">
+        <span>
+          总数 <b>{st.total}</b>
+        </span>
+        <span className="rdiff-pass">
+          通过 <b>{st.passed}</b>
+        </span>
+        <span className="rdiff-fail">
+          失败 <b>{fail}</b>
+        </span>
+        {st.skipped ? (
+          <span className="rdiff-skip">
+            跳过 <b>{st.skipped}</b>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 /**
  * 失败聚类 → 交给主进程的**聚合摘要**（`docs/AI功能说明.md` §4 压测报告解读）。
  *
@@ -426,6 +512,14 @@ const jmxNoteByKey = useMemo(() => {
   const [flakyDirs, setFlakyDirs] = useState<string[]>([]);
   const [flaky, setFlaky] = useState<FlakyItem[]>([]);
   const [flakyBusy, setFlakyBusy] = useState(false);
+  // 回归对比（v1.16.0）：最近两份报告的新增失败 / 已修复 / 仍失败 / 新增通过
+  const [diff, setDiff] = useState<DiffResult | null>(null);
+  /** 正在建缺陷的那一条 key（同一条按钮 loading，同时也是全局防连点锁） */
+  const [bugBusy, setBugBusy] = useState('');
+  /** 已经建过缺陷的 key → 按钮置灰，避免手滑重复建 */
+  const [bugDone, setBugDone] = useState<Record<string, boolean>>({});
+  /** 对比分组的折叠状态：组名 → 是否收起（默认全展开） */
+  const [diffFold, setDiffFold] = useState<Record<string, boolean>>({});
 
   // 视图
   const [view, setView] = useState<'tests' | 'clusters' | 'flaky'>('clusters');
@@ -721,14 +815,67 @@ const jmxNoteByKey = useMemo(() => {
         return;
       }
       setFlaky(res.flaky || []);
+      setDiff(res.diff || null);
+      setBugDone({});
+      setDiffFold({});
       setView('flaky');
       // note：自动比对时把这俩目录名带上，用户得能核对「你说的最近是哪两个」
-      toast(`比对 ${res.runs} 次执行${note ? '（' + note + '）' : ''}，发现 ${(res.flaky || []).length} 个不稳定用例`);
+      const dd = res.diff;
+      toast(
+        `比对 ${res.runs} 次执行${note ? '（' + note + '）' : ''}，发现 ${(res.flaky || []).length} 个不稳定用例` +
+          (dd && dd.summary ? `；回归对比：新增失败 ${dd.summary.newFail}、已修复 ${dd.summary.fixed}` : '')
+      );
     } catch (e: any) {
       toast('比对失败：' + (e && e.message ? e.message : e), 'error');
     } finally {
       setFlakyBusy(false);
     }
+  };
+
+  /**
+   * 「新增失败」行右侧的「建缺陷」：往 bugs 集合写一条记录。
+   *
+   * 字段契约（与缺陷集合那边约定死的，别改名）：
+   *   name 标题 / severity 严重级（致命/严重/一般/轻微/建议）/ status 状态（待处理/…）/ caseRef 关联用例 / note 备注。
+   * 建缺陷失败不是致命错：toast 报错就完事，对比结果照常看、按钮还能再点。
+   * 防连点：同时只允许一条在跑（bugBusy），建成后该条按钮置灰（bugDone）。
+   */
+  const createBugFromDiff = async (it: DiffItem) => {
+    if (bugBusy) return;
+    if (bugDone[it.key]) return;
+    setBugBusy(it.key);
+    try {
+      const saved: any = await api.saveRecord({
+        collection: 'bugs',
+        data: {
+          name: it.name || it.key,
+          severity: '一般',
+          status: '待处理',
+          caseRef: it.key,
+          note:
+            '来自「报告分析 → Flaky 追踪 → 回归对比」：本次新增失败' +
+            (it.oldStatus ? `（基准状态：${it.oldStatus}）` : '（基准里没有这条用例）') +
+            (diff && diff.newDir ? `；本次报告：${diff.newDir}` : '')
+        }
+      });
+      if (!saved || saved.conflict) {
+        toast(saved ? '建缺陷失败：记录冲突，请重试' : '建缺陷失败：主进程没有返回记录', 'error');
+        return;
+      }
+      setBugDone((prev) => ({ ...prev, [it.key]: true }));
+      // 主进程偶尔只写进内存没落盘（persisted:false）：仍算建成，但得如实提醒一句
+      const soft = saved && saved.persisted === false;
+      toast('已建缺陷：' + (it.name || it.key) + (soft ? '（仅存内存，尚未落盘）' : ''), soft ? 'warning' : 'success');
+    } catch (e: any) {
+      toast('建缺陷失败：' + (e && e.message ? e.message : e), 'error');
+    } finally {
+      setBugBusy('');
+    }
+  };
+
+  /** 对比分组折叠/展开 */
+  const toggleDiffGroup = (g: string) => {
+    setDiffFold((prev) => ({ ...prev, [g]: !prev[g] }));
   };
 
   /**
@@ -1530,6 +1677,134 @@ const jmxNoteByKey = useMemo(() => {
                 }
               />
 
+              {/*
+                回归对比（v1.16.0）：原来只比「过/挂交替」的 flaky，现在把最近两份报告
+                完整比一遍 —— 新增失败 / 已修复 / 仍失败 / 新增通过，新增失败可一键建缺陷。
+                数据来自 allure:flaky 返回的 diff 字段（shared/reportDiff.js 算的），不另开入口。
+              */}
+              {diff ? (
+                <div className="rdiff">
+                  <div className="rdiff-cards">
+                    <DiffReportCard
+                      tag="基准"
+                      hint="较早的一份 · 当参照"
+                      dir={diff.oldDir || flakyDirs[0] || ''}
+                      stats={diff.oldStats}
+                    />
+                    <div className="rdiff-vs">→</div>
+                    <DiffReportCard
+                      tag="本次"
+                      hint="较新的一份 · 看变化"
+                      dir={diff.newDir || flakyDirs[flakyDirs.length - 1] || ''}
+                      stats={diff.newStats}
+                    />
+                  </div>
+
+                  <div className="rdiff-summary">
+                    <span className="rdiff-chip rdiff-chip-newfail">
+                      <b>+{diff.summary.newFail}</b> 新增失败
+                    </span>
+                    <span className="rdiff-chip rdiff-chip-fixed">
+                      <b>{diff.summary.fixed}</b> 已修复
+                    </span>
+                    <span className="rdiff-chip rdiff-chip-stillfail">
+                      <b>{diff.summary.stillFail}</b> 仍失败
+                    </span>
+                    <span className="rdiff-chip rdiff-chip-newpass">
+                      <b>+{diff.summary.newPass}</b> 新增通过
+                    </span>
+                  </div>
+
+                  {/* 1) 新增失败：逐条列，右侧「建缺陷」 */}
+                  <div className="rdiff-group">
+                    <button type="button" className="rdiff-group-head" onClick={() => toggleDiffGroup('newFail')}>
+                      {diffFold.newFail ? <RightOutlined /> : <DownOutlined />}
+                      <span className="rdiff-group-title rdiff-tone-newfail">新增失败</span>
+                      <span className="rdiff-group-count">{diff.summary.newFail}</span>
+                    </button>
+                    {!diffFold.newFail ? (
+                      (diff.newFail || []).length ? (
+                        <div className="rdiff-list">
+                          {(diff.newFail || []).map((it) => (
+                            <div className="rdiff-row rdiff-row-newfail" key={it.key}>
+                              <div className="rdiff-row-main">
+                                <span className="rdiff-row-name">{it.name}</span>
+                                <span className="rdiff-row-sub">
+                                  {[it.key !== it.name ? it.key : '', it.suite].filter(Boolean).join(' · ') ||
+                                    (it.oldStatus
+                                      ? diffStatusLabel(it.oldStatus) + ' → ' + diffStatusLabel(it.status)
+                                      : '基准里没有这条用例')}
+                                </span>
+                              </div>
+                              <Button
+                                size="small"
+                                danger
+                                icon={<BugOutlined />}
+                                loading={bugBusy === it.key}
+                                disabled={!!bugBusy || !!bugDone[it.key]}
+                                onClick={() => createBugFromDiff(it)}
+                              >
+                                {bugDone[it.key] ? '已建缺陷' : '建缺陷'}
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <div className="rdiff-empty">这次没有新增失败，稳</div>
+                      )
+                    ) : null}
+                  </div>
+
+                  {/* 2) 仍失败 / 已修复 / 新增通过：同样的折叠头，空组也留一行小字 */}
+                  {(
+                    [
+                      { id: 'stillFail', title: '仍失败', tone: 'stillfail', empty: '这次没有一直挂着的用例' },
+                      { id: 'fixed', title: '已修复', tone: 'fixed', empty: '这次没有修好的用例' },
+                      { id: 'newPass', title: '新增通过', tone: 'newpass', empty: '这次没有新增通过的用例' }
+                    ] as const
+                  ).map((g) => {
+                    const items = diff[g.id] || [];
+                    const folded = !!diffFold[g.id];
+                    return (
+                      <div className="rdiff-group" key={g.id}>
+                        <button type="button" className="rdiff-group-head" onClick={() => toggleDiffGroup(g.id)}>
+                          {folded ? <RightOutlined /> : <DownOutlined />}
+                          <span className={'rdiff-group-title rdiff-tone-' + g.tone}>{g.title}</span>
+                          <span className="rdiff-group-count">{diff.summary[g.id]}</span>
+                        </button>
+                        {!folded ? (
+                          items.length ? (
+                            <div className="rdiff-list">
+                              {items.map((it) => (
+                                <div className={'rdiff-row rdiff-row-' + g.id} key={it.key}>
+                                  <div className="rdiff-row-main">
+                                    <span className="rdiff-row-name">{it.name}</span>
+                                    {[it.key !== it.name ? it.key : '', it.suite].filter(Boolean).length ? (
+                                      <span className="rdiff-row-sub">
+                                        {[it.key !== it.name ? it.key : '', it.suite].filter(Boolean).join(' · ')}
+                                      </span>
+                                    ) : null}
+                                  </div>
+                                  <span className="rdiff-status">
+                                    {diffStatusLabel(it.oldStatus)} → {diffStatusLabel(it.status)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ) : (
+                            <div className="rdiff-empty">{g.empty}</div>
+                          )
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : flaky.length ? (
+                <div className="rdiff-empty rdiff-empty-top">
+                  回归对比：至少要有 2 份解析成功的报告才能比出新增失败 / 已修复（当前只解析成功 1 份）
+                </div>
+              ) : null}
+
               {flaky.length ? (
                 flaky.map((f, i) => (
                   <div className="flaky-row" key={i}>
@@ -1547,6 +1822,8 @@ const jmxNoteByKey = useMemo(() => {
                     <Tag color="orange">不稳定</Tag>
                   </div>
                 ))
+              ) : diff ? (
+                <div className="rdiff-empty rdiff-noflaky">这次没有发现过/挂交替的不稳定用例</div>
               ) : (
                 /*
                   空态必须给出路：自动挑**最近两个**目录比一次（按报告里的执行时间，不是扫描顺序），

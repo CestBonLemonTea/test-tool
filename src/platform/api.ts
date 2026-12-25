@@ -285,6 +285,10 @@ export interface RendererApi {
   runsCases(runId: string): Promise<RunCase[]>;
   /** 【已冻结】保存 jmx：可能回 `{ok:false,canceled:true}`，调用方必须先判 canceled */
   jmxgenSave(payload: any): Promise<JmxSaveResult>;
+  /** v1.16.0：接口记录「发一次」—— 主进程发 HTTP，10 秒超时、响应体有上限 */
+  sendApi(payload: { method?: string; url?: string; headers?: string; body?: string; timeoutMs?: number }): Promise<any>;
+  /** v1.16.0：全局快捷窗 —— 订阅主进程的 palette:open 事件，返回取消订阅函数 */
+  onQuickSearch(cb: (data?: any) => void): () => void;
 
   /**
    * 其余通道（未逐一冻结）。想给某个方法上类型：

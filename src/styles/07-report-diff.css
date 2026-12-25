@@ -1,0 +1,260 @@
+/* 07-report-diff.css —— 报告回归对比（Run Diff）：基准/本次卡片、四个数、分组列表、建缺陷按钮
+ * 挂在「报告分析 → Flaky 追踪」视图里（.report-flaky 内部），类名统一 rdiff- 前缀避免撞车。
+ * 颜色全走 01-tokens 的语义令牌（红=新增失败 / 绿=已修复 / 橙=仍失败 / 灰=新增通过），不写死十六进制。 */
+
+.rdiff {
+  margin-bottom: var(--sp-3);
+}
+
+/* ---------- 顶部：基准 → 本次 两张卡 ---------- */
+.rdiff-cards {
+  display: flex;
+  align-items: stretch;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+.rdiff-card {
+  flex: 1 1 0;
+  min-width: 0;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  padding: var(--sp-3);
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+}
+.rdiff-card-head {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-1);
+}
+.rdiff-card-tag {
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  color: var(--text-body);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 0 8px;
+  line-height: 18px;
+}
+.rdiff-card-hint {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.rdiff-card-name {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rdiff-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--text-body);
+}
+.rdiff-card-stats b {
+  font-weight: 600;
+  color: var(--text);
+}
+.rdiff-card-stats .rdiff-pass b {
+  color: var(--success-text);
+}
+.rdiff-card-stats .rdiff-fail b {
+  color: var(--danger-text);
+}
+.rdiff-card-stats .rdiff-skip b {
+  color: var(--muted);
+}
+.rdiff-vs {
+  flex: 0 0 auto;
+  align-self: center;
+  font-size: var(--fs-lg);
+  color: var(--muted);
+  user-select: none;
+}
+
+/* ---------- 四个数：+N 新增失败 / N 已修复 / N 仍失败 / +N 新增通过 ---------- */
+.rdiff-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-bottom: var(--sp-3);
+}
+.rdiff-chip {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  padding: 3px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid transparent;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 20px;
+  white-space: nowrap;
+}
+.rdiff-chip b {
+  font-size: var(--fs-md);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.rdiff-chip-newfail {
+  color: var(--danger-text);
+  background: var(--danger-soft);
+  border-color: var(--danger-line);
+}
+.rdiff-chip-fixed {
+  color: var(--success-text);
+  background: var(--success-soft);
+  border-color: var(--success-line);
+}
+.rdiff-chip-stillfail {
+  color: var(--warning);
+  background: var(--warning-soft);
+  border-color: var(--warning-line);
+}
+.rdiff-chip-newpass {
+  color: var(--text-body);
+  background: var(--bg-subtle);
+  border-color: var(--line);
+}
+
+/* ---------- 分组 ---------- */
+.rdiff-group {
+  margin-bottom: var(--sp-2);
+}
+.rdiff-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: var(--sp-1) 2px;
+  margin: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.rdiff-group-head:hover {
+  background: var(--bg-subtle);
+}
+.rdiff-group-head:focus-visible {
+  outline: 2px solid var(--info);
+  outline-offset: 1px;
+}
+.rdiff-group-head .anticon {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+}
+.rdiff-group-title {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.rdiff-group-count {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-pill);
+  padding: 0 7px;
+  line-height: 17px;
+}
+.rdiff-tone-newfail {
+  color: var(--danger-text);
+}
+.rdiff-tone-stillfail {
+  color: var(--warning);
+}
+.rdiff-tone-fixed {
+  color: var(--success-text);
+}
+.rdiff-tone-newpass {
+  color: var(--muted);
+}
+
+/* ---------- 行 ---------- */
+.rdiff-list {
+  margin-top: var(--sp-1);
+}
+.rdiff-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  border: 1px solid var(--line-soft);
+  margin-bottom: var(--sp-1);
+}
+.rdiff-row-newfail {
+  border-left: 3px solid var(--danger);
+}
+.rdiff-row-stillFail {
+  border-left: 3px solid var(--warning);
+}
+.rdiff-row-fixed {
+  border-left: 3px solid var(--success);
+}
+.rdiff-row-newPass {
+  border-left: 3px solid var(--line-strong);
+}
+.rdiff-row-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.rdiff-row-name {
+  font-size: var(--fs-sm);
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rdiff-row-sub {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rdiff-status {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  color: var(--text-body);
+  white-space: nowrap;
+}
+.rdiff-empty {
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  padding: var(--sp-1) var(--sp-3);
+  margin-bottom: var(--sp-1);
+}
+.rdiff-empty-top {
+  padding-left: 0;
+}
+.rdiff-noflaky {
+  padding-left: 0;
+}
+
+/* 窄窗口：卡片上下排，箭头转向下 */
+@media (max-width: 720px) {
+  .rdiff-cards {
+    flex-direction: column;
+  }
+  .rdiff-vs {
+    align-self: flex-start;
+    transform: rotate(90deg);
+    padding-left: var(--sp-3);
+  }
+}

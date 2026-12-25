@@ -1,0 +1,325 @@
+/* 08-bugs.css —— 本功能的局部样式（追加在 05-features 之后） */
+
+/* ========================================================================== *
+ * v1.16.0 批 C · 缺陷台账（bugs）
+ *   1. 复现步骤与预期：两列表格编辑器（StepsTableEditor）
+ *   2. 导出缺陷清单弹窗（BugExportModal）
+ *   3. 快速新建缺陷（CollectionPage 里的小弹窗）
+ * 颜色全部走 01-tokens.css 的语义令牌，明暗主题自动跟随，不写死色值。
+ * ========================================================================== */
+
+/* ---------- 1. 复现步骤与预期（步骤 60% / 预期结果 40%） ---------- */
+
+.bug-steps {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 8px);
+  overflow: hidden;
+  background: var(--surface);
+}
+
+/* 行号列 36px + 删行按钮 32px 固定，中间两列按 3fr : 2fr = 60% : 40% 分 */
+.bug-steps-head,
+.bug-steps-row {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 3fr) minmax(0, 2fr) 32px;
+  align-items: stretch;
+}
+
+.bug-steps-head {
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--line-soft);
+  font-size: var(--fs-xs, 12px);
+  font-weight: 500;
+  color: var(--text-3);
+}
+
+.bug-steps-row {
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.bug-steps-col-no {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--line-soft);
+  background: var(--bg-subtle);
+  color: var(--text-3);
+  font-size: var(--fs-xs, 12px);
+  user-select: none;
+}
+
+.bug-steps-head .bug-steps-col-no {
+  padding: 7px 0;
+}
+
+.bug-steps-col-step {
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+  border-right: 1px solid var(--line-soft);
+}
+
+.bug-steps-col-exp {
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.bug-steps-head .bug-steps-col-step,
+.bug-steps-head .bug-steps-col-exp {
+  padding: 7px 10px;
+}
+
+.bug-steps-col-step .bug-steps-input.ant-input,
+.bug-steps-col-exp .bug-steps-input.ant-input {
+  width: 100%;
+  padding: 8px 10px;
+  font-size: var(--fs-base, 13px);
+  line-height: 1.6;
+  color: var(--text);
+  background: transparent;
+  border-radius: 0;
+}
+
+.bug-steps-col-step .bug-steps-input.ant-input:focus,
+.bug-steps-col-exp .bug-steps-input.ant-input:focus {
+  background: var(--primary-soft);
+  box-shadow: inset 0 0 0 1.5px var(--primary-line-strong, var(--primary));
+}
+
+.bug-steps-col-step .bug-steps-input.ant-input::placeholder,
+.bug-steps-col-exp .bug-steps-input.ant-input::placeholder {
+  color: var(--text-3);
+}
+
+.bug-steps-col-del {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bug-steps-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: var(--radius-sm, 4px);
+  background: transparent;
+  color: var(--text-3);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.bug-steps-del:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.bug-steps-foot {
+  background: var(--primary-bg);
+}
+
+.bug-steps-add {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 8px 12px;
+  border: none;
+  background: transparent;
+  color: var(--primary-text);
+  font-size: var(--fs-xs, 12px);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bug-steps-add:hover {
+  background: var(--primary-soft);
+}
+
+.bug-steps-add-plus {
+  font-weight: 700;
+}
+
+/* ---------- 2. 导出缺陷清单弹窗 ---------- */
+
+.bug-export {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bug-export-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.bug-export-label {
+  min-width: 32px;
+  font-size: var(--fs-xs, 12px);
+  color: var(--muted);
+}
+
+.bug-export-pills {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.bug-export-pill {
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  color: var(--text-body);
+  font-size: var(--fs-xs, 12px);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.bug-export-pill:hover {
+  border-color: var(--primary-line-strong, var(--primary));
+  color: var(--primary-text);
+}
+
+.bug-export-pill.is-on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text-invert, #fff);
+  font-weight: 600;
+}
+
+.bug-export-note {
+  font-size: var(--fs-xs, 12px);
+  color: var(--text-3);
+}
+
+.bug-export-note-line {
+  line-height: 1.7;
+}
+
+.bug-export-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-base, 13px);
+  color: var(--text-body);
+  cursor: pointer;
+  user-select: none;
+}
+
+.bug-export-check input {
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.bug-export-map {
+  padding: 6px 10px;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--bg-subtle);
+  color: var(--muted);
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.6;
+}
+
+.bug-export-tip {
+  font-size: var(--fs-xs, 12px);
+  color: var(--text-3);
+}
+
+.bug-export-preview {
+  margin: 0;
+  padding: 12px 14px;
+  max-height: 46vh;
+  overflow: auto;
+  border: 1px solid var(--line-soft);
+  border-radius: var(--radius-md, 8px);
+  background: var(--code-bg, var(--bg-subtle));
+  color: var(--code-text, var(--text-body));
+  font-family: var(--font-mono, Consolas, 'Courier New', monospace);
+  font-size: var(--fs-xs, 12px);
+  line-height: 1.7;
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 2;
+}
+
+.bug-export-preview:focus-visible {
+  outline: 2px solid var(--primary-line-strong, var(--primary));
+  outline-offset: 1px;
+}
+
+.bug-export-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+/* ---------- 3. 快速新建缺陷（标题 + 严重级） ---------- */
+
+.bug-quick {
+  padding-top: 2px;
+}
+
+.bug-quick-label {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin-bottom: 5px;
+  font-size: var(--fs-xs, 12px);
+  color: var(--muted);
+}
+
+.bug-quick-req {
+  color: var(--danger);
+}
+
+.bug-quick-sev {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 12px;
+}
+
+.bug-quick-pill {
+  height: 28px;
+  padding: 0 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface);
+  color: var(--text-body);
+  font-size: var(--fs-base, 13px);
+  cursor: pointer;
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+}
+
+.bug-quick-pill:hover {
+  border-color: var(--primary-line-strong, var(--primary));
+  color: var(--primary-text);
+}
+
+.bug-quick-pill.is-on {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: var(--text-invert, #fff);
+  font-weight: 600;
+}
+
+.bug-quick-more {
+  font-size: var(--fs-xs, 12px);
+  color: var(--text-3);
+  line-height: 1.7;
+}
+
+.bug-quick-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}

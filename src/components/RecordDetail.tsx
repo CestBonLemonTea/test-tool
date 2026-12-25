@@ -37,7 +37,7 @@ import { matchOnlyFor, recentForApi, resultTone, runLine } from '../../shared/ru
  * 手填优先、留空取 url 的 origin。详情页只负责显示，不自己拼 origin ——
  * 两套实现必然分叉（合成物 / 配置 / 列表页都得用同一个）。
  */
-import { siteBaseUrlOf, siteBaseUrlSourceOf } from '../../shared/envResolve';
+import { siteBaseUrlOf, siteBaseUrlSourceOf, joinUrl } from '../../shared/envResolve';
 import { usePixelScroll, attachNearestScroller } from '../scrollSnap';
 import { RUN_KIND_OPTIONS } from '../../shared/collections';
 /*
@@ -65,6 +65,13 @@ import { setCodegenHandoff } from '../features/codegen/handoff';
 import AiExplainPanel from './ai/AiExplainPanel';
 // 断言建议（阶段 3）：贴着「响应示例」那一行挂，只在接口记录里出现
 import AiAssertionPanel from './ai/AiAssertionPanel';
+// 「发一次」（v1.16.0，批 A）：结果面板 + 请求构造助手。只有点头部的「发一次」才走 api.sendApi → 主进程 api:send
+import ApiSendPanel, {
+  buildApiSendPayload,
+  normalizeSendResult,
+  type ApiSendResultView,
+  type RunLedgerDraft
+} from './ApiSendPanel';
 import type { OnNavigate } from '../route';
 
 /**
@@ -159,6 +166,47 @@ export function elementsToText(raw: any): string {
       )
     )
     .join('\n');
+}
+
+/** 「步骤」字段的一行（缺陷台账等用）：Array<{ step, expect }> */
+export type StepRow = { step: string; expect: string };
+
+/**
+ * 「步骤」字段的容错解析（v1.16.0，给缺陷台账的只读展示用）。
+ *
+ * 值约定是 Array<{ step: string, expect: string }>；这里额外兼容 JSON 字符串（老数据/粘贴进来的）。
+ *   · 空行过滤：step 与 expect 都为空（或只有空白）的行直接丢掉，不占序号；
+ *   · 单元格无值 → 调用方显示「—」；
+ *   · 不是数组 / 解析不了 → 空数组（界面显示「—」，不抛错）。
+ * 只读：不改记录、不写回。
+ */
+export function normalizeSteps(raw: any): StepRow[] {
+  let arr: any = raw;
+  if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (!t) return [];
+    try {
+      arr = JSON.parse(t);
+    } catch (e) {
+      return [];
+    }
+  }
+  if (!Array.isArray(arr)) return [];
+  const out: StepRow[] = [];
+  for (const item of arr) {
+    let step = '';
+    let expect = '';
+    if (item && typeof item === 'object') {
+      step = item.step === undefined || item.step === null ? '' : String(item.step).trim();
+      expect = item.expect === undefined || item.expect === null ? '' : String(item.expect).trim();
+    } else if (typeof item === 'string') {
+      // 老数据 / 手填可能只有一串步骤文字：按「有步骤、无预期」展示（与编辑端 StepsTableEditor 的读法一致）
+      step = item.trim();
+    }
+    if (!step && !expect) continue;
+    out.push({ step, expect });
+  }
+  return out;
 }
 
 /** 定位方式 → 校验面板里显示的名字（css 在详情里没有标签，这里补全称） */
@@ -371,6 +419,11 @@ type Props = {
   onDeleted: () => void;
   onLogRun?: (record: any) => void;
   /**
+   * v1.16.0：详情里保存了这条记录之后的通知（目前是「发一次」的「回填为响应示例」）。
+   * CollectionPage 把它写回 detail 并刷新列表 —— 不通知的话窗口里还是旧示例，用户以为没保存。
+   */
+  onRecordUpdated?: (saved: any) => void;
+  /**
    * v0.63：抽屉头部 `extra` 里、编辑按钮**前面**的自定义动作。
    * 目前只有「流程模板」用（去生成代码并自动载入）；其余集合不传就不渲染。
    */
@@ -426,6 +479,7 @@ export default function RecordDetail({
   onEdit,
   onDeleted,
   onLogRun,
+  onRecordUpdated,
   extraActions,
   onOpenCase,
   onNavigate,
@@ -458,6 +512,30 @@ export default function RecordDetail({
   const [hoverLinkId, setHoverLinkId] = useState<any>(null);
   // 这个接口最近跑过的几次（接口测试 / 压测都算一个「执行」）
   const [runs, setRuns] = useState<any[]>([]);
+  /** 「记入执行账本」成功后自增：让「最近执行」立刻重读，新记的那笔马上出现 */
+  const [runTick, setRunTick] = useState(0);
+  /**
+   * 「发一次」（v1.16.0，批 A）：只活在本次详情打开期间。
+   *   · idle → 面板不渲染；sending → 面板显示加载行；settled → 显示状态行/响应/对比/按钮；
+   *   · 切换记录、关闭详情（recordId 变空）由下面的 effect 清空；不落任何磁盘日志、不自动重发。
+   */
+  const [sendPhase, setSendPhase] = useState<'idle' | 'sending' | 'settled'>('idle');
+  const [sendResult, setSendResult] = useState<ApiSendResultView | null>(null);
+  /** 按钮 loading（防连点） */
+  const [sendBusy, setSendBusy] = useState(false);
+  /**
+   * 解析好的发送目标：ready=false 时 reason 就是按钮置灰的原因（悬停 Tip 显示）。
+   * 只读解析（可能读一次绑定的站点记录），不发任何请求。
+   */
+  const [sendTarget, setSendTarget] = useState<{ ready: boolean; url: string; reason: string }>({
+    ready: false,
+    url: '',
+    reason: '正在解析请求地址…'
+  });
+  /** 连点闸门：busy 是异步 state，点两下会真发两次 —— 这个 ref 同步拦住 */
+  const sendGateRef = useRef(false);
+  /** 轮次号：切换记录 / 关闭详情 / 新的一次发送都会自增，过期回包直接丢掉 */
+  const sendRoundRef = useRef(0);
   const [opts, setOpts] = useState<OptionsMap>(getOptionsSync());
   /**
    * 详情页的单行实时校验：目标行 + 递增 nonce（每次点 ▶ 自增一次）。
@@ -586,6 +664,18 @@ export default function RecordDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordId]);
 
+  /**
+   * 换记录 / 关闭详情：上一轮的发送结果与在途回包一并作废（重开同一条也是全新开始）。
+   * recordId 变空（record 为 null → 详情关闭）同样触发这里 —— 关掉详情就清。
+   */
+  useEffect(() => {
+    sendRoundRef.current += 1;
+    sendGateRef.current = false;
+    setSendBusy(false);
+    setSendPhase('idle');
+    setSendResult(null);
+  }, [recordId]);
+
   /** 记录被清空（点空白处关抽屉 / 删除后 onDeleted）同样收尾 */
   useEffect(() => {
     if (record) return;
@@ -665,7 +755,8 @@ export default function RecordDetail({
     return () => {
       alive = false;
     };
-  }, [isApis, recordId]);
+    // runTick：在「发一次」里记入执行账本后自增，立刻重读最近执行
+  }, [isApis, recordId, runTick]);
 
   const removeLink = async (row: any) => {
     try {
@@ -701,6 +792,125 @@ export default function RecordDetail({
    * 它们依赖的 data 也跟着上移 —— 空记录时 data = {}，过滤出来是空数组，安全。
    */
   const data = (record && record.data) || {};
+
+  /** 「发一次」目标解析依赖的两个原始字段（基本类型，作 effect 依赖不会因对象换引用而空转） */
+  const sendUrlRaw = String(data.url || '').trim();
+  const sendSiteId = String(data.siteId || '').trim();
+
+  /**
+   * 解析「发一次」发往哪里（只读，不发请求）：
+   *   1. data.url 已是 http(s)://… → 直接用；
+   *   2. 否则用**绑定的站点环境**（data.siteId → api.record 取站点记录）的根地址
+   *      `data.baseUrl || data.url` 拼相对路径（joinUrl 处理首尾斜杠）；
+   *   3. 拼不出合法 http(s) 地址（没填 url / 没绑站点 / 站点没有根地址 / 不是 http）→
+   *      ready:false + 一句人话原因（按钮置灰，悬停显示这句）。
+   *
+   * 只认记录自己绑定的站点（siteId）：没绑就是没绑，不偷偷拿右上角「当前环境」顶上 ——
+   * 发错环境的代价比按钮灰着大得多。
+   */
+  useEffect(() => {
+    let alive = true;
+    const done = (next: { ready: boolean; url: string; reason: string }) => {
+      if (alive) setSendTarget(next);
+    };
+    if (!isApis || !recordId) {
+      done({ ready: false, url: '', reason: '只有接口记录才能发一次' });
+      return () => {
+        alive = false;
+      };
+    }
+    if (!sendUrlRaw) {
+      done({ ready: false, url: '', reason: '这条接口没有填 url，先点「编辑」补上再发' });
+      return () => {
+        alive = false;
+      };
+    }
+    // 已经是完整 http(s) 地址：直接用（和绑没绑站点无关）
+    if (/^https?:\/\//i.test(sendUrlRaw)) {
+      try {
+        const parsed = new URL(sendUrlRaw);
+        if (parsed.hostname) done({ ready: true, url: sendUrlRaw, reason: '' });
+        else done({ ready: false, url: '', reason: 'url 不是合法的 http(s) 地址（缺少主机名）：' + sendUrlRaw });
+      } catch (e) {
+        done({ ready: false, url: '', reason: 'url 不是合法的 http(s) 地址：' + sendUrlRaw });
+      }
+      return () => {
+        alive = false;
+      };
+    }
+    // 其它带协议头的地址（ftp:// / file:// / ws:// …）：不支持，也不拿站点去拼
+    if (/^[a-z][a-z0-9+.-]*:\/\//i.test(sendUrlRaw)) {
+      done({
+        ready: false,
+        url: '',
+        reason: '只支持 http/https 地址，当前 url 是 ' + sendUrlRaw.split('://')[0] + ':// 开头'
+      });
+      return () => {
+        alive = false;
+      };
+    }
+    // 相对路径：必须绑定了站点环境
+    if (!sendSiteId) {
+      done({
+        ready: false,
+        url: '',
+        reason: '这条接口没有绑定站点环境，拼不出完整地址 —— 先点「编辑」选绑定环境，或把 url 写成 http(s):// 开头的完整地址'
+      });
+      return () => {
+        alive = false;
+      };
+    }
+    done({ ready: false, url: '', reason: '正在读取绑定站点的根地址…' });
+    const readSite = (api as any).record;
+    if (typeof readSite !== 'function') {
+      done({ ready: false, url: '', reason: '当前环境读不到站点记录，拼不出完整地址' });
+      return () => {
+        alive = false;
+      };
+    }
+    Promise.resolve(readSite(sendSiteId))
+      .then((site: any) => {
+        if (!alive) return;
+        if (!site || !site.data) {
+          done({ ready: false, url: '', reason: '绑定的站点记录已经找不到了，拼不出完整地址 —— 重新选一个绑定环境' });
+          return;
+        }
+        // 根地址口径：站点记录里手填的 baseUrl 优先，其次站点自己的 url
+        const base = String(site.data.baseUrl || '').trim() || String(site.data.url || '').trim();
+        if (!base) {
+          done({
+            ready: false,
+            url: '',
+            reason: '绑定的站点「' + String(site.title || site.data.name || '') + '」没有填根地址（baseUrl / url 都为空）'
+          });
+          return;
+        }
+        if (!/^https?:\/\//i.test(base)) {
+          done({ ready: false, url: '', reason: '绑定的站点根地址不是 http(s) 地址：' + base });
+          return;
+        }
+        const full = joinUrl(base, sendUrlRaw);
+        let okUrl = '';
+        try {
+          const u = new URL(full);
+          if ((u.protocol === 'http:' || u.protocol === 'https:') && u.hostname) okUrl = full;
+        } catch (e) {
+          okUrl = '';
+        }
+        if (!okUrl) {
+          done({ ready: false, url: '', reason: '站点根地址 + 接口路径拼不出合法的 http(s) 地址：' + full });
+          return;
+        }
+        done({ ready: true, url: okUrl, reason: '' });
+      })
+      .catch((e: any) => {
+        done({ ready: false, url: '', reason: '读取绑定的站点失败：' + (e && e.message ? e.message : e) });
+      });
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isApis, recordId, sendUrlRaw, sendSiteId]);
 
 /**
    * 详情里真正要显示的那批字段（三过滤：hideInDetail / onlyFor / hideEmpty）。
@@ -769,6 +979,109 @@ export default function RecordDetail({
       toast('复制失败：' + (e && e.message ? e.message : e), 'error');
       return;
     }
+  };
+
+  /**
+   * 点「发一次」：手动、一次一条。不自动重发、不批量；只有这一处会调 api.sendApi。
+   * 发出去的是已经解析好的 { method, url, headers, body }（见 buildApiSendPayload）。
+   * 结果只放在内存 state 里；成功/失败都不写记录、不落任何磁盘日志。
+   */
+  const sendOnce = async () => {
+    if (sendGateRef.current) return;
+    if (!sendTarget.ready || !sendTarget.url) {
+      toast(sendTarget.reason || '拼不出可发送的地址', 'warning');
+      return;
+    }
+    sendGateRef.current = true;
+    sendRoundRef.current += 1;
+    const round = sendRoundRef.current;
+    setSendBusy(true);
+    setSendPhase('sending');
+    setSendResult(null);
+    const spec = buildApiSendPayload(data, sendTarget.url);
+    try {
+      const fn = (api as any).sendApi;
+      if (typeof fn !== 'function') throw new Error('当前环境没有 api.sendApi（主进程不支持发请求）');
+      const raw = await fn(spec);
+      if (round !== sendRoundRef.current) return; // 过期回包：已切记录 / 关详情 / 又发了新的一次
+      const view = normalizeSendResult(raw);
+      // 预览桩可能不回 method / url：用本次实际发出去的补上，请求行才完整
+      if (!view.method) view.method = spec.method;
+      if (!view.url) view.url = spec.url;
+      setSendResult(view);
+      setSendPhase('settled');
+    } catch (e: any) {
+      if (round !== sendRoundRef.current) return;
+      const view = normalizeSendResult({
+        ok: false,
+        code: 'NETWORK',
+        message: '发送失败：' + (e && e.message ? e.message : e)
+      });
+      view.method = spec.method;
+      view.url = spec.url;
+      setSendResult(view);
+      setSendPhase('settled');
+    } finally {
+      if (round === sendRoundRef.current) {
+        sendGateRef.current = false;
+        setSendBusy(false);
+      }
+    }
+  };
+
+  /**
+   * 回填为响应示例：只有面板里点了 Popconfirm 的「确认回填」才走到这里。
+   *   · data 用 record 当前最新数据整包展开（不丢字段），旧示例原文先存进 respExamplePrev；
+   *   · tags / favorite 一并带上 —— records:save 更新时缺省会按空数组 / false 处理，不带就把它们清掉了；
+   *   · 保存成功 → onRecordUpdated?.(saved)（父页写回 detail 并刷新列表）+ toast；失败 toast 错误。
+   */
+  const backfillResponseExample = async (pretty: string): Promise<boolean> => {
+    if (!record || !recordId || !isApis) return false;
+    const curData = record.data || {};
+    const prevRaw = curData.respExample === undefined || curData.respExample === null ? '' : String(curData.respExample);
+    if (prevRaw === pretty) {
+      toast('记录里的响应示例已经是这份内容了');
+      return false;
+    }
+    try {
+      const saved: any = await api.saveRecord({
+        collection: 'apis',
+        id: recordId,
+        data: { ...curData, respExample: pretty, respExamplePrev: prevRaw },
+        tags: Array.isArray(record.tags) ? record.tags : [],
+        favorite: !!record.favorite
+      });
+      if (!saved || !saved.id) throw new Error('保存没有返回记录');
+      onRecordUpdated?.(saved);
+      toast('已回填为响应示例（旧示例原文存进 respExamplePrev）');
+      return true;
+    } catch (e: any) {
+      toast('回填为响应示例失败：' + (e && e.message ? e.message : e), 'error');
+      return false;
+    }
+  };
+
+  /**
+   * 记入执行账本：只有面板里的小 Modal 点了「记入」才调（不自动记账）。
+   * 新增一条 runs 记录：kind 固定 api、apiRef 指向当前接口；结果/标题/场景由用户在 Modal 里确认或改。
+   */
+  const logRunFromSend = async (draft: RunLedgerDraft) => {
+    if (!recordId) throw new Error('当前没有接口记录可关联');
+    const runData: any = {
+      name: draft.name,
+      kind: 'api',
+      result: draft.result,
+      apiRef: recordId,
+      scene: draft.scene,
+      ranAt: Date.now()
+    };
+    if (draft.conditions) runData.conditions = draft.conditions;
+    if (draft.conclusion) runData.conclusion = draft.conclusion;
+    const saved: any = await api.saveRecord({ collection: 'runs', data: runData });
+    if (!saved || !saved.id) throw new Error('保存没有返回记录');
+    // 「最近执行」立刻重读：新记的这一笔马上出现在详情里
+    setRunTick((n) => n + 1);
+    return saved;
   };
 
   /**
@@ -885,6 +1198,55 @@ export default function RecordDetail({
     } finally {
       setDeleting(false);
     }
+  };
+
+  /**
+   * 「步骤」字段的只读小表（# | 步骤 | 预期结果）—— 给缺陷台账这类集合用（v1.16.0）。
+   * 只读展示：不改数据、不保存；空行已在 normalizeSteps 里过滤；单元格无值显示「—」。
+   * 用原生 table + .jmx-table 样式（和元素定位器那张表同一套），不引 antd Table。
+   */
+  const renderStepsTable = (rows: StepRow[]) => (
+    <table className="jmx-table elements-table steps-table" style={{ tableLayout: 'fixed' }}>
+      <thead>
+        <tr>
+          <th className="steps-col-no">#</th>
+          <th className="steps-col-step">步骤</th>
+          <th className="steps-col-expect">预期结果</th>
+        </tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={i}>
+            <td className="muted steps-no">{i + 1}</td>
+            <td style={{ wordBreak: 'break-word' }}>{r.step || <span className="muted">—</span>}</td>
+            <td style={{ wordBreak: 'break-word' }}>{r.expect || <span className="muted">—</span>}</td>
+          </tr>
+        ))}
+      </tbody>
+    </table>
+  );
+
+  /** 行内版本（字段值区域里用）：没有可展示的步骤就给一个「—」 */
+  const renderSteps = (raw: any) => {
+    const rows = normalizeSteps(raw);
+    if (!rows.length) return <span className="muted">—</span>;
+    return renderStepsTable(rows);
+  };
+
+  /** 整行版本：标签 + 步数 + 表格撑满整行（小表塞进 74px 标签右侧会挤成一条） */
+  const renderStepsField = (f: any, raw: any) => {
+    const rows = normalizeSteps(raw);
+    return (
+      <div className="field-row" key={f.key} style={{ display: 'block' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: rows.length ? 6 : 0 }}>
+          <span className="field-label" style={{ flex: 'none', paddingTop: 0 }}>
+            {f.label}
+            {rows.length ? `（${rows.length} 步）` : ''}
+          </span>
+        </div>
+        {rows.length ? renderStepsTable(rows) : <span className="muted">—</span>}
+      </div>
+    );
   };
 
   const renderValue = (f: any) => {
@@ -1100,6 +1462,9 @@ export default function RecordDetail({
         return <ScenePicker value={String(raw)} onChange={() => {}} readOnly />;
       case 'metrics':
         return <MetricsTable data={data} />;
+      // 步骤字段（缺陷台账）：只读小表；无值 / 全是空行 → 「—」
+      case 'steps':
+        return renderSteps(raw);
       case 'vars':
         return <VarsEditor value={String(raw)} onChange={() => {}} readOnly />;
       /*
@@ -1360,6 +1725,8 @@ export default function RecordDetail({
     const row =
       f.type === 'elements' ? (
         renderElements(f, data[f.key])
+      ) : f.type === 'steps' ? (
+        renderStepsField(f, data[f.key])
       ) : (
         <div className="field-row" key={f.key}>
           <div className="field-label">{f.label}</div>
@@ -1444,6 +1811,34 @@ export default function RecordDetail({
     <Space size={4}>
       {/* v0.63：集合页可以往抽屉头部塞自己的动作（例如流程模板的「去生成代码」） */}
       {extraActions || null}
+      {/*
+        v1.16.0「发一次」：只在接口记录（isApis）出现，放在「编辑」左边。
+        这是全应用唯一的手动发请求入口：只有点击才发、一次一条、不批量、不自动重发。
+        拼不出合法 http(s) 地址时置灰，悬停（Tooltip）说明原因；busy 时 loading 防连点（另有 sendGateRef 同步兜底）。
+      */}
+      {isApis ? (
+        <Tooltip
+          title={
+            sendTarget.ready
+              ? '发送一次：' + String(data.method || 'GET').trim().toUpperCase() + ' ' + sendTarget.url
+              : sendTarget.reason
+          }
+        >
+          {/* disabled 的 antd Button 不触发鼠标事件：外面包一层 span，悬停才能出 Tooltip */}
+          <span className="api-send-trigger-wrap">
+            <Button
+              size="small"
+              type="primary"
+              loading={sendBusy}
+              disabled={!sendTarget.ready}
+              onClick={sendOnce}
+              aria-label="发一次：向绑定的站点发送这条接口请求（手动，只发一条）"
+            >
+              发一次
+            </Button>
+          </span>
+        </Tooltip>
+      ) : null}
       <Button size="small" icon={<EditOutlined />} onClick={onEdit}>
         编辑
       </Button>
@@ -1589,6 +1984,24 @@ export default function RecordDetail({
           </Button>
         </Space.Compact>
       </div>
+
+      {/*
+        v1.16.0「发一次」结果面板：渲染在详情正文最上方（字段区 / 分区之前），三种壳共用 children 这一条路
+        （windowMode 只是外层换成 Modal 壳，面板位置不变）。只在接口记录、且点过「发一次」之后才出现；
+        切换记录 / 关闭详情时上面的 effect 会清空状态，面板随之卸载 —— 不另开窗口、不弹抽屉、不落盘。
+      */}
+      {isApis && sendPhase !== 'idle' ? (
+        <ApiSendPanel
+          pending={sendPhase === 'sending'}
+          result={sendResult || normalizeSendResult({ ok: false, code: 'NETWORK', message: '没有拿到发送结果' })}
+          recordId={String(recordId || '')}
+          recordTitle={String(record.title || '')}
+          oldExample={data.respExample === undefined || data.respExample === null ? '' : String(data.respExample)}
+          onBackfill={backfillResponseExample}
+          onCopy={(text) => copy(text, false, '已复制')}
+          onLogRun={logRunFromSend}
+        />
+      ) : null}
 
       {windowMode ? (
         /*

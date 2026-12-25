@@ -409,7 +409,11 @@ const { errorTextOf, normalizeDraft, normalizeFlowDraft, formatParamValue, build
   const actionsAt = page.indexOf('actions={');
   const statusAt = page.indexOf('status={', actionsAt);
   const actionsBlock = actionsAt >= 0 && statusAt > actionsAt ? page.slice(actionsAt, statusAt) : '';
-  const plusAt = actionsBlock.search(/type="primary" icon=\{<PlusOutlined \/>\} onClick=\{openCreate\}>\s*新增\s*<\/Button>/);
+  /*
+   * v1.16.0：缺陷台账走「快速新建」，按钮文案对 bugs 是「新建缺陷」，其它集合仍是「新增」；
+   * 绑定（onClick={openCreate} / PlusOutlined）没动，原本的「新增」形状继续认。
+   */
+  const plusAt = actionsBlock.search(/type="primary" icon=\{<PlusOutlined \/>\} onClick=\{openCreate\}>\s*(?:\{conf\.key === 'bugs' \? '新建缺陷' : '新增'\}|新增)\s*<\/Button>/);
   const moreAt = actionsBlock.indexOf('icon={<MoreOutlined />} aria-label="更多操作" title="更多操作"');
   const entryAt = actionsBlock.indexOf('AI 草拟流程', plusAt >= 0 ? plusAt : 0);
   check('原有「新增」按钮文案与绑定原样还在', plusAt >= 0);

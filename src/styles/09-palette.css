@@ -1,0 +1,316 @@
+/* 09-palette.css —— 本功能的局部样式（追加在 05-features 之后） */
+
+/* ============================================================================
+ * 全局快捷窗 Quick Palette（v1.16.0）
+ *
+ * 结构：.qp-overlay（全屏深色半透明蒙层）→ .qp-card（居中白色圆角卡片）
+ *         → .qp-search（输入行）/ .qp-results（分组结果）/ .qp-foot（键盘提示）
+ * 只由 src/components/QuickPalette.tsx 使用；颜色 / 字号 / 圆角 / 间距全走 01-tokens。
+ * 层级压过 antd Modal（1000）与 TipBar（1050），低于 index.html 的 #boot（9999）。
+ * ========================================================================== */
+
+.qp-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1100;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  box-sizing: border-box;
+  padding: 12vh var(--sp-6) var(--sp-6);
+  /* 蒙层必须是半透明深色：用户要能感到「后面还是原来那页」，但注意力在卡片上 */
+  background: rgba(15, 18, 30, 0.5);
+      animation: qp-fade-in 0.12s ease-out;
+}
+
+.qp-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 680px;
+  max-height: calc(100vh - 12vh - var(--sp-6));
+  overflow: hidden;
+  box-sizing: border-box;
+  background: var(--surface);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-card);
+  box-shadow:
+    0 24px 64px rgba(15, 18, 30, 0.3),
+    0 3px 10px rgba(15, 18, 30, 0.12);
+  animation: qp-pop-in 0.14s ease-out;
+}
+
+/* ---------- 输入行 ---------- */
+
+.qp-search {
+  display: flex;
+  align-items: center;
+  flex: none;
+  gap: var(--sp-3);
+  padding: var(--sp-4) var(--sp-5);
+  border-bottom: 1px solid var(--line);
+}
+
+.qp-search-icon {
+  flex: none;
+  width: var(--fs-icon-sm);
+  height: var(--fs-icon-sm);
+  color: var(--muted);
+}
+
+.qp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--text);
+  font-family: inherit;
+  font-size: var(--fs-lg);
+  line-height: 26px;
+  box-shadow: none;
+}
+
+.qp-input::placeholder {
+  color: var(--text-3);
+}
+
+.qp-loading {
+  flex: none;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+/* ---------- 结果区 ---------- */
+
+.qp-results {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--sp-2);
+}
+
+.qp-group + .qp-group {
+  margin-top: var(--sp-1);
+  padding-top: var(--sp-1);
+  border-top: 1px solid var(--line-soft);
+}
+
+.qp-group-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: var(--sp-2) var(--sp-3) var(--sp-1);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.qp-group-count {
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+  font-weight: 400;
+  line-height: 16px;
+  color: var(--text-3);
+  background: var(--fill);
+  border-radius: var(--radius-pill);
+}
+
+.qp-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3);
+  padding: 9px var(--sp-3);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+  transition: background 0.08s ease;
+}
+
+.qp-item.active {
+  background: var(--primary-soft);
+}
+
+.qp-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.qp-item-title {
+  overflow: hidden;
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.45;
+  color: var(--text);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qp-item.active .qp-item-title {
+  color: var(--primary-text);
+}
+
+.qp-item-desc {
+  margin-top: 1px;
+  overflow: hidden;
+  font-size: var(--fs-sm);
+  line-height: 1.45;
+  color: var(--muted);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.qp-item-badge {
+  flex: none;
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  color: var(--muted);
+  background: var(--fill);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+}
+
+.qp-item.active .qp-item-badge {
+  color: var(--primary-text);
+  background: var(--surface);
+  border-color: var(--primary-line);
+}
+
+.qp-more {
+  padding: 2px var(--sp-3) var(--sp-2);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ---------- 空态 / 轻提示 ---------- */
+
+.qp-empty {
+  padding: var(--sp-6) var(--sp-4);
+  text-align: center;
+}
+
+.qp-empty-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.qp-empty-desc {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--muted);
+}
+
+.qp-error {
+  margin: var(--sp-2) var(--sp-3) var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  color: var(--muted);
+  background: var(--fill);
+  border-radius: var(--radius-md);
+}
+
+.qp-skeleton-note {
+  padding: var(--sp-2) var(--sp-3);
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+}
+
+/* ---------- 底部键盘提示 ---------- */
+
+.qp-foot {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-5);
+  font-size: var(--fs-xs);
+  color: var(--muted);
+  background: var(--bg-subtle);
+  border-top: 1px solid var(--line-soft);
+}
+
+.qp-foot kbd,
+.qp-esc-hint {
+  display: inline-block;
+  box-sizing: border-box;
+  min-width: 16px;
+  margin-right: 3px;
+  padding: 1px 5px;
+  font-family: inherit;
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  text-align: center;
+  color: var(--text-body);
+  background: var(--surface);
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 2px;
+  border-radius: var(--radius-sm);
+}
+
+.qp-esc-hint {
+  flex: none;
+  margin-right: 0;
+  color: var(--muted);
+  background: var(--bg-subtle);
+  border-color: var(--line);
+  border-bottom-width: 1px;
+}
+
+.qp-foot-right {
+  margin-left: auto;
+  color: var(--text-3);
+}
+
+/* ---------- 动效（尊重系统「减少动态效果」） ---------- */
+
+@keyframes qp-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes qp-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .qp-overlay,
+  .qp-card {
+    animation: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .qp-overlay {
+    padding: 8vh var(--sp-3) var(--sp-4);
+  }
+
+  .qp-card {
+    max-height: calc(100vh - 8vh - var(--sp-4));
+  }
+
+  .qp-foot-right {
+    display: none;
+  }
+}

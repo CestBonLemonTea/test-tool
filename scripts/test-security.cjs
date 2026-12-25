@@ -517,8 +517,8 @@ check('守卫：rpc:invoke 在白名单里（否则锁定态连 app:init 都调�
 
     /* 4.3 真 main.js：逐个通道验证（这就是「列出所有通道」那一步） */
     const allChannels = Object.keys(handlers).filter((c) => c.indexOf('__') !== 0);
-/* 155 个业务能力 + rpc:invoke 自己（它也是一个方法，便于内省与回滚）；v1.15.4 新增 tags:usage / tags:purge */
-check('守卫：main.js 注册了全部方法（155 个能力 + rpc:invoke）', methodsOf().length === 156, methodsOf().length);
+/* 157 个业务能力 + rpc:invoke 自己（它也是一个方法，便于内省与回滚）；v1.15.4 新增 tags:usage / tags:purge；v1.16.0 新增 api:send / bugs:exportFile */
+check('守卫：main.js 注册了全部方法（157 个能力 + rpc:invoke）', methodsOf().length === 158, methodsOf().length);
 
     const pinRes = await call('pin:set', { oldPin: '', pin: '1234' });
     check('守卫：能设锁屏密码（pin:* 在锁定态也可用）', pinRes && pinRes.ok === true, pinRes);

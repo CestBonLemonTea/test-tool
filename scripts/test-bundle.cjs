@@ -284,7 +284,14 @@ const MB = 1024 * 1024;
  * v0.98.0：判据从「单个 app.js」改成「入口 + 全部 chunk 的总和」。
  * 预算值不动（2.15MB）—— 拆包不改变交付体积，只改变首屏要解析多少。
  */
-const APP_BUDGET_BYTES = Math.round(2.15 * MB);
+/*
+*   · 2.15 → 2.25 MB（v1.16.0）：一口气加了四个功能切片（窄门发一次 + 契约结构 diff + 记入执行账本、
+*     报告回归对比、缺陷台账（集合 + 步骤表 + 三种导出）、全局快捷窗）。实测 four 新模块都是
+*     业务代码（ApiSendPanel / schemaDiff / reportDiff / bugExport / QuickPalette 等）和 ReportPage /
+*     RecordDetail / CollectionPage 的正常增长，不是拖进了整块 antd 或塞了 base64；按第二条「一次性
+*     新增一批页面/完整功能切片」抬。2.25 MB 后余量约 60 KB（2.6%），仍拦得住翻倍级膨胀。
+*/
+const APP_BUDGET_BYTES = Math.round(2.25 * MB);
 
 /**
  * 预算判据：**真实断言和"方向自检"必须共用这一个函数**。

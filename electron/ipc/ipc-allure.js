@@ -6,6 +6,7 @@
  * 解析 allure-results → 失败聚类 + Flaky 追踪。
  */
 const allure = require('../allure');
+const { diffReports } = require('../../shared/reportDiff');
 const { acceptScanRoot } = require('../shared-helpers');
 
 /**
@@ -226,32 +227,67 @@ function register(deps) {
    * Flaky 追踪：解析多个 allure-results 目录，比对同一用例的通过/失败。
    *
    * payload: { dirs: string[] }
+   *
+   * 返回：{ ok, runs, flaky, errors, diff }
+   *   - flaky：老字段，形状/口径一点没动（trackFlaky(runs)）；
+   *   - diff：回归对比（v1.16.0），只有**至少 2 个目录解析成功**时才有值，否则为 null。
+   *     基准 = 较早早报，本次 = 较新报告：按每份报告里用例的最大 stop（执行结束时间）
+   *     排序取最早 vs 最新；时间全缺（都是 0）或打平时按 dirs 传入顺序兜底
+   *     （dirs[0] 当基准、最后一个当本次）。>2 份时同样取最早 vs 最新。
+   *     对比口径见 shared/reportDiff.js 文件头。
    */
   handle('allure:flaky', async (e, { dirs } = {}) => {
     assertUnlocked();
     const list = Array.isArray(dirs) ? dirs : [];
-    if (!list.length) return { ok: false, message: '缺少目录列表', flaky: [] };
+    if (!list.length) return { ok: false, message: '缺少目录列表', flaky: [], diff: null };
 
     // 逐个校验：只要有一个越界就整单拒绝（不静默跳过，否则用户以为少了几次跑批）
     // 这里和 allure:parse 同一条口径：历史报告目录也算可信（重开软件后要比对 flaky）
     for (const d of list) {
       const bad = assertReadablePath(String(d));
-      if (bad) return Object.assign({}, bad, { flaky: [] });
+      if (bad) return Object.assign({}, bad, { flaky: [], diff: null });
     }
 
     const runs = [];
+    /** 解析成功的那几份：dirs 顺序 + tests + 报告执行时间（max stop，缺省 0） */
+    const parsed = [];
     const errors = [];
     for (const d of list) {
       const res = allure.parseAllureDir(String(d));
-      if (res.ok) runs.push(res.tests);
-      else errors.push({ dir: d, message: res.message });
+      if (res.ok) {
+        runs.push(res.tests);
+        const at = (res.tests || []).reduce((m, t) => Math.max(m, Number(t.stop) || 0), 0);
+        parsed.push({ dir: String(d), tests: res.tests, at });
+      } else {
+        errors.push({ dir: d, message: res.message });
+      }
+    }
+
+    /*
+     * 回归对比：至少 2 份解析成功才比（1 份没有「基准」可言）。
+     * 排序：按执行时间升序（Array.prototype.sort 稳定，打平保持 dirs 传入顺序），
+     * 第一份当基准、最后一份当本次 —— 时间全缺时自然退化成 dirs[0] vs 最后一个。
+     */
+    let diff = null;
+    if (list.length >= 2 && parsed.length >= 2) {
+      const ordered = parsed.slice().sort((a, b) => a.at - b.at);
+      const base = ordered[0];
+      const cur = ordered[ordered.length - 1];
+      diff = diffReports(base.tests, cur.tests);
+      // 附带两份报告的身份：界面要显示「哪份是基准、哪份是本次」，
+      // 也让调用方不用猜 handler 是按时间还是按传入顺序定的基准。
+      diff.oldDir = base.dir;
+      diff.newDir = cur.dir;
+      diff.oldAt = base.at;
+      diff.newAt = cur.at;
     }
 
     return {
       ok: true,
       runs: runs.length,
       flaky: allure.trackFlaky(runs),
-      errors
+      errors,
+      diff
     };
   });
 

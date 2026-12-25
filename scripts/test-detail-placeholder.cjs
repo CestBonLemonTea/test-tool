@@ -478,6 +478,12 @@ const detail = loadTsxModule(DETAIL, {
    * 同上给最小桩；它自己的逻辑由 scripts/test-ai-assert-ui.cjs 单独验，不在这里验。
    */
   './ai/AiAssertionPanel': () => ({ __esModule: true, default: noopComp }),
+/*
+ * v1.16.0：详情顶部多了「发一次」的结果面板（ApiSendPanel）。
+ * 本套件验的是字段占位符；面板只在点击后用到那两个导出函数，渲染期不调用。
+ * 不登记的话 module load 阶段会按桩表缺失直接 SKIP —— 整套就悄悄没了。
+ */
+'./ApiSendPanel': () => ({ __esModule: true, default: noopComp, buildApiSendPayload: () => ({}), normalizeSendResult: (x) => x }),
   /*
    * RecordDetail 现在自带一层错误边界（一条脏数据不该顶掉整页）和 failed 空状态。
    * 桩：错误边界直接透传 children —— 本套件要断言的是「正常渲染出来的结构」，

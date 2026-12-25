@@ -7,6 +7,7 @@ import LockScreen, { type UnlockResult } from './components/LockScreen';
 import ErrorBoundary from './components/feedback/ErrorBoundary';
 import WeatherLayer from './components/WeatherLayer';
 import TipBarHost from './components/TipBar';
+import QuickPalette from './components/QuickPalette';
 import { setTipPrefs } from './tip';
 import CollectionPage from './components/CollectionPage';
 import StateEmpty from './components/states/StateEmpty';
@@ -691,6 +692,12 @@ const renderPage = (): React.ReactNode => {
         但它自己不吃布局（fixed 脱离文档流），所以放这儿不会挤动侧栏。
       */}
       <TipBarHost />
+      {/*
+        全局快捷窗（v1.16.0）：托盘「快速搜索」/ Ctrl+Alt+K → 主进程发 palette:open → 这里弹浮层。
+        只挂在这个 return 里：上面的 !boot / boot.error / locked 三个分支都不会渲染它，
+        所以锁屏页期间浮层根本不存在（主进程 locked 时也不会发事件，两边各一道保险）。
+      */}
+      <QuickPalette onNavigate={setRoute} onLock={doLock} />
       <Sidebar
         route={route}
         onNavigate={setRoute}
