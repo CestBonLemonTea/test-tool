@@ -4,6 +4,17 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.19.0（数据脱敏改为分层脱敏：标识保留头尾/域名，凭证仍整段 ***）**：
+
+- 反馈：全打 `***` 太简单粗暴，希望「保留头尾去掉中间」保留一点辨识度（例：手机号 13800138000→138****8000、邮箱 asd@fgh.com→***@fgh.com）。
+- 分层口径（只作用于工具箱 `shared/redactTool.js`；**共享引擎 `shared/redact.js` 一字未改**，AI 外发 / 记录导出 / 运行输出 / MCP 仍是整段 `***`）：
+  - 标识类部分打码：手机号 11 位保留前 3 后 4（`138****8000`）；邮箱本地部分整体 `***`、保留 `@域名`（`***@fgh.com`）；身份证 18 位保留前 6 后 4（`110101********1234`，末位 X 保留）；账号原始值 len≥6 头 2 尾 2（`zhangsan`→`zh***an`）、len 3–5 头 1 尾 1（`qa_li`→`q***i`、`admin`→`a***n`）、len≤2 整体 `***`。
+  - 凭证类仍整段 `***`、不保留任何头尾：按字段名打掉的 password/token/Cookie/Authorization/sessionId/apiKey/…、文本 name=value 凭证、Bearer/JWT、AWS/GitHub/Slack/sk- 令牌、PEM 私钥、带前缀 hex、URL 的 userinfo 与敏感 query 值；URL 主机仍 host-N。
+  - 账号位置的值如果是邮箱/手机号/身份证形状 → 交给内容规则按标识形状打（`username: "asd@fgh.com"`→`***@fgh.com`），不再按账号形状二次打码，也不再记 account 命中。
+- `shared/redactTool.js`：新增 `IDCARD_RE / PHONE_RE / EMAIL_RE`（与共享引擎同口径）、`partialPhone / partialEmail / partialIdCard / partialAccount / looksLikeIdentifier / maskTextPartial`；`maskTextPartial` 先做三类标识部分打码，再把其余交给 `redact.maskText`（凭证整段 ***、URL 主机 host-N、敏感 query、PEM…）；`maskStringLeaves` / `redactPlainText` 改走它；`maskAccountsInTree` 改为写入部分形状并跳过标识型账号；幂等判定从「纯星号」改成「含 * 即视为已打码」；`ACCOUNT_TEXT_RE` 裸值终止符补上中文标点（`，；。、！？）】」』`），`账号：admin，密码已重置` 现在输出 `账号：a***n，密码已重置`（不再吞后文）；`maskAccountPairsInText` 值与账号形状都走 `partialAccount`，值里含 `*` 跳过（避免把 `***@fgh.com` / `138****8000` 二次打码。导出新增 `partialAccount`、`maskTextPartial`。
+- `src/pages/Toolbox.tsx`：数据脱敏卡片底部说明改为「手机号 / 邮箱 / 身份证 / 账号保留一点头尾或域名，方便辨认；密码、令牌、Cookie 这类凭证仍然整段抹成 ***。按规则自动打码，不是万能的…」；工具箱「说明」卡片补一条脱敏形状示例。逻辑/版式未动。
+- 测试：`scripts/test-redact-tool.cjs` 38 → **50 项**（+12：标识形状逐项、自由文本里的标识、账号位置是标识不二次打、凭证整段 *** 且不残留头尾、共享引擎 `maskText/maskByName` 仍整段 *** 的回归锁、数字 uid / 中文 / 各长度账号、`partialAccount` / `maskTextPartial` 直接测、文本中文标点与逗号参数、幂等含关账号稿、界面文案）。
+- 验证：unit **149 套件 / 13043 项**（13031 通过 + 12 显式跳过，114.8s）；`npm run check` 0 错 0 警（175 脚本）；`test-gui-smoke.cjs` 50/50、0 console/page error。浏览器预览实点（1280 宽）：样例 JSON → `username: "q***i"`、`account: "a***n"`、`password/token/Authorization/Cookie: "***"`、`phone: "138****8000"`、`email: "***@fgh.com"`、`idCard: "110101********1234"`、`callback: "https://host-1:8443/v2/pay?token=***&page=2"`、`note` 订单号/姓名原样；状态「已脱敏 11 处（密钥 5、身份证 1、手机号 1、邮箱 1、主机名 1、账号 2）」+ JSON 徽标；左右文本框仍对齐（x=263/761、y=229、w=482、h=196；操作条 y=435 h=24）。
 **v1.18.1（只改外观：工具箱「数据脱敏」卡片版式返工）**：
 
 - 反馈：v1.17.0 的数据脱敏卡片左右不对称、七歪八扭。根因：右列顶上有一行摘要（min-height 24 + margin-bottom 6）把右列文本框和按钮整体顶低约 30px；两个 textarea 都用 autoSize，内容一长一短时高度不一致；底部左列三个控件、右列一个按钮，视觉重心歪。
