@@ -291,7 +291,14 @@ const MB = 1024 * 1024;
 *     RecordDetail / CollectionPage 的正常增长，不是拖进了整块 antd 或塞了 base64；按第二条「一次性
 *     新增一批页面/完整功能切片」抬。2.25 MB 后余量约 60 KB（2.6%），仍拦得住翻倍级膨胀。
 */
-const APP_BUDGET_BYTES = Math.round(2.25 * MB);
+/*
+*   · 2.25 → 2.45 MB（v1.18.0）：第三梯队四个小工具一次进来（反向引用面板 BackRefsPanel / 环境对比体检
+*     EnvCompareButton / 测试数据池 DataPoolCard + DataTool 保存载入 / 数据体检 DataHealthCard），外加
+*     v1.17.0 的数据脱敏卡片（Toolbox）—— 都是业务组件与纯函数模块（shared/backRefs、envCheck、dataPool、
+*     dataHealth），不是把整块 antd 或 base64 塞进 src/。实测入口 + 全部 chunk 合计 2.27 MB（超 2.25 约 1.1%），
+*     按第二条「一次性新增一批页面/完整功能切片」抬到 2.45 MB；余量约 180 KB（7%），仍拦得住翻倍级膨胀。
+*/
+const APP_BUDGET_BYTES = Math.round(2.45 * MB);
 
 /**
  * 预算判据：**真实断言和"方向自检"必须共用这一个函数**。

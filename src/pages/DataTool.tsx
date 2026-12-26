@@ -5,12 +5,15 @@ import {
   ThunderboltOutlined,
   DownloadOutlined,
   PlusOutlined,
-  DeleteOutlined
+  DeleteOutlined,
+  DatabaseOutlined
 } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
 import StateEmpty from '../components/states/StateEmpty';
 import { useHotkeys } from '../hooks/useHotkeys';
+// 数据池（v1.18.0）：列表卡片 + 「保存为数据池」弹窗；编码 / 解码 / CSV 纯函数在 shared/dataPool.js
+import DataPoolCard, { DataPoolSaveModal } from '../components/DataPoolCard';
 
 // 生成逻辑抽到 shared/faker.js，前后端共用（大数量在 Node 侧生成写文件）
 // 字段名序号器也放那边：纯函数，Node 测试能直接跑（.tsx 跑不了）
@@ -121,12 +124,42 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
   const [multiSnap, setMultiSnap] = useState<{ names: string[]; sig: string } | null>(null);
 
   /**
+   * 当前这批多字段结果是不是「大数量预览」。
+   *
+   * 数量 > LARGE_THRESHOLD 时页面只留前 PREVIEW_ROWS 行做预览，完整数据在导出文件里。
+   * 预览不是完整数据集 —— 存进数据池会让人以为存全了，其实只存了前 200 行。所以单独记一笔，
+   * 「保存为数据池」据此禁用并说明原因（见 canSavePool / poolSaveHint）。
+   */
+  const [multiPartial, setMultiPartial] = useState(false);
+  /** 当前多字段结果是不是刚从数据池载入的（只用于在字段表下面提示「字段类型没存」） */
+  const [loadedFromPool, setLoadedFromPool] = useState(false);
+  /** 「保存为数据池」弹窗开关 */
+  const [poolSaveOpen, setPoolSaveOpen] = useState(false);
+  /** 数据池保存成功后 +1 → 下面的数据池卡片重新拉列表 */
+  const [poolRefresh, setPoolRefresh] = useState(0);
+  /** 多字段结果面板：数据池载入后滚回来看结果 */
+  const resultRef = useRef<HTMLDivElement | null>(null);
+
+  /**
    * 写入多字段生成结果：行和字段快照必须一起写。
    * 少写一个，导出就只能拿当前字段名现算表头 —— 那正是列错位的来源。
+   *
+   * opts.partial：这批只是大数量预览（不是完整数据，不能存数据池）。
+   * opts.sig：快照指纹显式传入 —— 数据池载入时行是按「新的字段表」摆的，
+   *   而 setFields 还没生效，fields 闭包还是旧表；不显式传就会拿旧指纹配新行，
+   *   下面盯 fields 的 effect 会当成「字段改过」把刚载入的行清掉。
    */
-  const putMultiRows = (nextRows: string[][], used: { name: string }[]) => {
-    setMultiSnap({ names: used.map((f) => f.name.trim()), sig: fieldsSignature(fields) });
+  const putMultiRows = (
+    nextRows: string[][],
+    used: { name: string }[],
+    opts?: { partial?: boolean; sig?: string }
+  ) => {
+    setMultiSnap({
+      names: used.map((f) => f.name.trim()),
+      sig: opts && opts.sig ? opts.sig : fieldsSignature(fields)
+    });
     setMultiRows(nextRows);
+    setMultiPartial(!!(opts && opts.partial));
   };
 
   /**
@@ -145,6 +178,8 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
     if (multiSnap.sig === fieldsSignature(fields)) return;
     setMultiSnap(null);
     setMultiRows([]);
+    setMultiPartial(false);
+    setLoadedFromPool(false);
     toast('字段已改，请重新生成', 'warning');
   }, [fields, multiSnap]);
 
@@ -232,6 +267,8 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
       setMultiRows([]);
       // 行没了，快照也必须一起失效，否则后面会拿旧快照去配一份空表
       setMultiSnap(null);
+      setMultiPartial(false);
+      setLoadedFromPool(false);
       toast(`已生成 ${res.count.toLocaleString()} 条 → ${res.file}`);
     } catch (e: any) {
       toast('生成失败：' + (e && e.message ? e.message : e), 'error');
@@ -291,11 +328,13 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
           const t = TYPES.find((x) => x.value === f.type) || TYPES[0];
           return { fixed: f.fixed, fn: t.value === 'date' ? () => genDate(dateFrom, dateTo) : t.fn };
         });
+        // 只留前 PREVIEW_ROWS 行：标成 partial，数据池不允许把截断的预览当完整数据集存
         putMultiRows(
           Array.from({ length: previewCount }, (_, i) =>
             resolved.map((r) => (r.fixed ? r.fixed : r.fn(i)))
           ),
-          valid
+          valid,
+          { partial: true }
         );
       }
 
@@ -328,6 +367,7 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
         fn: t.value === 'date' ? () => genDate(dateFrom, dateTo) : t.fn
       };
     });
+    setLoadedFromPool(false);
     putMultiRows(
       Array.from({ length: n }, (_, i) => resolved.map((r) => (r.fixed ? r.fixed : r.fn(i)))),
       valid
@@ -498,6 +538,58 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
 
   const hasData = mode === 'multi' ? multiRows.length > 0 : rows.length > 0;
 
+  /**
+   * 从数据池载入一条数据集 → 灌回「多字段组合」。
+   *
+   * 1) fields 按列名重建：数据池只存列名和值，没存字段类型；这里统一给占位类型 name，
+   *    并把 nameAuto 置 false（列名是用户存好的，切类型时不能被自动改名冲掉）。
+   *    类型只影响「重新生成」，不影响复制 / 导出 / 预览。
+   * 2) 快照指纹必须用**新字段表**算好再传（putMultiRows 的 opts.sig）：
+   *    setFields 此刻还没生效，若让 putMultiRows 拿旧 fields 现算，下面盯 fields 的 effect
+   *    会认为「字段被改过」，刚载入的行立刻被清空 + 弹「请重新生成」。
+   * 3) lastExport 清掉：那是上一次大数量导出的结果，跟这份数据集无关；
+   *    大数量预览标记 partial 也由 putMultiRows 重置为 false（这是完整数据）。
+   */
+  const loadDataset = (ds: { name: string; columns: string[]; rows: string[][] }) => {
+    const nextFields: Field[] = ds.columns.map((col) =>
+      makeField({ name: col, type: 'name', fixed: '', nameAuto: false })
+    );
+    setFields(nextFields);
+    setMode('multi');
+    setLastExport(null);
+    setLoadedFromPool(true);
+    putMultiRows(
+      ds.rows.map((r) => r.slice()),
+      ds.columns.map((col) => ({ name: col })),
+      { sig: fieldsSignature(nextFields) }
+    );
+    toast(`已载入「${ds.name}」到多字段组合（${ds.columns.length} 列 × ${ds.rows.length} 行）`);
+    // 结果面板在数据池卡片上方：载入后滚回去让人看见数据
+    window.setTimeout(() => {
+      const el = resultRef.current;
+      if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, 60);
+  };
+
+  /**
+   * 能不能存数据池：必须多字段模式 + 有一份**完整**结果。
+   *   · 空表不行；
+   *   · multiSnap 为空 = 行和字段表对不上（理论上会被 effect 清掉，这里再兜一层）；
+   *   · multiPartial = 大数量只留的预览（截断的）—— 绝不能当完整数据集存；
+   *   · busyFile = 还在生成 / 写文件，别让人存到一半。
+   */
+  const canSavePool =
+    mode === 'multi' && multiRows.length > 0 && !!multiSnap && !multiPartial && !busyFile;
+
+  /** 「保存为数据池」按钮禁用时给出具体原因（Tooltip 文案，也是 title） */
+  const poolSaveHint = canSavePool
+    ? `把当前 ${multiRows.length} 行 × ${activeFieldNames.length} 列存成数据集：之后可载入复用、复制 CSV，跟着备份走`
+    : multiPartial
+      ? `当前只是大数量预览（只留前 ${PREVIEW_ROWS} 行，完整数据在导出文件里），不能当完整数据集保存；想存请把数量调到 ${LARGE_THRESHOLD} 条以内重新生成`
+      : busyFile
+        ? '正在生成文件，稍等一下再存'
+        : '先在「多字段组合」里生成一批数据（数量不超过 ' + LARGE_THRESHOLD + ' 条），再保存为数据池';
+
   /* ---------- 快捷键 ---------- */
   /**
    * Ctrl+Enter 生成（和代码调试页一致）。挂在 window 上，
@@ -607,6 +699,23 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
           <Button icon={<DownloadOutlined />} onClick={() => doExport('json')} disabled={!hasData}>
             导出 JSON
           </Button>
+          {/*
+            保存为数据池：只在多字段模式出现（单类型是一列值，没有列名可存）。
+            禁用时包一层 span —— 禁用的 Button 不触发鼠标事件，Tooltip 挂不住，原因就说不出来了。
+          */}
+          {mode === 'multi' ? (
+            <Tooltip title={poolSaveHint}>
+              <span className="datapool-save-wrap">
+                <Button
+                  icon={<DatabaseOutlined />}
+                  onClick={() => setPoolSaveOpen(true)}
+                  disabled={!canSavePool}
+                >
+                  保存为数据池
+                </Button>
+              </span>
+            </Tooltip>
+          ) : null}
         </Space>
 
         {/* 多字段模式的字段表 */}
@@ -681,6 +790,11 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
             <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
               一行 = 一条完整记录（比如「姓名 + 手机号 + 邮箱 + 身份证」），导出的 CSV 可直接喂给 pytest / JMeter 的 CSV Data Set。
             </div>
+            {loadedFromPool ? (
+              <div className="datapool-loaded-tip" role="note">
+                这批数据来自数据池：列名和值原样恢复；字段类型没有存，先按占位「姓名」给 —— 复制 / 导出不受影响，要重新生成前按需改类型。
+              </div>
+            ) : null}
           </>
         ) : null}
       </div>
@@ -739,7 +853,7 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
         />
       ) : null}
 
-      <div className="panel">
+      <div className="panel" ref={resultRef}>
         <div className="panel-head">
           <span className="muted" style={{ fontSize: 12 }}>
             {mode === 'multi'
@@ -848,6 +962,24 @@ export default function DataTool({ onNavigate }: { onNavigate?: OnNavigate }) {
         <Tag style={{ fontSize: 11 }}>银行卡通过 Luhn 校验</Tag>
         <Tag style={{ fontSize: 11 }}>仅供测试环境使用</Tag>
       </div>
+
+      {/* 数据池：存好的数据集（载入 / 复制 CSV / 删除进回收站）；保存入口在上面工具条的「保存为数据池」 */}
+      <DataPoolCard refreshKey={poolRefresh} onLoad={loadDataset} />
+
+      {/*
+        保存弹窗：只在多字段模式、且当前结果完整可存时才可能被打开（按钮禁用兜住）；
+        保存成功 → 关窗 + poolRefresh+1 让数据池卡片重拉列表。
+      */}
+      <DataPoolSaveModal
+        open={poolSaveOpen}
+        columns={activeFieldNames}
+        rows={multiRows}
+        onCancel={() => setPoolSaveOpen(false)}
+        onSaved={() => {
+          setPoolSaveOpen(false);
+          setPoolRefresh((n) => n + 1);
+        }}
+      />
     </div>
   );
 }

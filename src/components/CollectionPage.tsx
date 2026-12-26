@@ -63,6 +63,9 @@ import StateEmpty from './states/StateEmpty';
 import StateError from './states/StateError';
 import LoadingRows, { SKELETON_DELAY_MS } from './states/LoadingRows';
 import RunReportSummary from './RunReportSummary';
+// v1.18.0：详情字段区下面的「被谁引用」（接口 / 页面 / 站点 / 执行的其它引用关系）
+import BackRefsPanel from './BackRefsPanel';
+import EnvCompareButton from './EnvCompareButton';
 import { aggregateRuns } from '../../shared/runSummary';
 import { buildHayIndex, matchHay, normalizeKeyword, readHay, recordHay } from '../utils/searchIndex';
 import { DIALOG_W } from '../dialogWidth';
@@ -2550,15 +2553,24 @@ export default function CollectionPage({
      * 两条路径（split 的窗口、其它集合的抽屉）共用同一份插槽。
      * compact 只在「窄栏」时传 —— 窗口是宽版，报告摘要按完整表渲染，不传 compact。
      */
-    extraBody:
-      conf.reportSummary && detail ? (
-        <RunReportSummary
-          record={detail}
-          conf={conf}
-          onArchive={() => setReportOpen(true)}
-          onGoReport={onNavigate ? () => onNavigate({ type: 'tool', key: 'report' }) : undefined}
-        />
-      ) : null,
+    /*
+     * v1.18.0：extraBody 里除了原有的报告摘要，还挂上「被谁引用」面板。
+     * 面板自己判断集合支不支持（不支持的直接 return null，不请求），这里不做 if；
+     * 报告摘要的条件原样保留 —— 没有 detail 时整个插槽仍是 null。
+     */
+    extraBody: detail ? (
+      <>
+        {conf.reportSummary ? (
+          <RunReportSummary
+            record={detail}
+            conf={conf}
+            onArchive={() => setReportOpen(true)}
+            onGoReport={onNavigate ? () => onNavigate({ type: 'tool', key: 'report' }) : undefined}
+          />
+        ) : null}
+        <BackRefsPanel record={detail} onNavigate={onNavigate} onOpenCase={onOpenCase} />
+      </>
+    ) : null,
     extraActions:
       capabilitiesOf(conf).flowDetail && detail ? (
         <Space size={4} align="center">
@@ -2669,6 +2681,8 @@ export default function CollectionPage({
               导出清单
             </Button>
           ) : null}
+          {/* v1.18.0：网站管理专属的「环境对比 / 体检」入口（按钮自包含弹窗；对比只看字段差异，连通检测只在手动点击时发一次 GET） */}
+          {conf.key === 'sites' ? <EnvCompareButton /> : null}
           <Dropdown
             trigger={['click']}
             placement="bottomRight"

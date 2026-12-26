@@ -3266,6 +3266,11 @@ const links = {
     return out;
   },
 
+
+  /** 全部关联行（数据体检扫孤儿线用；原样返回，不 join 过滤） */
+  all() {
+    return all('SELECT * FROM case_api_links ORDER BY id').map(linkHydrate);
+  },
   /**
    * 整组替换（弹窗点保存）。
    * 传空数组 = 全部取消关联，不报错 —— 没关联是合法状态。

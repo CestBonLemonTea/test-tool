@@ -58,7 +58,7 @@ const ELECTRON_DIR = path.join(__dirname, '..', 'electron');
 // +1 接口记录「发一次」（v1.16.0，批 A）：api:send
 // +1 缺陷清单保存（v1.16.0，批 C）：bugs:exportFile
 // （v1.16.0 合并时实测：155 + 2 = 157；批 C 只加了 bugs:exportFile 这一个通道）
-const EXPECTED_CHANNELS = 157;
+const EXPECTED_CHANNELS = 158;
 
 /**
  * 递归列出 electron/ 下所有 .js。
@@ -123,7 +123,7 @@ for (const file of listJs(ELECTRON_DIR)) {
 }
 
 check('没有重复的 IPC 通道', dups.length === 0, dups);
-check('方法总数 = ' + EXPECTED_CHANNELS + '（v1.16.0 新增 api:send / bugs:exportFile 后应为 157）', seen.size === EXPECTED_CHANNELS, seen.size);
+check('方法总数 = ' + EXPECTED_CHANNELS + '（v1.16.0 后 157；v1.18.0 加 links:all 后应为 158）', seen.size === EXPECTED_CHANNELS, seen.size);
 
 /* 反向验证：故意造一个重复能被抓出来 */
 {

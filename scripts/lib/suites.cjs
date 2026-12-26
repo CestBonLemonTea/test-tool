@@ -234,7 +234,12 @@ const unit = [
 // v1.16.1：缺陷详情/编辑专属弹窗对齐原型 + 侧边栏分组跟随路由（快捷窗跳转同步高亮）
 'test-v1161-fixes.cjs',
 // v1.17.0：工具箱「数据脱敏」卡片（JSON-aware 脱敏 · 账号类默认打码可关 · 纯本地）
-'test-redact-tool.cjs'
+'test-redact-tool.cjs',
+// v1.18.0：第三梯队小工具（反向引用 / 环境对比体检 / 数据池 / 数据体检）
+'test-backrefs.cjs',
+'test-env-check.cjs',
+'test-data-pool.cjs',
+'test-data-health.cjs'
 ];
 
 /**

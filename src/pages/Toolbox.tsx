@@ -7,6 +7,8 @@ import { toast } from '../msg';
 import { TIME_UNITS, fmtDuration } from '../utils';
 import RegexTool from './RegexTool';
 import { redactPasted } from '../../shared/redactTool';
+import DataHealthCard from '../components/DataHealthCard';
+import type { OnNavigate } from '../route';
 
 const enc = (s: string) => {
   const bytes = new TextEncoder().encode(s);
@@ -23,7 +25,7 @@ const dec = (s: string) => {
   return new TextDecoder().decode(bytes);
 };
 
-export default function Toolbox() {
+export default function Toolbox({ onNavigate }: { onNavigate?: OnNavigate }) {
   const [b64In, setB64In] = useState('');
   const [b64Out, setB64Out] = useState('');
   const [urlIn, setUrlIn] = useState('');
@@ -549,6 +551,17 @@ const runHash = async () => {
         <div className="redact-note muted">
           按规则自动打码，不是万能的：姓名、地址、订单号这类不在规则里的不会动 —— 转发前请自己再扫一眼。结果只在本页内存里，刷新或离开就没了。
         </div>
+      </div>
+
+      {/* 数据体检（v1.18.0）：整行宽卡片，点「开始体检」才读本地记录；只读扫描，不改数据、不自动跑 */}
+      <div className="tool-card wide">
+        <div className="tool-card-title">
+          数据体检
+          <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
+            查重复接口 / 孤儿引用 / 空关键字段 / 陈年执行记录，只读不改数据
+          </span>
+        </div>
+        <DataHealthCard onNavigate={onNavigate} />
       </div>
 
       {/* 正则工具整行宽：左右两栏（左输入+检查+测试，右解释树+捕获组），

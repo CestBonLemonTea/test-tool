@@ -796,6 +796,69 @@ const COLLECTIONS = [
       { key: 'steps', label: '复现步骤与预期', type: 'steps' },
       { key: 'note', label: '备注', type: 'textarea', placeholder: '其它想记的…' }
     ]
+  },
+  /**
+   * 数据池（v1.18.0）：存好的测试数据集 —— 「测试数据」页多字段组合生成的结果，
+   * 以前关掉页面就没了；现在能起名存下来，回头载入回多字段模式、复制 CSV，进备份。
+   *
+   * 存法：columns / rows 是 JSON **字符串**（列名数组 / 二维字符串数组），
+   * 和 accounts / elements / steps 同一套路；真正读写它们的是 shared/dataPool.js
+   * （编码 / 解码 / CSV 纯函数）和 DataTool 页的数据池卡片。
+   *
+   * 通用表单里只留「名称 / 关联用例 / 关联执行 / 备注」：
+   *   · columns / rows 是页面自动写的快照，手改 JSON 只会把数据改坏 → formHidden；
+   *   · 详情里也不逐行铺 JSON（通用详情不会画表格，铺出来是一坨字符串）→ hideInDetail；
+   *     要看内容回「测试数据」页的「数据池」卡片，载入 / 复制 CSV。
+   *   · 两个隐藏字段都写明 formHiddenReason：test-module-field 的「详情/表单一致性」要求。
+   *
+   * 注意：这两个字段的 type 是 textarea → 落库时算「大文本」，受主进程写库闸管
+   * （单字段 256 KB / 单条 1 MB）。shared/dataPool.js 的 LIMITS 和那道闸对齐，
+   * 保存前就先拦下来并说清楚原因。
+   */
+  {
+    key: 'datasets',
+    name: '数据池',
+    group: '资产',
+    // 图标沿用 src/icons.tsx 已有的映射（LayoutOutlined = 表格状，一组列 + 行），不新增图标资源
+    icon: 'LayoutOutlined',
+    desc: '存好的测试数据集：复用 / 导 CSV',
+    titleField: 'name',
+    titlePlaceholder: '如：回归用-老用户账号',
+    listFields: [],
+    noFavorite: true,
+    capabilities: {
+      open: null,
+      copyKinds: ['text'],
+      sync: null,
+      showRunLog: false,
+      favorite: false,
+      headerActions: ['importData', 'importTemplate', 'exportData', 'refresh'],
+      titleWidthPct: 50
+    },
+    fields: [
+      { key: 'name', label: '数据集名称', type: 'text', required: true, placeholder: '如：回归用-老用户账号' },
+      {
+        key: 'columns',
+        label: '列定义',
+        type: 'textarea',
+        hideInForm: true,
+        formHidden: true,
+        hideInDetail: true,
+        formHiddenReason: '由「测试数据」页保存数据池时自动写入（JSON 字符串数组），表单里不给改'
+      },
+      {
+        key: 'rows',
+        label: '行数据',
+        type: 'textarea',
+        hideInForm: true,
+        formHidden: true,
+        hideInDetail: true,
+        formHiddenReason: '由「测试数据」页保存数据池时自动写入（JSON 二维数组），表单里不给改'
+      },
+      { key: 'caseRef', label: '关联用例', type: 'text', placeholder: 'TC 编号或用例名，如 TC-ORDER-012，可留空' },
+      { key: 'runRef', label: '关联执行', type: 'link', linkTo: 'runs', placeholder: '从「测试执行」里选，可留空' },
+      { key: 'note', label: '备注', type: 'textarea', placeholder: '这批数据给谁用、什么场景、有什么坑…（选填）' }
+    ]
   }
 ];
 

@@ -2753,6 +2753,7 @@ allureFlaky: async () => ({ ok: true, runs: 2, flaky: [{ fullName: 't1', name: '
       for (const r of linkRows) if (!isTrashed(r.api_id)) out[r.api_id] = (out[r.api_id] || 0) + 1;
       return out;
     },
+    linksAll: async () => clone(linkRows),
     linkSave: async (apiId: string, targets: any[]) => {
       const before = linkRows.filter((r) => r.api_id === apiId).length;
       linkRows = linkRows.filter((r) => r.api_id !== apiId);

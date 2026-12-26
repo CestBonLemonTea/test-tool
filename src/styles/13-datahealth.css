@@ -1,0 +1,339 @@
+/* ---------- 数据体检（v1.18.0） ----------
+ * 工具箱里那张整行宽卡片的内部样式（组件：DataHealthCard）。
+ * 所有类名以 .datahealth- 开头；颜色一律走 tokens，不写硬编码色值，也不覆盖组件库内部类名。
+ * 配色口径：warn 用 warning 系（--warning / --warning-soft / --warning-line），
+ *           info 用中性 muted，干净态用 success 系。
+ */
+.datahealth-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3, 12px);
+  min-width: 0;
+}
+
+/* 顶部操作条：主按钮 + 只读说明 + 加载提示，窄了自动换行 */
+.datahealth-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.datahealth-note {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+}
+.datahealth-loading {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+}
+.datahealth-idle {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.75;
+}
+
+/* 整次没跑成：错误提示（danger 系） */
+.datahealth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2, 8px);
+  padding: 10px 12px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+}
+.datahealth-error-icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--danger);
+  font-size: var(--fs-md, 15px);
+}
+.datahealth-error-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.datahealth-error-title {
+  font-weight: 600;
+}
+.datahealth-error-detail {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.datahealth-error-hint {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* 报告容器：重新体检时旧结果还在，稍微压一点透明度表示正在更新 */
+.datahealth-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3, 12px);
+  min-width: 0;
+}
+.datahealth-report[aria-busy='true'] {
+  opacity: 0.72;
+  transition: opacity 0.16s ease;
+}
+
+/* 提示条：截断 / 关联表没读到 / 某些集合没读到（warn 系） */
+.datahealth-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2, 8px);
+  padding: 8px 12px;
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+}
+.datahealth-notice-icon {
+  flex: none;
+  margin-top: 3px;
+}
+.datahealth-notice-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.datahealth-notice-title {
+  font-weight: 600;
+}
+.datahealth-notice-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.datahealth-notice-list li {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 概览一行：总数 + 各组计数 + 扫描时间 */
+.datahealth-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  color: var(--text-body);
+}
+.datahealth-summary-total {
+  color: var(--text);
+  font-weight: 600;
+}
+.datahealth-summary-total b {
+  font-weight: 700;
+}
+.datahealth-sep {
+  color: var(--graphic);
+}
+.datahealth-chip {
+  white-space: nowrap;
+}
+.datahealth-chip.datahealth-warn {
+  color: var(--warning);
+  font-weight: 600;
+}
+.datahealth-chip.datahealth-info {
+  color: var(--muted);
+}
+.datahealth-meta {
+  font-size: var(--fs-sm, 12px);
+}
+
+/* 分组 */
+.datahealth-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3, 12px);
+  min-width: 0;
+}
+.datahealth-group {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface);
+  overflow: hidden;
+}
+.datahealth-group-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--line-soft);
+}
+.datahealth-group-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-base, 13px);
+  line-height: 1;
+}
+.datahealth-group.datahealth-warn .datahealth-group-icon {
+  color: var(--warning);
+}
+.datahealth-group.datahealth-info .datahealth-group-icon {
+  color: var(--muted);
+}
+.datahealth-group-title {
+  font-size: var(--fs-base, 13px);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.6;
+}
+.datahealth-group-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--line);
+  background: var(--fill);
+  color: var(--muted);
+  font-size: var(--fs-sm, 12px);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.datahealth-group.datahealth-warn .datahealth-group-count {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.datahealth-group-desc {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+/* 条目 */
+.datahealth-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.datahealth-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3, 12px);
+  padding: 9px 12px;
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+  transition: background-color 0.14s ease;
+}
+.datahealth-item:first-child {
+  border-top: none;
+}
+.datahealth-item:hover,
+.datahealth-item:focus-within {
+  background: var(--bg-subtle);
+}
+.datahealth-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.datahealth-item-title {
+  font-size: var(--fs-base, 13px);
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.datahealth-item-detail {
+  margin-top: 2px;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.datahealth-go {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  padding: 2px 4px;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.datahealth-go:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+/* 0 命中：绿色成功态 */
+.datahealth-clean {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2, 8px);
+  padding: 12px 14px;
+  border: 1px solid var(--success-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--success-soft);
+  min-width: 0;
+}
+.datahealth-clean-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--success-text);
+  font-size: var(--fs-lg, 18px);
+}
+.datahealth-clean-body {
+  min-width: 0;
+}
+.datahealth-clean-title {
+  color: var(--success-text);
+  font-size: var(--fs-base, 13px);
+  font-weight: 600;
+  line-height: 1.6;
+}
+.datahealth-clean-meta {
+  margin-top: 2px;
+  color: var(--text-body);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+/* 底部边界说明 */
+.datahealth-foot {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+}
+
+/* 窄屏：条目按钮换到下一行并靠右；概览的圆点分隔符在换行时藏掉，免得行首孤零零一个点 */
+@media (max-width: 720px) {
+  .datahealth-item {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px 8px;
+  }
+  .datahealth-go {
+    margin-left: auto;
+  }
+  .datahealth-sep {
+    display: none;
+  }
+  .datahealth-summary {
+    gap: 2px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .datahealth-report[aria-busy='true'],
+  .datahealth-item {
+    transition: none;
+  }
+}

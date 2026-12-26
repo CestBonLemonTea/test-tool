@@ -1,0 +1,273 @@
+/* ---------- 测试数据池（v1.18.0） ---------- */
+
+/*
+ * 「测试数据」页的数据池卡片 + 「保存为数据池」弹窗表单。
+ * 颜色一律走 01-tokens.css 的设计令牌（不写死色值、不用 rgba）；
+ * 字号用 --fs-* 档位（不写半像素字号）。
+ */
+
+/* 工具条里「保存为数据池」的包裹层：禁用的 Button 不触发鼠标事件，Tooltip 要挂在 span 上 */
+.datapool-save-wrap {
+  display: inline-block;
+}
+
+/* 多字段字段表下方的提示：这批数据是从数据池载入的（字段类型没存） */
+.datapool-loaded-tip {
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+
+/* ---------- 数据池卡片（整宽，放在多字段结果面板下方） ---------- */
+.datapool-card {
+  margin-top: var(--sp-3);
+}
+
+.datapool-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line-soft);
+  flex-wrap: wrap;
+}
+
+.datapool-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.datapool-head-icon {
+  color: var(--primary);
+  font-size: var(--fs-md);
+  margin-top: 2px;
+}
+
+.datapool-head-text {
+  min-width: 0;
+}
+
+.datapool-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.datapool-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.datapool-sub {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.datapool-body {
+  padding: var(--sp-1) var(--sp-4) var(--sp-3);
+}
+
+.datapool-alert {
+  margin: var(--sp-2) 0;
+}
+
+.datapool-alert-desc {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.datapool-alert-msg {
+  word-break: break-word;
+  line-height: 1.6;
+}
+
+.datapool-loading {
+  padding: var(--sp-4) var(--sp-2);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.datapool-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.datapool-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line-faint);
+  flex-wrap: wrap;
+}
+
+.datapool-item:last-child {
+  border-bottom: none;
+}
+
+.datapool-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.datapool-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--sp-2);
+  min-width: 0;
+}
+
+.datapool-name {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Tag 默认带右外边距，在 flex 换行的标签行里会和 gap 叠成双份 */
+.datapool-card .datapool-tag {
+  margin-inline-end: 0;
+  max-width: 100%;
+}
+
+.datapool-card .datapool-count {
+  color: var(--muted);
+  background: var(--fill);
+  border-color: var(--line);
+}
+
+.datapool-card .datapool-size {
+  color: var(--text-body);
+  background: var(--bg-subtle);
+  border-color: var(--line);
+}
+
+.datapool-card .datapool-ref {
+  overflow-wrap: anywhere;
+}
+
+.datapool-note {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.datapool-broken {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.datapool-ops {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
+.datapool-foot {
+  padding-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+/* ---------- 「保存为数据池」弹窗表单 ---------- */
+.datapool-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.datapool-form-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.datapool-form-meta b {
+  color: var(--text);
+}
+
+.datapool-form-meta-sub {
+  color: var(--muted);
+}
+
+.datapool-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.datapool-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+.datapool-req {
+  color: var(--danger);
+  margin-left: 2px;
+}
+
+.datapool-hint {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.datapool-err-list {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.8;
+}
+
+/* ---------- 窄窗口：操作按钮换到下一行、靠左排 ---------- */
+@media (max-width: 720px) {
+  .datapool-head {
+    padding: var(--sp-3);
+  }
+
+  .datapool-body {
+    padding: var(--sp-1) var(--sp-3) var(--sp-3);
+  }
+
+  .datapool-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-2);
+  }
+
+  .datapool-ops {
+    justify-content: flex-start;
+  }
+}

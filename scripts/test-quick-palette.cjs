@@ -764,7 +764,7 @@ function runParent() {
     check('09-palette.css：高亮项用主题令牌 var(--primary-soft) / var(--primary-text)', /\.qp-item\.active\s*\{[^}]*background:\s*var\(--primary-soft\)/.test(cssSrc) && /\.qp-item\.active \.qp-item-title\s*\{[^}]*color:\s*var\(--primary-text\)/.test(cssSrc));
     check('09-palette.css：尊重 prefers-reduced-motion（关闭动画）', /@media \(prefers-reduced-motion: reduce\)\s*\{[\s\S]*?animation:\s*none;/.test(cssSrc));
     const buildStyles = require(path.join(__dirname, 'build-styles.cjs'));
-    check('build-styles：ORDER 登记了 09-palette.css（最后一片）', buildStyles.ORDER[buildStyles.ORDER.length - 1] === '09-palette.css');
+    check('build-styles：ORDER 登记了 09-palette.css，且 v1.18.0 的四个新片段（10-backrefs / 11-envcheck / 12-datapool / 13-datahealth）都在、13 收尾', ['09-palette.css', '10-backrefs.css', '11-envcheck.css', '12-datapool.css', '13-datahealth.css'].every((f) => buildStyles.ORDER.includes(f)) && buildStyles.ORDER[buildStyles.ORDER.length - 1] === '13-datahealth.css', buildStyles.ORDER);
     const aggregated = read('src/styles.css');
     check('styles.css 聚合文件已包含快捷窗样式（已跑 build:styles）', aggregated.indexOf('.qp-overlay {') >= 0 && aggregated.indexOf('.qp-item.active {') >= 0);
     check('styles.css 聚合文件与片段拼接完全一致', aggregated === buildStyles.compose());

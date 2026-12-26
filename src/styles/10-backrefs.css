@@ -1,0 +1,170 @@
+/* ---------- 反向引用面板（v1.18.0） ---------- */
+
+/*
+ * 记录详情字段区下面的「被谁引用」：紧凑一块，和「最近执行 / 关联用例」同一套语言
+ * （上边一条细线、标题 13px 加粗、列表 12px）。颜色全部走 01-tokens.css 的语义令牌，
+ * 明暗主题自动跟随，不写死色值。类前缀统一 .backrefs-，不碰其它面板的样式。
+ */
+
+.backrefs {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+}
+
+.backrefs-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.backrefs-title {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+/* 总数徽标：如「3 处」 */
+.backrefs-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-soft);
+  color: var(--text-2);
+}
+
+/* 「改或删之前先看这里」：柔和提醒，不用危险色吓人（只是提示，不是报错） */
+.backrefs-hint {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-line);
+  color: var(--warning);
+}
+
+/* 加载中 / 不可用 / 没有引用：一行灰字，不抢戏 */
+.backrefs-note {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.backrefs-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  min-width: 0;
+}
+
+.backrefs-group {
+  min-width: 0;
+}
+
+.backrefs-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.backrefs-group-label {
+  font-weight: 500;
+}
+
+.backrefs-group-count {
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-3);
+}
+
+.backrefs-list {
+  list-style: none;
+  margin: var(--sp-1) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.backrefs-list > li {
+  min-width: 0;
+}
+
+/* 每条引用：标题 + 副标题（路径 / 类型 / 时间结论），超长省略 */
+.backrefs-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+  padding: 3px var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text);
+  text-align: left;
+}
+
+button.backrefs-item {
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+button.backrefs-item:hover {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+/* 键盘通道：Tab 聚焦时给一圈清楚的焦点框，不只靠鼠标悬停 */
+button.backrefs-item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+/* 没有可跳的回调时退化成纯文本：不发灰到看不清，也不给手型光标 */
+.backrefs-item.is-static {
+  color: var(--text-body);
+}
+
+.backrefs-item-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.backrefs-item-sub {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+button.backrefs-item:focus-visible .backrefs-item-sub {
+  color: var(--primary-text);
+}

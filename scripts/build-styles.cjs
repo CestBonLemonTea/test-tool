@@ -18,7 +18,7 @@ const ROOT = path.resolve(__dirname, '..');
 const SRC_DIR = path.join(ROOT, 'src', 'styles');
 const OUT = path.join(ROOT, 'src', 'styles.css');
 
-const ORDER = ['01-tokens.css', '02-shell.css', '03-pages.css', '04-antd.css', '05-features.css', '06-api-send.css', '07-report-diff.css', '08-bugs.css', '09-palette.css'];
+const ORDER = ['01-tokens.css', '02-shell.css', '03-pages.css', '04-antd.css', '05-features.css', '06-api-send.css', '07-report-diff.css', '08-bugs.css', '09-palette.css', '10-backrefs.css', '11-envcheck.css', '12-datapool.css', '13-datahealth.css'];
 
 /**
  * 纯函数：按 ORDER 拼出聚合文本，**不写盘**。

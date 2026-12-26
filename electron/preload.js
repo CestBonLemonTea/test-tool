@@ -394,6 +394,7 @@ contextBridge.exposeInMainWorld('api', {
   linksForApi: (apiId) => invoke('links:forApi', { apiId }),
   linksForCase: (filePath, caseTitle) => invoke('links:forCase', { filePath, caseTitle }),
   linkCounts: () => invoke('links:counts'),
+  linksAll: () => invoke('links:all'),
   linkSave: (apiId, targets) => invoke('links:save', { apiId, targets }),
   linkAdd: (payload) => invoke('links:add', payload),
   linkRemove: (id) => invoke('links:remove', { id }),

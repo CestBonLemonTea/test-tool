@@ -10659,3 +10659,1253 @@ body {
     display: none;
   }
 }
+
+/* ---------- 反向引用面板（v1.18.0） ---------- */
+
+/*
+ * 记录详情字段区下面的「被谁引用」：紧凑一块，和「最近执行 / 关联用例」同一套语言
+ * （上边一条细线、标题 13px 加粗、列表 12px）。颜色全部走 01-tokens.css 的语义令牌，
+ * 明暗主题自动跟随，不写死色值。类前缀统一 .backrefs-，不碰其它面板的样式。
+ */
+
+.backrefs {
+  margin-top: var(--sp-3);
+  padding-top: var(--sp-3);
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+}
+
+.backrefs-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.backrefs-title {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+/* 总数徽标：如「3 处」 */
+.backrefs-count {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+  background: var(--bg-subtle);
+  border: 1px solid var(--line-soft);
+  color: var(--text-2);
+}
+
+/* 「改或删之前先看这里」：柔和提醒，不用危险色吓人（只是提示，不是报错） */
+.backrefs-hint {
+  flex: 0 0 auto;
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  padding: 0 var(--sp-2);
+  border-radius: var(--radius-pill);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-line);
+  color: var(--warning);
+}
+
+/* 加载中 / 不可用 / 没有引用：一行灰字，不抢戏 */
+.backrefs-note {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.backrefs-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  margin-top: var(--sp-2);
+  min-width: 0;
+}
+
+.backrefs-group {
+  min-width: 0;
+}
+
+.backrefs-group-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--fs-sm);
+  color: var(--text-2);
+}
+
+.backrefs-group-label {
+  font-weight: 500;
+}
+
+.backrefs-group-count {
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  padding: 0 var(--sp-1);
+  border-radius: var(--radius-sm);
+  background: var(--bg);
+  color: var(--text-3);
+}
+
+.backrefs-list {
+  list-style: none;
+  margin: var(--sp-1) 0 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.backrefs-list > li {
+  min-width: 0;
+}
+
+/* 每条引用：标题 + 副标题（路径 / 类型 / 时间结论），超长省略 */
+.backrefs-item {
+  display: flex;
+  align-items: baseline;
+  gap: var(--sp-2);
+  width: 100%;
+  min-width: 0;
+  padding: 3px var(--sp-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  font: inherit;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--text);
+  text-align: left;
+}
+
+button.backrefs-item {
+  cursor: pointer;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+button.backrefs-item:hover {
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+/* 键盘通道：Tab 聚焦时给一圈清楚的焦点框，不只靠鼠标悬停 */
+button.backrefs-item:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -1px;
+  background: var(--primary-soft);
+  color: var(--primary-text);
+}
+
+/* 没有可跳的回调时退化成纯文本：不发灰到看不清，也不给手型光标 */
+.backrefs-item.is-static {
+  color: var(--text-body);
+}
+
+.backrefs-item-title {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 500;
+}
+
+.backrefs-item-sub {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-xs);
+  color: var(--text-3);
+  font-weight: 400;
+}
+
+button.backrefs-item:focus-visible .backrefs-item-sub {
+  color: var(--primary-text);
+}
+
+/* ---------- 环境对比 / 环境体检（v1.18.0） ----------
+ * 只作用于 .envck-* 作用域；颜色一律走 01-tokens 的主题变量（深浅主题自动跟随），
+ * 不写死 hex / rgba，也不改任何全局 .ant-* 规则。
+ */
+
+.envck-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.envck-hint {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.envck-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6) 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.envck-empty {
+  padding: var(--sp-4) 0;
+}
+
+/* ---------- 环境对比：两个下拉 + 汇总 + 并排表 ---------- */
+
+.envck-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.envck-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.envck-picker-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.envck-picker-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.envck-picker-control .ant-select {
+  width: 100%;
+}
+
+/* 下拉选项里的「名称 + 环境小标」（弹层挂在 body 上，所以选择器不嵌在 .envck-root 下） */
+.envck-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.envck-opt-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.envck-envtag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--primary-line);
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.envck-same-pick {
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.envck-diff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.envck-diff-sum {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.envck-diff-sum.is-diff {
+  color: var(--primary-text);
+}
+
+.envck-diff-sum.is-same {
+  color: var(--success-text);
+}
+
+.envck-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  cursor: pointer;
+  user-select: none;
+}
+
+.envck-diff-none {
+  padding: var(--sp-4) var(--sp-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.envck-diff-wrap {
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+
+.envck-diff-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-diff-table th,
+.envck-diff-table td {
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-diff-table thead th {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-subtle);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.envck-col-field {
+  width: 128px;
+}
+
+.envck-diff-table tbody td {
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.envck-diff-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.envck-field-label {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.envck-field-flag {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.envck-cell-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* 一致的行压成 muted；不同的行用主题浅底 + 左侧主题色竖条 + 「不同」文字（不只靠颜色） */
+.envck-diff-table tr.is-same td {
+  color: var(--muted);
+}
+
+.envck-diff-table tr.is-same .envck-field-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.envck-diff-table tr.is-same .envck-field-flag {
+  color: var(--text-3);
+}
+
+.envck-diff-table tr.is-diff td {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+
+.envck-diff-table tr.is-diff td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.envck-diff-table tr.is-diff .envck-field-label {
+  color: var(--text);
+}
+
+.envck-diff-table tr.is-diff .envck-field-flag {
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+/* ---------- 环境体检：说明 + 逐站卡片 + 问题清单 + 连通检测 ---------- */
+
+.envck-health {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.envck-health-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-site {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+
+.envck-site-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.envck-site-name {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.6;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-open {
+  padding-inline: var(--sp-1);
+}
+
+.envck-site-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+
+.envck-issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.envck-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  min-width: 0;
+  line-height: 1.6;
+}
+
+.envck-issue-text {
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-issue.is-warn .envck-issue-text {
+  color: var(--text);
+}
+
+.envck-issue.is-info .envck-issue-text {
+  color: var(--muted);
+}
+
+.envck-level {
+  flex: none;
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.envck-level-warn {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.envck-level-info {
+  border-color: var(--line);
+  background: var(--fill);
+  color: var(--muted);
+}
+
+.envck-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--success-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.envck-ok-icon {
+  color: var(--success);
+}
+
+.envck-check-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--line);
+}
+
+.envck-check-target {
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.envck-check-hint {
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.envck-check-result {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.6;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-check-result.is-ok {
+  color: var(--success-text);
+}
+
+.envck-check-result.is-fail {
+  color: var(--danger-text);
+}
+
+.envck-check-result.is-loading {
+  color: var(--muted);
+  font-weight: 400;
+}
+
+/* ---------- 测试数据池（v1.18.0） ---------- */
+
+/*
+ * 「测试数据」页的数据池卡片 + 「保存为数据池」弹窗表单。
+ * 颜色一律走 01-tokens.css 的设计令牌（不写死色值、不用 rgba）；
+ * 字号用 --fs-* 档位（不写半像素字号）。
+ */
+
+/* 工具条里「保存为数据池」的包裹层：禁用的 Button 不触发鼠标事件，Tooltip 要挂在 span 上 */
+.datapool-save-wrap {
+  display: inline-block;
+}
+
+/* 多字段字段表下方的提示：这批数据是从数据池载入的（字段类型没存） */
+.datapool-loaded-tip {
+  margin-top: var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-sm);
+  line-height: 1.7;
+}
+
+/* ---------- 数据池卡片（整宽，放在多字段结果面板下方） ---------- */
+.datapool-card {
+  margin-top: var(--sp-3);
+}
+
+.datapool-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) var(--sp-4);
+  border-bottom: 1px solid var(--line-soft);
+  flex-wrap: wrap;
+}
+
+.datapool-head-main {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  min-width: 0;
+  flex: 1 1 260px;
+}
+
+.datapool-head-icon {
+  color: var(--primary);
+  font-size: var(--fs-md);
+  margin-top: 2px;
+}
+
+.datapool-head-text {
+  min-width: 0;
+}
+
+.datapool-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.datapool-title {
+  font-size: var(--fs-md);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.4;
+}
+
+.datapool-sub {
+  margin-top: 2px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.datapool-body {
+  padding: var(--sp-1) var(--sp-4) var(--sp-3);
+}
+
+.datapool-alert {
+  margin: var(--sp-2) 0;
+}
+
+.datapool-alert-desc {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  flex-wrap: wrap;
+}
+
+.datapool-alert-msg {
+  word-break: break-word;
+  line-height: 1.6;
+}
+
+.datapool-loading {
+  padding: var(--sp-4) var(--sp-2);
+  font-size: var(--fs-sm);
+  text-align: center;
+}
+
+.datapool-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.datapool-item {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--sp-3);
+  padding: var(--sp-3) 0;
+  border-bottom: 1px solid var(--line-faint);
+  flex-wrap: wrap;
+}
+
+.datapool-item:last-child {
+  border-bottom: none;
+}
+
+.datapool-main {
+  flex: 1 1 260px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.datapool-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px var(--sp-2);
+  min-width: 0;
+}
+
+.datapool-name {
+  font-size: var(--fs-base);
+  font-weight: 600;
+  color: var(--text);
+  overflow-wrap: anywhere;
+}
+
+/* Tag 默认带右外边距，在 flex 换行的标签行里会和 gap 叠成双份 */
+.datapool-card .datapool-tag {
+  margin-inline-end: 0;
+  max-width: 100%;
+}
+
+.datapool-card .datapool-count {
+  color: var(--muted);
+  background: var(--fill);
+  border-color: var(--line);
+}
+
+.datapool-card .datapool-size {
+  color: var(--text-body);
+  background: var(--bg-subtle);
+  border-color: var(--line);
+}
+
+.datapool-card .datapool-ref {
+  overflow-wrap: anywhere;
+}
+
+.datapool-note {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.datapool-broken {
+  margin-top: var(--sp-1);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  color: var(--danger);
+  overflow-wrap: anywhere;
+}
+
+.datapool-ops {
+  flex: 0 0 auto;
+  justify-content: flex-end;
+}
+
+.datapool-foot {
+  padding-top: var(--sp-2);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+/* ---------- 「保存为数据池」弹窗表单 ---------- */
+.datapool-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+}
+
+.datapool-form-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-1) var(--sp-2);
+  padding: var(--sp-2) var(--sp-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-subtle);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.datapool-form-meta b {
+  color: var(--text);
+}
+
+.datapool-form-meta-sub {
+  color: var(--muted);
+}
+
+.datapool-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.datapool-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-body);
+}
+
+.datapool-req {
+  color: var(--danger);
+  margin-left: 2px;
+}
+
+.datapool-hint {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  line-height: 1.6;
+}
+
+.datapool-err-list {
+  margin: 0;
+  padding-left: 18px;
+  line-height: 1.8;
+}
+
+/* ---------- 窄窗口：操作按钮换到下一行、靠左排 ---------- */
+@media (max-width: 720px) {
+  .datapool-head {
+    padding: var(--sp-3);
+  }
+
+  .datapool-body {
+    padding: var(--sp-1) var(--sp-3) var(--sp-3);
+  }
+
+  .datapool-item {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--sp-2);
+  }
+
+  .datapool-ops {
+    justify-content: flex-start;
+  }
+}
+
+/* ---------- 数据体检（v1.18.0） ----------
+ * 工具箱里那张整行宽卡片的内部样式（组件：DataHealthCard）。
+ * 所有类名以 .datahealth- 开头；颜色一律走 tokens，不写硬编码色值，也不覆盖组件库内部类名。
+ * 配色口径：warn 用 warning 系（--warning / --warning-soft / --warning-line），
+ *           info 用中性 muted，干净态用 success 系。
+ */
+.datahealth-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3, 12px);
+  min-width: 0;
+}
+
+/* 顶部操作条：主按钮 + 只读说明 + 加载提示，窄了自动换行 */
+.datahealth-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-width: 0;
+}
+.datahealth-note {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+}
+.datahealth-loading {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+}
+.datahealth-idle {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.75;
+}
+
+/* 整次没跑成：错误提示（danger 系） */
+.datahealth-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2, 8px);
+  padding: 10px 12px;
+  border: 1px solid var(--danger-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--danger-soft);
+  color: var(--danger-text);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+}
+.datahealth-error-icon {
+  flex: none;
+  margin-top: 3px;
+  color: var(--danger);
+  font-size: var(--fs-md, 15px);
+}
+.datahealth-error-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.datahealth-error-title {
+  font-weight: 600;
+}
+.datahealth-error-detail {
+  margin-top: 2px;
+  overflow-wrap: anywhere;
+}
+.datahealth-error-hint {
+  margin-top: 2px;
+  color: var(--muted);
+}
+
+/* 报告容器：重新体检时旧结果还在，稍微压一点透明度表示正在更新 */
+.datahealth-report {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3, 12px);
+  min-width: 0;
+}
+.datahealth-report[aria-busy='true'] {
+  opacity: 0.72;
+  transition: opacity 0.16s ease;
+}
+
+/* 提示条：截断 / 关联表没读到 / 某些集合没读到（warn 系） */
+.datahealth-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2, 8px);
+  padding: 8px 12px;
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+}
+.datahealth-notice-icon {
+  flex: none;
+  margin-top: 3px;
+}
+.datahealth-notice-body {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.datahealth-notice-title {
+  font-weight: 600;
+}
+.datahealth-notice-list {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+.datahealth-notice-list li {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* 概览一行：总数 + 各组计数 + 扫描时间 */
+.datahealth-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 8px;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  color: var(--text-body);
+}
+.datahealth-summary-total {
+  color: var(--text);
+  font-weight: 600;
+}
+.datahealth-summary-total b {
+  font-weight: 700;
+}
+.datahealth-sep {
+  color: var(--graphic);
+}
+.datahealth-chip {
+  white-space: nowrap;
+}
+.datahealth-chip.datahealth-warn {
+  color: var(--warning);
+  font-weight: 600;
+}
+.datahealth-chip.datahealth-info {
+  color: var(--muted);
+}
+.datahealth-meta {
+  font-size: var(--fs-sm, 12px);
+}
+
+/* 分组 */
+.datahealth-groups {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3, 12px);
+  min-width: 0;
+}
+.datahealth-group {
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--surface);
+  overflow: hidden;
+}
+.datahealth-group-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  padding: 8px 12px;
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--line-soft);
+}
+.datahealth-group-icon {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-base, 13px);
+  line-height: 1;
+}
+.datahealth-group.datahealth-warn .datahealth-group-icon {
+  color: var(--warning);
+}
+.datahealth-group.datahealth-info .datahealth-group-icon {
+  color: var(--muted);
+}
+.datahealth-group-title {
+  font-size: var(--fs-base, 13px);
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.6;
+}
+.datahealth-group-count {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: var(--radius-pill, 999px);
+  border: 1px solid var(--line);
+  background: var(--fill);
+  color: var(--muted);
+  font-size: var(--fs-sm, 12px);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+}
+.datahealth-group.datahealth-warn .datahealth-group-count {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+.datahealth-group-desc {
+  flex: 1 1 100%;
+  min-width: 0;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  color: var(--muted);
+}
+
+/* 条目 */
+.datahealth-items {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.datahealth-item {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-3, 12px);
+  padding: 9px 12px;
+  border-top: 1px solid var(--line-soft);
+  min-width: 0;
+  transition: background-color 0.14s ease;
+}
+.datahealth-item:first-child {
+  border-top: none;
+}
+.datahealth-item:hover,
+.datahealth-item:focus-within {
+  background: var(--bg-subtle);
+}
+.datahealth-item-main {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.datahealth-item-title {
+  font-size: var(--fs-base, 13px);
+  font-weight: 500;
+  line-height: 1.6;
+  color: var(--text);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.datahealth-item-detail {
+  margin-top: 2px;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+.datahealth-go {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: auto;
+  padding: 2px 4px;
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.6;
+  white-space: nowrap;
+}
+.datahealth-go:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: var(--radius-sm, 4px);
+}
+
+/* 0 命中：绿色成功态 */
+.datahealth-clean {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2, 8px);
+  padding: 12px 14px;
+  border: 1px solid var(--success-line);
+  border-radius: var(--radius-md, 8px);
+  background: var(--success-soft);
+  min-width: 0;
+}
+.datahealth-clean-icon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--success-text);
+  font-size: var(--fs-lg, 18px);
+}
+.datahealth-clean-body {
+  min-width: 0;
+}
+.datahealth-clean-title {
+  color: var(--success-text);
+  font-size: var(--fs-base, 13px);
+  font-weight: 600;
+  line-height: 1.6;
+}
+.datahealth-clean-meta {
+  margin-top: 2px;
+  color: var(--text-body);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+  overflow-wrap: anywhere;
+}
+
+/* 底部边界说明 */
+.datahealth-foot {
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.7;
+}
+
+/* 窄屏：条目按钮换到下一行并靠右；概览的圆点分隔符在换行时藏掉，免得行首孤零零一个点 */
+@media (max-width: 720px) {
+  .datahealth-item {
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: 4px 8px;
+  }
+  .datahealth-go {
+    margin-left: auto;
+  }
+  .datahealth-sep {
+    display: none;
+  }
+  .datahealth-summary {
+    gap: 2px 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .datahealth-report[aria-busy='true'],
+  .datahealth-item {
+    transition: none;
+  }
+}

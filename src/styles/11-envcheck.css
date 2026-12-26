@@ -1,0 +1,464 @@
+/* ---------- 环境对比 / 环境体检（v1.18.0） ----------
+ * 只作用于 .envck-* 作用域；颜色一律走 01-tokens 的主题变量（深浅主题自动跟随），
+ * 不写死 hex / rgba，也不改任何全局 .ant-* 规则。
+ */
+
+.envck-root {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  min-width: 0;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.envck-hint {
+  color: var(--text-3);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.envck-loading {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--sp-2);
+  padding: var(--sp-6) 0;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+.envck-empty {
+  padding: var(--sp-4) 0;
+}
+
+/* ---------- 环境对比：两个下拉 + 汇总 + 并排表 ---------- */
+
+.envck-pickers {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--sp-2) var(--sp-3);
+}
+
+.envck-picker {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  flex: 1 1 260px;
+  min-width: 0;
+}
+
+.envck-picker-label {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1;
+}
+
+.envck-picker-control {
+  flex: 1;
+  min-width: 0;
+}
+
+.envck-picker-control .ant-select {
+  width: 100%;
+}
+
+/* 下拉选项里的「名称 + 环境小标」（弹层挂在 body 上，所以选择器不嵌在 .envck-root 下） */
+.envck-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.envck-opt-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.envck-envtag {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 6px;
+  border: 1px solid var(--primary-line);
+  border-radius: var(--radius-pill);
+  background: var(--primary-soft);
+  color: var(--primary-text);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.envck-same-pick {
+  padding: var(--sp-1) var(--sp-2);
+  border: 1px solid var(--warning-line);
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  color: var(--warning);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-diff {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.envck-diff-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+.envck-diff-sum {
+  display: inline-flex;
+  align-items: center;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.envck-diff-sum.is-diff {
+  color: var(--primary-text);
+}
+
+.envck-diff-sum.is-same {
+  color: var(--success-text);
+}
+
+.envck-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  cursor: pointer;
+  user-select: none;
+}
+
+.envck-diff-none {
+  padding: var(--sp-4) var(--sp-3);
+  border: 1px dashed var(--line);
+  border-radius: var(--radius-md);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+  text-align: center;
+}
+
+.envck-diff-wrap {
+  min-width: 0;
+  overflow-x: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+
+.envck-diff-table {
+  width: 100%;
+  min-width: 560px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-diff-table th,
+.envck-diff-table td {
+  padding: var(--sp-2) var(--sp-3);
+  text-align: left;
+  vertical-align: top;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-diff-table thead th {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg-subtle);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.envck-col-field {
+  width: 128px;
+}
+
+.envck-diff-table tbody td {
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.envck-diff-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.envck-field-label {
+  display: block;
+  color: var(--text);
+  font-weight: 600;
+}
+
+.envck-field-flag {
+  display: inline-block;
+  margin-top: 2px;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  line-height: 1.5;
+}
+
+.envck-cell-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* 一致的行压成 muted；不同的行用主题浅底 + 左侧主题色竖条 + 「不同」文字（不只靠颜色） */
+.envck-diff-table tr.is-same td {
+  color: var(--muted);
+}
+
+.envck-diff-table tr.is-same .envck-field-label {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.envck-diff-table tr.is-same .envck-field-flag {
+  color: var(--text-3);
+}
+
+.envck-diff-table tr.is-diff td {
+  background: var(--primary-soft);
+  color: var(--text);
+}
+
+.envck-diff-table tr.is-diff td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+
+.envck-diff-table tr.is-diff .envck-field-label {
+  color: var(--text);
+}
+
+.envck-diff-table tr.is-diff .envck-field-flag {
+  color: var(--primary-text);
+  font-weight: 600;
+}
+
+/* ---------- 环境体检：说明 + 逐站卡片 + 问题清单 + 连通检测 ---------- */
+
+.envck-health {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.envck-health-note {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--primary);
+  border-radius: var(--radius-sm);
+  background: var(--bg-subtle);
+  color: var(--text-body);
+  font-size: var(--fs-sm);
+  line-height: 1.6;
+}
+
+.envck-site {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding: var(--sp-3);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+}
+
+.envck-site-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.envck-site-name {
+  min-width: 0;
+  color: var(--text);
+  font-size: var(--fs-base);
+  font-weight: 600;
+  line-height: 1.6;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-open {
+  padding-inline: var(--sp-1);
+}
+
+.envck-site-actions {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  margin-left: auto;
+}
+
+.envck-issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.envck-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  min-width: 0;
+  line-height: 1.6;
+}
+
+.envck-issue-text {
+  min-width: 0;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-issue.is-warn .envck-issue-text {
+  color: var(--text);
+}
+
+.envck-issue.is-info .envck-issue-text {
+  color: var(--muted);
+}
+
+.envck-level {
+  flex: none;
+  display: inline-block;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--fill);
+  color: var(--muted);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1.6;
+  white-space: nowrap;
+}
+
+.envck-level-warn {
+  border-color: var(--warning-line);
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
+.envck-level-info {
+  border-color: var(--line);
+  background: var(--fill);
+  color: var(--muted);
+}
+
+.envck-ok {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--sp-1);
+  color: var(--success-text);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.envck-ok-icon {
+  color: var(--success);
+}
+
+.envck-check-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+  min-width: 0;
+  padding-top: var(--sp-2);
+  border-top: 1px dashed var(--line);
+}
+
+.envck-check-target {
+  flex: 1 1 260px;
+  min-width: 0;
+  color: var(--text-3);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+  word-break: break-all;
+  overflow-wrap: anywhere;
+}
+
+.envck-check-hint {
+  color: var(--warning);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+
+.envck-check-result {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  line-height: 1.6;
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+.envck-check-result.is-ok {
+  color: var(--success-text);
+}
+
+.envck-check-result.is-fail {
+  color: var(--danger-text);
+}
+
+.envck-check-result.is-loading {
+  color: var(--muted);
+  font-weight: 400;
+}

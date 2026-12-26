@@ -546,7 +546,7 @@ function AppBody({
     config: () => <ConfigPage version={boot && boot.version} />,
     data: () => <DataTool onNavigate={setRoute} />,
     json: () => <JsonTool />,
-    toolbox: () => <Toolbox />
+    toolbox: () => <Toolbox onNavigate={setRoute} />
   };
 
   /**

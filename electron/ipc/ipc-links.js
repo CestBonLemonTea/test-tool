@@ -26,6 +26,12 @@ function register(deps) {
     return store.links.counts();
   });
 
+  // 数据体检：全部关联行（含指向已删接口的孤儿行），只读
+  handle('links:all', async () => {
+    assertUnlocked();
+    return store.links.all();
+  });
+
   handle('links:save', async (e, { apiId, targets } = {}) => {
     assertUnlocked();
     return store.links.save({ apiId, targets });
