@@ -2317,6 +2317,15 @@ body {
   font-family: 'Cascadia Code', Consolas, monospace !important;
   font-size: var(--fs-sm) !important;
   line-height: 1.6 !important;
+  /*
+   * v1.19.1：关掉编程连字（liga / calt）。
+   * Cascadia Code / JetBrains Mono 这类编程字体带一条 `***` 连字：正好三个连续星号会被画成
+   * 「中间那颗抬高」的连字字形（microsoft/cascadia-code#211、microsoft/terminal#9522 有记录），
+   * 4 个以上不触发，所以只有 3 个星号看着凸起来。文本框里的字符必须所见即所得（尤其脱敏/密码/
+   * Base64 这类一眼看星号数量的场景），统一禁用连字；只影响 .code-area 文本框，不动代码块。
+   */
+  font-variant-ligatures: none !important;
+  font-feature-settings: 'liga' 0, 'calt' 0 !important;
 }
 
 /* 锁屏 */

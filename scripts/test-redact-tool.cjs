@@ -408,6 +408,8 @@ check('v1.18.1 版式：摘要 / JSON 徽标 / 闲置提示放在两栏下面的
 check('v1.18.1 版式：CSS 用固定几何锁对齐 —— pane-head 高 22px / area 固定 196px 且不可拖拽 / bar 最小高 24px / 两列 stretch', /\.redact-pane-head\s*\{[^}]*height:\s*22px;/.test(toolCss) && /\.redact-area\s*\{[^}]*height:\s*196px !important;[^}]*min-height:\s*196px !important;[^}]*resize:\s*none !important;/.test(toolCss) && /\.redact-bar\s*\{[^}]*min-height:\s*24px;/.test(toolCss) && /\.redact-grid\s*\{[^}]*align-items:\s*stretch;/.test(toolCss));
 check('v1.18.1 版式：左列开关靠右、右列提示靠右；摘要行独立带虚线分隔；≤720 窄屏文本框同步缩到 168px', /\.redact-toggle\s*\{[^}]*margin-left:\s*auto;/.test(toolCss) && /\.redact-bar-hint\s*\{[^}]*margin-left:\s*auto;/.test(toolCss) && /\.redact-status\s*\{[^}]*border-top:\s*1px dashed var\(--line-card\);/.test(toolCss) && /@media \(max-width: 720px\)\s*\{[\s\S]*?\.redact-area\s*\{[^}]*height:\s*168px !important;[^}]*min-height:\s*168px !important;/.test(toolCss));
 
+check('v1.19.1 修复星号连字：.code-area 文本框禁用 liga/calt（Cascadia Code / JetBrains Mono 的 *** 连字会把中间星抬高），片段与聚合 styles.css 都生效；脱敏两个框都带 code-area', /\.code-area,\s*\.code-area textarea\s*\{[^}]*font-variant-ligatures:\s*none !important;[^}]*font-feature-settings:\s*'liga' 0,\s*'calt' 0 !important;/.test(toolCss) && allCss.includes('font-variant-ligatures: none !important;') && allCss.includes("font-feature-settings: 'liga' 0, 'calt' 0 !important;") && (cardSrc.match(/className=\"code-area redact-area\"/g) || []).length === 2);
+
 checkFn('本地边界：shared/redactTool.js 只 require ./redact.js，不碰 electron / fs / http / 存储', () => {
   const src = read('shared/redactTool.js');
   const reqs = [...src.matchAll(/require\(['"]([^'"]+)['"]\)/g)].map((m) => m[1]);

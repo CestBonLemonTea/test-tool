@@ -4,6 +4,13 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.19.1（修复文本框里连续三个星号 `***` 的「中间凸起来」：Cascadia Code 的 `***` 连字，给文本框关掉连字）**：
+
+- 反馈：在数据脱敏输入框里输入正好 3 个 `*`（如 `loginName:12***3456@qq.c***`）时中间那颗星看着抬高/凸起，4 个以上正常。
+- 根因：`textarea.code-area` 字体栈首位 Cascadia Code 带编程连字（OpenType `calt`），**正好三个连续星号 `***`** 会被替换成一个连字字形（中间一颗抬高）；4 个及以上不触发。这是字体已知行为（microsoft/cascadia-code#211 官方答复 It's a ligature, a feature of this font；microsoft/terminal#9522；JetBrains Mono 同类 #2061），不是输入内容或布局 bug；本机（构建环境）只装了 Consolas，没有 Cascadia Code，所以本地肉眼复现不出。
+- `src/styles/03-pages.css` 的 `.code-area, .code-area textarea` 规则新增 `font-variant-ligatures: none !important;` 与 `font-feature-settings: 'liga' 0, 'calt' 0 !important;`（关闭标准连字 + 上下文替代，`***` 连字走 `calt`）；字体栈不动。作用范围是全部 `.code-area` 文本框（脱敏输入/输出、Base64、URL 编码、时间戳、哈希、正则测试区等），代码块未动。`src/styles.css` 重拼（13 片段 / 11996 行 / 317.0 KB）。
+- 测试：`scripts/test-redact-tool.cjs` 50 → 51 项（新增回归锁：`.code-area, .code-area textarea` 必须含两条禁用连字声明且聚合 `styles.css` 同步；脱敏两个框都带 `code-area` 类）。
+- 验证：预览 `getComputedStyle` 实测——脱敏「原文」「脱敏结果」与其它 `.code-area` 文本框均为 `font-variant-ligatures: none`、`font-feature-settings: "calt" 0, "liga" 0`、`font-family: "Cascadia Code", Consolas, monospace`；unit **149 套件 / 13044 项**（13032 通过 + 12 显式跳过，116.2s）；`npm run check` 0 错 0 警（175 脚本）；`test-gui-smoke.cjs` 50/50、0 console/page error。无脱敏逻辑/文案/版式改动。
 **v1.19.0（数据脱敏改为分层脱敏：标识保留头尾/域名，凭证仍整段 ***）**：
 
 - 反馈：全打 `***` 太简单粗暴，希望「保留头尾去掉中间」保留一点辨识度（例：手机号 13800138000→138****8000、邮箱 asd@fgh.com→***@fgh.com）。
