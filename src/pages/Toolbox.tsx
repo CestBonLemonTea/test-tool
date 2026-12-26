@@ -481,8 +481,8 @@ const runHash = async () => {
           />
         </div>
 
-        {/* 数据脱敏（v1.17.0）：工具箱整行宽卡片，左输入 / 右结果 —— 纯本机规则打码，不联网、不保存 */}
-      <div className="tool-card wide">
+        {/* 数据脱敏（v1.17.0；v1.18.1 版式返工）：左右两个等宽等高的面板 —— 固定高度的标签行 + 固定高度的文本框 + 对齐的操作条；结果摘要单独一行放在两栏下面，不再把右列顶下去 */}
+      <div className="tool-card wide redact-card">
         <div className="tool-card-title">
           数据脱敏
           <span className="muted" style={{ fontSize: 12, fontWeight: 400 }}>
@@ -490,9 +490,13 @@ const runHash = async () => {
           </span>
         </div>
         <div className="redact-grid">
-          <div>
+          <div className="redact-pane">
+            <div className="redact-pane-head">
+              <span className="redact-pane-label">原文</span>
+              <span className="redact-pane-hint">只在本机处理</span>
+            </div>
             <Input.TextArea
-              className="code-area"
+              className="code-area redact-area"
               aria-label="要脱敏的原文"
               value={redactIn}
               onChange={(e) => {
@@ -500,10 +504,11 @@ const runHash = async () => {
                 // 输入一改，旧结果就不再对应当前内容：清掉，免得复制到过期的脱敏稿
                 if (redactRes) setRedactRes(null);
               }}
-              autoSize={{ minRows: 7, maxRows: 14 }}
+              rows={9}
+              spellCheck={false}
               placeholder={'把要脱敏的内容粘在这里…\n比如带账号、密码、token 的 JSON，请求头，或者一段日志'}
             />
-            <Space wrap style={{ marginTop: 8 }}>
+            <div className="redact-bar">
               <Button type="primary" size="small" onClick={doRedact}>
                 一键脱敏
               </Button>
@@ -514,24 +519,29 @@ const runHash = async () => {
                 <Switch size="small" checked={redactAccounts} onChange={toggleRedactAccounts} aria-label="账号类也打码" />
                 <span>账号类也打码</span>
               </span>
-            </Space>
+            </div>
           </div>
-          <div>
-            <div className={'redact-summary' + (redactRes ? (redactRes.count ? ' has-hit' : ' no-hit') : '')}>
-              <span>{redactRes ? redactRes.summary : '结果会显示在这边'}</span>
-              {redactRes && redactRes.kind === 'json' ? (
-                <span className="redact-badge">已识别为 JSON · 输出仍是合法 JSON</span>
-              ) : null}
+          <div className="redact-pane">
+            <div className="redact-pane-head">
+              <span className="redact-pane-label">脱敏结果</span>
+              {redactRes ? (
+                <span className="redact-pane-hint redact-meta">
+                  {redactRes.kind === 'json' ? 'JSON · 2 空格缩进' : '按文本规则替换命中片段'}
+                </span>
+              ) : (
+                <span className="redact-pane-hint">结果会显示在这里</span>
+              )}
             </div>
             <Input.TextArea
-              className="code-area"
+              className="code-area redact-area"
               aria-label="脱敏结果"
               value={redactRes ? redactRes.value : ''}
               readOnly
-              autoSize={{ minRows: 7, maxRows: 14 }}
+              rows={9}
+              spellCheck={false}
               placeholder="脱敏后的结果"
             />
-            <Space wrap style={{ marginTop: 8 }}>
+            <div className="redact-bar">
               <Button
                 size="small"
                 icon={<CopyOutlined />}
@@ -540,13 +550,21 @@ const runHash = async () => {
               >
                 复制结果
               </Button>
-              {redactRes ? (
-                <span className="muted redact-meta">
-                  {redactRes.kind === 'json' ? 'JSON · 2 空格缩进' : '按文本规则替换命中片段'}
-                </span>
-              ) : null}
-            </Space>
+              <span className="redact-bar-hint">确认无误再贴出去</span>
+            </div>
           </div>
+        </div>
+        <div className="redact-status" aria-live="polite">
+          {redactRes ? (
+            <>
+              <span className={'redact-summary' + (redactRes.count ? ' has-hit' : ' no-hit')}>{redactRes.summary}</span>
+              {redactRes.kind === 'json' ? (
+                <span className="redact-badge">已识别为 JSON · 输出仍是合法 JSON</span>
+              ) : null}
+            </>
+          ) : (
+            <span className="redact-idle">还没脱敏 —— 粘好内容后点左边「一键脱敏」</span>
+          )}
         </div>
         <div className="redact-note muted">
           按规则自动打码，不是万能的：姓名、地址、订单号这类不在规则里的不会动 —— 转发前请自己再扫一眼。结果只在本页内存里，刷新或离开就没了。

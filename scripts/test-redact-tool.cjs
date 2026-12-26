@@ -236,7 +236,7 @@ const toolCss = read('src/styles/03-pages.css');
 const allCss = read('src/styles.css');
 
 check('Toolbox：import redactPasted（复用 shared/redactTool.js）', /import\s*\{\s*redactPasted\s*\}\s*from\s*'\.\.\/\.\.\/shared\/redactTool'/.test(toolbox));
-check('Toolbox：数据脱敏卡片存在（标题 + 整行宽）', toolbox.includes('数据脱敏') && /<div className="tool-card wide">\s*<div className="tool-card-title">[\s\S]{0,80}数据脱敏/.test(toolbox.replace(/\r/g, '')));
+check('Toolbox：数据脱敏卡片存在（标题 + 整行宽；v1.18.1 起带 redact-card 钩子类）', toolbox.includes('数据脱敏') && /<div className="tool-card wide[^"]*">\s*<div className="tool-card-title">[\s\S]{0,80}数据脱敏/.test(toolbox.replace(/\r/g, '')));
 check('Toolbox：有「一键脱敏」按钮 + 清空 + 复制结果', toolbox.includes('一键脱敏') && />\s*清空\s*<\/Button>/.test(toolbox) && toolbox.includes('已复制脱敏结果'));
 check('Toolbox：账号类开关默认开（useState(true)）+ 可切换 + 切换后重算', /const \[redactAccounts, setRedactAccounts\] = useState\(true\)/.test(toolbox) && toolbox.includes('账号类也打码') && /toggleRedactAccounts[\s\S]{0,260}redactPasted\(redactIn, \{ maskAccounts: v \}\)/.test(toolbox));
 check('Toolbox：输入改了会把旧结果清掉（不留过期脱敏稿）', /if \(redactRes\) setRedactRes\(null\)/.test(toolbox));
@@ -246,6 +246,24 @@ check('Toolbox：空输入点一键脱敏 → toast 提醒，不把空串当结�
 check('Toolbox：说明卡片补了「数据脱敏只用内置规则在本机打码」', toolbox.includes('数据脱敏只用内置规则在本机打码'));
 check('样式：.redact-grid 两栏 + 1180 退回单栏；summary / badge / toggle / note 都在', ['.redact-grid', 'minmax(0, 1fr) minmax(0, 1fr)', '@media (max-width: 1180px)', '.redact-summary.has-hit', '.redact-badge', '.redact-toggle', '.redact-note'].every((t) => toolCss.includes(t)));
 check('聚合 styles.css 已重拼（含 .redact-grid）', allCss.includes('.redact-grid') && allCss.includes('.redact-summary.has-hit'));
+
+/* ---------- v1.18.1 版式返工：左右对称、固定几何 ---------- */
+const cardSrc = (() => {
+  const a = toolbox.indexOf('redact-card');
+  const b = toolbox.indexOf('{/* 数据体检（v1.18.0）');
+  return a >= 0 && b > a ? toolbox.slice(a, b) : '';
+})();
+check('v1.18.1 版式：左右各一个 .redact-pane，且各自都有 标签行 + 文本框 + 操作条（部件一一对应）', (cardSrc.match(/className="redact-pane"/g) || []).length === 2 && (cardSrc.match(/className="redact-pane-head"/g) || []).length === 2 && (cardSrc.match(/className="code-area redact-area"/g) || []).length === 2 && (cardSrc.match(/className="redact-bar"/g) || []).length === 2, cardSrc.length);
+check('v1.18.1 版式：两个 textarea 都改成固定 rows、不再 autoSize（一边内容多也不会把另一边撑高）', !cardSrc.includes('autoSize') && (cardSrc.match(/rows=\{9\}/g) || []).length === 2);
+check('v1.18.1 版式：摘要 / JSON 徽标 / 闲置提示放在两栏下面的 .redact-status，不再塞进右列顶上', cardSrc.includes('redact-status') && (() => {
+  const g = cardSrc.indexOf('className="redact-grid"');
+  const st = cardSrc.indexOf('className="redact-status"');
+  if (g < 0 || st < 0 || st < g) return false;
+  const insideGrid = cardSrc.slice(g, st);
+  return !insideGrid.includes('redact-summary') && !insideGrid.includes('redact-badge') && !insideGrid.includes('redact-idle');
+})());
+check('v1.18.1 版式：CSS 用固定几何锁对齐 —— pane-head 高 22px / area 固定 196px 且不可拖拽 / bar 最小高 24px / 两列 stretch', /\.redact-pane-head\s*\{[^}]*height:\s*22px;/.test(toolCss) && /\.redact-area\s*\{[^}]*height:\s*196px !important;[^}]*min-height:\s*196px !important;[^}]*resize:\s*none !important;/.test(toolCss) && /\.redact-bar\s*\{[^}]*min-height:\s*24px;/.test(toolCss) && /\.redact-grid\s*\{[^}]*align-items:\s*stretch;/.test(toolCss));
+check('v1.18.1 版式：左列开关靠右、右列提示靠右；摘要行独立带虚线分隔；≤720 窄屏文本框同步缩到 168px', /\.redact-toggle\s*\{[^}]*margin-left:\s*auto;/.test(toolCss) && /\.redact-bar-hint\s*\{[^}]*margin-left:\s*auto;/.test(toolCss) && /\.redact-status\s*\{[^}]*border-top:\s*1px dashed var\(--line-card\);/.test(toolCss) && /@media \(max-width: 720px\)\s*\{[\s\S]*?\.redact-area\s*\{[^}]*height:\s*168px !important;[^}]*min-height:\s*168px !important;/.test(toolCss));
 
 checkFn('本地边界：shared/redactTool.js 只 require ./redact.js，不碰 electron / fs / http / 存储', () => {
   const src = read('shared/redactTool.js');

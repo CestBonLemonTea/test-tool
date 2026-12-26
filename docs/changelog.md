@@ -4,6 +4,14 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.18.1（只改外观：工具箱「数据脱敏」卡片版式返工）**：
+
+- 反馈：v1.17.0 的数据脱敏卡片左右不对称、七歪八扭。根因：右列顶上有一行摘要（min-height 24 + margin-bottom 6）把右列文本框和按钮整体顶低约 30px；两个 textarea 都用 autoSize，内容一长一短时高度不一致；底部左列三个控件、右列一个按钮，视觉重心歪。
+- `src/pages/Toolbox.tsx` 脱敏卡片重排（不动任何脱敏逻辑/开关行为/文案口径）：外加深色类钩子 `redact-card`；两列各一个 `.redact-pane`，内部统一为「`.redact-pane-head` 标签行（左列：原文 + 只在本机处理；右列：脱敏结果 + 闲置时「结果会显示在这里」/ 出结果后「JSON · 2 空格缩进」或「按文本规则替换命中片段」）→ `.redact-area` 固定 `rows={9}` 的文本框（去掉 autoSize）→ `.redact-bar` 操作条（左：一键脱敏 / 清空靠左、账号类也打码靠右；右：复制结果靠左、「确认无误再贴出去」靠右）」。摘要 / 「已识别为 JSON · 输出仍是合法 JSON」徽标 / 闲置提示 / 未命中提示挪到两栏下面的 `.redact-status`（`aria-live="polite"`）独立一行，不再顶偏右列。
+- `src/styles/03-pages.css` 重写 `.redact-*` 块：`.redact-grid` 两栏 `align-items: stretch`（≤1180 单栏）；`.redact-pane` flex 列；`.redact-pane-head` 固定 `height: 22px; margin-bottom: 6px; line-height: 22px`；`.redact-area` 固定 `height: 196px !important; min-height: 196px !important; resize: none !important;`（≤720 同步缩到 168px）；`.redact-bar` `min-height: 24px; margin-top: 10px`；`.redact-bar-hint` / `.redact-toggle` 靠右（`margin-left: auto`）；`.redact-status` 独立一行带 `border-top: 1px dashed var(--line-card)`；字号统一用 `var(--fs-sm)`（12px）替代 11px 的 `--fs-xs`；颜色全部走 tokens（`--success-text` / `--primary-soft` / `--primary-text` / `--text-body` / `--muted` / `--line-card`）。`src/styles.css` 重拼（13 片段 / 11987 行 / 316.4 KB）。
+- 测试：`scripts/test-redact-tool.cjs` 33 → 38 项（+5 条版式护栏：两列部件各 2 个、两个 textarea 都不用 autoSize 且固定 rows=9、摘要/徽标/闲置提示不在 `.redact-grid` 内、CSS 固定几何（head 22 / area 196 不可拖拽 / bar 24 / grid stretch）、toggle 与 bar-hint 靠右 + status 虚线 + 720 窄屏 168px）；卡片标题断言放宽到允许 `redact-card` 钩子类。
+- 预览实测几何（1280 宽）：空态 / JSON 结果 / 长 JSON（输入 scrollHeight 278 > clientHeight 194，框内滚动）三种状态，左/右文本框均为 x=263/761, y=240, w=482, h=196；两条操作条 y=446 h=24；两条标签行 y=212 h=22；1120 宽两栏退单栏，两块文本框同宽 846、高 196，无横向溢出。输入改动清旧结果、无命中 `.redact-summary.no-hit`、JSON 命中摘要与徽标均验过。
+- 验证：unit **149 套件 / 13031 项**（13019 通过 + 12 显式跳过，115.6s）；`npm run check` 0 错 0 警（175 脚本）；`test-gui-smoke.cjs` 50/50、0 console/page error。无脱敏逻辑/其它卡片改动。
 **v1.18.0（第三梯队四个小工具：被谁引用 · 环境对比与体检 · 测试数据池 · 数据体检）**：
 
 - **被谁引用**：新增 `shared/backRefs.js`（`supportsRefs / collectRefs`，纯函数；关系：apis→关联用例/流程模板/执行记录/缺陷记录、pages→流程模板、sites→接口记录/缺陷记录、runs→缺陷记录；id 全等、坏 JSON 不抛）+ `src/components/BackRefsPanel.tsx`（按需取数、各自容错、过期保护、ErrorBoundary；点击用例走 `onOpenCase`，其它记录 `onNavigate({type:'collection',key,focus:{kind:'record',collection,id}})`；无引用/部分来源失败都有诚实文案）；`CollectionPage` 的 `detailProps.extraBody` 保留 RunReportSummary 条件并追加 `<BackRefsPanel record={detail} onNavigate={onNavigate} onOpenCase={onOpenCase} />`；`src/styles/10-backrefs.css`。

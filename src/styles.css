@@ -6223,38 +6223,113 @@ body {
 }
 
 
-/* ---------- 数据脱敏（工具箱，v1.17.0） ----------
- * 整行宽卡片：左输入 + 操作，右结果。窄窗口退回单栏（和 .reg-grid 同一个 1180 断点）。
- * 颜色全部走 tokens（成功态用 --success-text，JSON 标记用 primary-soft / primary-text）。
+/* ---------- 数据脱敏（工具箱，v1.17.0；v1.18.1 版式返工） ----------
+ * 上一版的问题：右列顶上多了一行摘要（min-height 24 + margin-bottom 6），右列文本框和按钮整体比左列
+ * 低约 30px；两个 textarea 又都是 autoSize，内容一长一短时更歪，看着「七歪八扭」。
+ * 现在改成：
+ *   · 两列各自「标签行（固定 22px 高）+ 固定高度 196px 的文本框 + 底部操作条（min-height 24px）」
+ *     —— 部件数量一致、高度都是固定值，左右天然齐平；输入再长也只在框内滚动，不会把一边撑高；
+ *   · 结果摘要 / JSON 徽标 / 未脱敏提示挪到两栏下面单独一行（不会顶偏任何一列）；
+ *   · 操作条：左列「一键脱敏 / 清空」靠左、「账号类也打码」靠右；右列「复制结果」靠左、提示靠右。
+ * 颜色全部走 tokens（成功态 --success-text，JSON 标记 primary-soft / primary-text，不硬编码色值）。
+ * 窄窗口（≤1180）退回单栏，和 .reg-grid 同一个断点；字号用 --fs-sm（12px），不用 11px 的 --fs-xs。
  */
 .redact-grid {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 16px;
-  align-items: start;
+  align-items: stretch;
 }
 @media (max-width: 1180px) {
   .redact-grid {
     grid-template-columns: minmax(0, 1fr);
   }
 }
-.redact-toggle {
-  display: inline-flex;
+.redact-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* 标签行：两列都固定 22px 高（不管右边有没有「JSON · 2 空格缩进」），保证下面文本框从同一水平线开始 */
+.redact-pane-head {
+  display: flex;
   align-items: center;
-  gap: 6px;
-  font-size: var(--fs-xs, 12px);
+  justify-content: space-between;
+  gap: 8px;
+  height: 22px;
+  margin-bottom: 6px;
+  line-height: 22px;
+}
+.redact-pane-label {
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  color: var(--text-body);
+  white-space: nowrap;
+}
+.redact-pane-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
-.redact-summary {
+/* 输入 / 结果框：固定高度 + 不允许拖拽改大小 —— 两边必须一样高；内容超了在框内滚动 */
+.redact-area {
+  height: 196px !important;
+  min-height: 196px !important;
+  resize: none !important;
+}
+@media (max-width: 720px) {
+  .redact-area {
+    height: 168px !important;
+    min-height: 168px !important;
+  }
+}
+/* 底部操作条：两列同高同行；按钮靠左、次要控件靠右 */
+.redact-bar {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
   min-height: 24px;
-  margin-bottom: 6px;
-  font-size: var(--fs-xs, 12px);
+  margin-top: 10px;
+}
+.redact-bar-hint {
+  margin-left: auto;
+  font-size: var(--fs-sm);
   color: var(--muted);
+  white-space: nowrap;
+}
+.redact-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  height: 24px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
+  white-space: nowrap;
+}
+/* 结果摘要单独占一行（两栏下面）：有命中绿色加粗、无命中保持 muted；带 JSON 徽标 */
+.redact-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 10px;
+  min-height: 24px;
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--line-card);
   line-height: 1.6;
+}
+.redact-idle {
+  font-size: var(--fs-sm);
+  color: var(--muted);
+}
+.redact-summary {
+  font-size: var(--fs-sm);
+  color: var(--muted);
 }
 .redact-summary.has-hit {
   color: var(--success-text);
@@ -6268,16 +6343,16 @@ body {
   border-radius: var(--radius-sm, 6px);
   background: var(--primary-soft);
   color: var(--primary-text);
-  font-size: var(--fs-xs, 12px);
+  font-size: var(--fs-sm);
   font-weight: 500;
   white-space: nowrap;
 }
 .redact-meta {
-  font-size: var(--fs-xs, 12px);
+  font-size: var(--fs-sm);
 }
 .redact-note {
-  margin-top: 10px;
-  font-size: var(--fs-xs, 12px);
+  margin-top: 6px;
+  font-size: var(--fs-sm);
   line-height: 1.7;
 }
 
