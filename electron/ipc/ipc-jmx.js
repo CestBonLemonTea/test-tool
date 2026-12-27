@@ -372,7 +372,7 @@ function register(deps) {
   /**
    * jmx 只读详情（L1）。
    *
-   * 入参：{ file } —— 绝对路径，或相对「设置 → 压测」jmxDir 的路径。
+   * 入参：{ file } —— 绝对路径，或相对「设置 → 目录配置 → 压测脚本」jmxDir 的路径。
    * 出参：{ ok:true, file, size, modifiedAt, testPlan, threadGroups, samplers,
    *         configs, variables, assertionCount, summary,
    *         editable: { stamp, groups:[{index,name,numThreads,rampUp,loops}],

@@ -371,7 +371,7 @@ export default function NotesPage() {
                   <StateEmpty
                     kind="failed"
                     object="笔记"
-                    desc="到「设置 → 笔记」里改成你的目录，改完点「重新扫描」"
+                    desc="到「设置 → 目录配置 → 测试笔记」里改成你的目录，改完点「重新扫描」"
                     detail={data.error}
                     action={{ label: '重新扫描', onClick: load }}
                   />

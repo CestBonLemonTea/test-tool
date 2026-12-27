@@ -684,7 +684,8 @@ export default function SettingsPage({ boot, onChanged }: Props) {
     try {
       const res = await api.saveSettings(patch);
       /*
-       * 被拒的键（jmeterPath / pythonPath / mvnPath / javaHome 四个可执行路径）：
+       * 被拒的键（jmeterPath / pythonPath / mvnPath / javaHome 四个可执行路径，
+       * 以及 workspaceDir / casesDir 等 8 个目录类设置）：
        * 后端一个字都没写、保留旧值，回执里带 rejected: [{key, code, message}]。
        * 原来这里不看回执，一律 toast「已保存」—— 键没存进去却报成功，就是谎报。
        * 现在改成警告级并把「哪一项、为什么、错误码」说全；
@@ -798,8 +799,16 @@ export default function SettingsPage({ boot, onChanged }: Props) {
   const doExport = async (includeSecrets: boolean) => {
     try {
       const res = await api.exportData(includeSecrets);
-      if (res && res.ok) toast(`已导出 ${res.count} 条`);
-      else if (res && res.message) toast(res.message, 'error');
+      if (res && res.ok) {
+        const masked = Number(res.maskedFields) || 0;
+        if (res.containsSecrets) {
+          // 含明文导出不脱敏，回执必须说实话（普通导出才有 maskedFields）
+          toast(`已导出 ${res.count} 条（含明文密码，未做脱敏，请勿外发）`, 'warning');
+        } else {
+          const maskedNote = masked > 0 ? `，其中 ${masked} 个字段已脱敏` : '（未命中需脱敏字段）';
+          toast(`已导出 ${res.count} 条${maskedNote}`);
+        }
+      } else if (res && res.message) toast(res.message, 'error');
     } catch (e: any) {
       toast('导出失败：' + (e && e.message ? e.message : e), 'error');
     }
@@ -1420,13 +1429,13 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             导入 / 导出
           </div>
           <div style={{ flex: 1 }} className="muted">
-            JSON 用来搬家（合并导入、保留原 id、带关联和选项）；.db 用来回滚（整库覆盖）
+            JSON 只导集合记录（含关联和选项），不含用例通过状态、执行明细、AI 配置和 PIN；完整回滚 / 换机用 .db（本机密码需重录）
           </div>
           <Space>
             {/*
               四个按钮差别大，光看文字分不清（用户要求加 hover 提示）：
-                导出整库   → .db 数据库文件（整库，可回滚）
-                导出       → JSON（搬家/分享，密码加密或不含）
+                导出整库   → .db 数据库文件（整库，含用例通过状态/执行明细/设置，可回滚）
+                导出       → JSON（集合记录+关联+选项，不含用例通过状态/执行明细/AI 配置/PIN）
                 导出含密码 → JSON + 明文密码（只在本机用）
                 导入       → JSON 合并 或 .db 整库覆盖
             */}
@@ -1435,9 +1444,9 @@ export default function SettingsPage({ boot, onChanged }: Props) {
                 <div style={{ lineHeight: 1.7 }}>
                   <div>导出整个 <b>data.db</b> 数据库文件</div>
                   <div className="muted" style={{ fontSize: 12 }}>
-                    · 包含所有集合 + 关联 + 选项配置
+                    · 包含所有集合、用例通过状态、执行明细、关联和设置
                     <br />· 用「恢复」能整库回滚到这个状态
-                    <br />· 换机器时优先用这个
+                    <br />· 换机器完整搬家用这个；本机密码需重录
                   </div>
                 </div>
               }
@@ -1454,6 +1463,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
                   <div className="muted" style={{ fontSize: 12 }}>
                     · 适合分享给别人 / 提交到仓库
                     <br />· 导入时是<b>合并</b>，不会覆盖现有数据
+                    <br />· <b>不含</b>用例通过状态、执行明细、AI 配置和 PIN
                     <br />· 需要密码也带走？用右边「导出含密码」
                   </div>
                 </div>
@@ -1473,6 +1483,7 @@ export default function SettingsPage({ boot, onChanged }: Props) {
                       · 只在自己机器间搬运用
                       <br />· <b style={{ color: 'var(--danger)' }}>别外发、别进 git</b>
                       <br />· 含 DPAPI 密文解出来的原始密码
+                      <br />· 同样不含用例通过状态、执行明细、AI 配置和 PIN
                     </div>
                   </div>
                 }

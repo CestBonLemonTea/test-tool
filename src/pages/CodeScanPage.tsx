@@ -1005,7 +1005,7 @@ export default function CodeScanPage({ onNavigate }: CodeScanPageProps = {}) {
         size="small"
         style={{ width: 300 }}
         value={root}
-        placeholder="留空 = 用「设置 → 开发环境」里的项目目录"
+        placeholder="留空 = 用「设置 → 目录配置 → 项目代码」里的项目目录"
         onChange={(e) => setRoot(e.target.value)}
       />
       <Button size="small" icon={<FolderOpenOutlined />} onClick={doPick}>
@@ -1169,7 +1169,7 @@ export default function CodeScanPage({ onNavigate }: CodeScanPageProps = {}) {
                   object={covKind === 'page' ? '页面覆盖结果' : '接口覆盖结果'}
                   desc={
                     slot.error
-                      ? '目录不对、代码太大或后端报错都可能读不到：到「设置 → 开发环境」改项目目录，或直接在上面「选目录」换一个再试'
+                      ? '目录不对、代码太大或后端报错都可能读不到：到「设置 → 目录配置 → 项目代码」改项目目录，或直接在上面「选目录」换一个再试'
                       : covKind === 'page'
                         ? '把代码里真正跳转的页面和「页面元素」记录比一遍，找出没测到的'
                         : '把代码里真正调用的接口和「接口记录」比一遍，找出没测到的'
@@ -1290,7 +1290,7 @@ export default function CodeScanPage({ onNavigate }: CodeScanPageProps = {}) {
                   object="依赖检查结果"
                   desc={
                     slot.error
-                      ? '目录不对或没有可解析的 pom / requirements：到「设置 → 开发环境」改项目目录，或直接在上面「选目录」换一个再试'
+                      ? '目录不对或没有可解析的 pom / requirements：到「设置 → 目录配置 → 项目代码」改项目目录，或直接在上面「选目录」换一个再试'
                       : '扫 pom.xml / requirements.txt：同一声明重复、版本不一致、占位符没定义'
                   }
                   detail={slot.detail || undefined}
@@ -1358,7 +1358,7 @@ export default function CodeScanPage({ onNavigate }: CodeScanPageProps = {}) {
                   object="代码体检结果"
                   desc={
                     slot.error
-                      ? '目录不对、代码太大或后端报错都可能读不到：到「设置 → 开发环境」改项目目录，或直接在上面「选目录」换一个再试'
+                      ? '目录不对、代码太大或后端报错都可能读不到：到「设置 → 目录配置 → 项目代码」改项目目录，或直接在上面「选目录」换一个再试'
                       : '按勾选的规则扫一遍：密码/Token 写死、脆弱定位、弱断言，按高中低危分级'
                   }
                   detail={slot.detail || undefined}

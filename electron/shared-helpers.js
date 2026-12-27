@@ -162,7 +162,7 @@ function prepareLaunch(settings, saveSettings, jmxFile) {
     return {
       ok: false,
       code: 'JMETER_NOT_FOUND',
-      message: '没找到 JMeter。请到「设置 → 压测」里点「选择…」指定 jmeter.bat 的路径（通常在 JMeter 安装目录的 bin 下）'
+      message: '没找到 JMeter。请到「设置 → 开发环境 → JMeter」里点「选择…」指定 jmeter.bat 的路径（通常在 JMeter 安装目录的 bin 下）'
     };
   }
 

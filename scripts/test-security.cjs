@@ -895,6 +895,53 @@ check('结构：ipc-guard 是唯一注册入口（router 由它构造）',
     );
     await call('settings:set', { closeAction: 'tray' });
 
+    /* 8.3 v1.19.2：目录类设置（8 个目录键）同样拒绝盘符根 / 系统目录；不写库、不触发工作区派生 */
+    {
+      const dirBefore = await call('settings:get');
+      const driveRoot = path.parse(tmp).root;
+      const sysDir = process.env.SystemRoot || 'C:\\Windows';
+      const dirBadCases = [
+        ['workspaceDir', driveRoot, '把盘符根当工作区'],
+        ['casesDir', sysDir, '把 Windows 目录当用例目录'],
+        ['notesDir', path.join(sysDir, 'System32'), '把系统子目录当笔记目录']
+      ];
+      for (const [key, value, why] of dirBadCases) {
+        const res = await call('settings:set', { [key]: value });
+        const hit = ((res && res.rejected) || []).find((r) => r.key === key);
+        check(
+          '目录设置：' + why + ' → 整键拒绝（FORBIDDEN_DIR）',
+          !!hit && hit.code === 'FORBIDDEN_DIR' && typeof hit.message === 'string' && hit.message.length > 8,
+          { rejected: res && res.rejected, key, value }
+        );
+        const after = await call('settings:get');
+        check(
+          '目录设置：' + why + ' → 没写进去，也没触发工作区派生 / 建目录',
+          after[key] === dirBefore[key] && !(res && res.dirSync),
+          { before: dirBefore[key], after: after[key], dirSync: res && res.dirSync }
+        );
+      }
+      const legalDir = path.join(tmp, 'settings-dir-ok');
+      fs.mkdirSync(legalDir, { recursive: true });
+      const okDir = await call('settings:set', { casesDir: legalDir });
+      check(
+        '目录设置：普通目录照常保存（不是一刀切拦死）',
+        okDir.casesDir === legalDir && !okDir.rejected,
+        { casesDir: okDir.casesDir, rejected: okDir.rejected }
+      );
+      const mixedDir = await call('settings:set', { casesDir: driveRoot, clipboardClearSeconds: 33 });
+      check(
+        '目录设置：同一个 patch 里别的键照常生效（只拒目录键）',
+        mixedDir.clipboardClearSeconds === 33 &&
+          !!mixedDir.rejected &&
+          mixedDir.rejected.length === 1 &&
+          mixedDir.rejected[0].key === 'casesDir',
+        mixedDir
+      );
+      await call('settings:set', { clipboardClearSeconds: 30 });
+      const back = await call('settings:get');
+      check('目录设置：被拒后 casesDir 仍是上一次的合法目录', back.casesDir === legalDir, back.casesDir);
+    }
+
   /* ============================================================
    * 9. 写入路径归一（v0.99.0）
    *

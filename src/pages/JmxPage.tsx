@@ -785,7 +785,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
     const code = (res && res.code) || '';
     const msg = (res && res.message) || '';
     if (code === 'JMETER_NOT_FOUND') {
-      toast('没找到 JMeter —— 请到「设置 → 压测」里指定 bin\\jmeter.bat', 'error');
+      toast('没找到 JMeter —— 请到「设置 → 开发环境 → JMeter」里指定 bin\\jmeter.bat', 'error');
       return;
     }
     if (code === 'JMX_NOT_FOUND' || code === 'NO_FILE') {
@@ -1415,7 +1415,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
           showIcon
           style={{ marginBottom: 12 }}
           message="没找到 JMeter"
-          description="到「设置 → 压测」里指定 jmeter.bat 路径，之后就能在列表里一键打开脚本编辑。"
+          description="到「设置 → 开发环境 → JMeter」里指定 jmeter.bat 路径，之后就能在列表里一键打开脚本编辑。"
         />
       ) : null}
 
@@ -1565,7 +1565,7 @@ export default function JmxPage({ onNavigate }: JmxPageProps = {}) {
                     size="page"
                     kind="failed"
                     object="jmx 索引"
-                    desc="目录没配、路径写错或没有读权限都可能读不到：到「设置 → 压测」改成你的 jmx 目录，或者先换个目录"
+                    desc="目录没配、路径写错或没有读权限都可能读不到：到「设置 → 目录配置 → 压测脚本」改成你的 jmx 目录，或者先换个目录"
                     detail={slot.detail || slot.error}
                     action={{ label: '重新扫描', onClick: load }}
                     secondary={{ label: '打开目录', onClick: openDir }}

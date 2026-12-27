@@ -239,7 +239,9 @@ const unit = [
 'test-backrefs.cjs',
 'test-env-check.cjs',
 'test-data-pool.cjs',
-'test-data-health.cjs'
+'test-data-health.cjs',
+// v1.19.2：说明与界面口径对齐（文档真相 / 旧设置指引清零 / 导出与脱敏回执 / 发一次原因 / 目录校验接线）
+'test-doc-alignment.cjs'
 ];
 
 /**

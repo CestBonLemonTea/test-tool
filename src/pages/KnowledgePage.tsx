@@ -311,7 +311,7 @@ export default function KnowledgePage() {
                   <StateEmpty
                     kind="failed"
                     object="知识库文档"
-                    desc="到「设置 → 知识库」里改成你的目录，改完点「重新扫描」"
+                    desc="到「设置 → 目录配置 → 知识库」里改成你的目录，改完点「重新扫描」"
                     detail={data.error}
                     action={{ label: '重新扫描', onClick: load }}
                   />

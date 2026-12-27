@@ -606,7 +606,10 @@ function runSourceTests() {
   check('RecordDetail 引用 ApiSendPanel（import + 渲染）', /import ApiSendPanel/.test(rd) && rd.indexOf('<ApiSendPanel') > 0);
   check('RecordDetail 头部有「发一次」按钮文案', rd.indexOf('>\n              发一次\n            </Button>') > 0 || /\n\s*发一次\s*\n\s*<\/Button>/.test(rd));
   check('「发一次」按钮：size="small" type="primary" + loading={sendBusy} + disabled={!sendTarget.ready}', /size="small"\s+type="primary"\s+loading=\{sendBusy\}\s+disabled=\{!sendTarget\.ready\}\s+onClick=\{sendOnce\}/.test(rd));
-  check('「发一次」按钮只在 isApis 时渲染（包在 {isApis ? … : null} 里）', /\{isApis \? \(\s*<Tooltip[\s\S]{0,1400}?发一次[\s\S]{0,200}?\) : null\}/.test(rd));
+  check(
+    '「发一次」按钮只在 isApis 时渲染（isApis 分支以 api-send-action 包裹，仍以 : null 收尾）',
+    /\{isApis \? \(\s*<span className="api-send-action">[\s\S]{0,3200}?\) : null\}/.test(rd)
+  );
   const idxHeadExtra = rdCode.indexOf('const headExtra = (');
   const idxSendBtn = rdCode.indexOf('aria-label="发一次');
   const idxEditBtn = rdCode.indexOf('icon={<EditOutlined />} onClick={onEdit}');
@@ -617,6 +620,25 @@ function runSourceTests() {
   );
   check('按钮有 Tooltip，禁用时标题来自 sendTarget.reason', /<Tooltip[\s\S]{0,400}?sendTarget\.reason[\s\S]{0,400}?<Button/.test(rd));
   check('disabled 按钮外包一层 span 以接住悬停（api-send-trigger-wrap）', rd.indexOf('api-send-trigger-wrap') > 0);
+  check(
+    '禁用原因常显在按钮旁（不只藏在 Tooltip 里）',
+    /\{!sendTarget\.ready \? \([\s\S]{0,400}?className="api-send-reason"[\s\S]{0,400}?\{sendTarget\.reason\}/.test(rd)
+  );
+  check(
+    '常显原因可聚焦、可被读屏读到（role="status" + tabIndex={0} + aria-live）',
+    /className="api-send-reason"[\s\S]{0,400}?role="status"[\s\S]{0,200}?tabIndex=\{0\}[\s\S]{0,200}?aria-live="polite"/.test(rd)
+  );
+  check(
+    '禁用时按钮用 aria-describedby 关联同一 id 的原因文本',
+    /id="api-send-reason"/.test(rd) && /aria-describedby=\{!sendTarget\.ready \? 'api-send-reason' : undefined\}/.test(rd)
+  );
+  check(
+    '常显原因样式在 06-api-send.css（可换行 + focus-visible）且已聚合进 styles.css',
+    /\.api-send-action\s*\{[\s\S]{0,300}?flex-wrap:\s*wrap/.test(css06) &&
+      /\.api-send-reason\s*\{[\s\S]{0,400}?overflow-wrap:\s*anywhere/.test(css06) &&
+      /\.api-send-reason:focus-visible\s*\{/.test(css06) &&
+      cssAll.indexOf('.api-send-reason') >= 0
+  );
 
   // ---- RecordDetail：发送逻辑 ----
   check('渲染层调用 api.sendApi 只有一处（(api as any).sendApi）', (rd.match(/\(api as any\)\.sendApi/g) || []).length === 1, (rd.match(/\(api as any\)\.sendApi/g) || []).length);

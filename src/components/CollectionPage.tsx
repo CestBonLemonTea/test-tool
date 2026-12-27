@@ -1046,8 +1046,11 @@ export default function CollectionPage({
        *   那里有明确的二次确认。
        */
       const res = await api.exportData(false, conf.key);
-      if (res && res.ok) toast(`已导出 ${res.count} 条${res.file ? '：' + res.file : ''}`);
-      else if (res && res.message) toast(res.message, 'warning');
+      if (res && res.ok) {
+        const masked = Number(res.maskedFields) || 0;
+        const maskedNote = masked > 0 ? `，其中 ${masked} 个字段已脱敏` : '（未命中需脱敏字段）';
+        toast(`已导出 ${res.count} 条${maskedNote}${res.file ? '：' + res.file : ''}`);
+      } else if (res && res.message) toast(res.message, 'warning');
     } catch (e: any) {
       toast('导出失败：' + (e && e.message ? e.message : e), 'error');
     } finally {

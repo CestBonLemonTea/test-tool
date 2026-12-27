@@ -4,6 +4,17 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.19.2（文案与安全收尾：说明对齐界面 + 导出边界说清 + "发一次"原因常显 + 目录设置校验）**：
+
+- 背景：2026-12-28 从「小团队唯一测试人员、轻量维护」视角做完整体评审后，先落地风险最小的一组收尾：不新增入口 / AI 能力 / 集成，只修说明、补可见反馈、收掉最后一个安全待办。
+- 文档对齐：`README.md` 修正「不装任何数据库驱动」的误导（改为不连接公司业务数据库，平台本地数据用 SQLite）；许可证从 package.json 的 MIT 改为 UNLICENSED，与 README「未声明开源许可」统一；README 文档索引补 `脱敏收敛建议.md`；`docs/接续指南.md` 修正版本 / 测试数 / SCHEMA_VERSION / IPC 方法数 / IPC 域数量 / 集合数量 / 文档清单，命令区不再写死过期测试数，§9 改成「待办 / 已修 / 不做」三态并移出已修项，补本版修复的目录校验。
+- 应用内设置指引：用例 / 知识库 / 测试笔记 / 压测脚本 / JMeter / 项目代码的报错或空态提示改为真实分区名（目录配置 → 测试用例 / 知识库 / 测试笔记 / 压测脚本 / 项目代码；开发环境 → JMeter），覆盖 `CasePage`、`JmxPage`、`NotesPage`、`KnowledgePage`、`CodeScanPage`、`CodeRunnerPage`、`ScriptTemplatesDrawer`、`ScriptGenPage` 注释、`shared/runners.js`、`electron/jmeter-run.js`、`electron/shared-helpers.js`、`ipc-jmx` 注释。
+- 导出说明与回执：设置页不再说「JSON 用来搬家」，明确 JSON 只导集合记录 + 关联 + 选项，不含用例通过状态、执行明细、AI 配置和 PIN；完整回滚 / 换机用 `.db`（本机密码需重录）；各按钮 Tooltip 同步；README 补「导出怎么选」；集合页 / 设置页普通导出回执显示命中脱敏字段数，含明文密码导出单独警告且不冒充已脱敏。
+- 「发一次」原因常显：`RecordDetail` 在按钮置灰时把 `sendTarget.reason` 常显在按钮旁（可聚焦、`role="status"`、`aria-describedby` 关联），Tooltip 保留；**只认绑定站点、不跟随当前环境**的安全规则未改。`06-api-send.css` 加 `.api-send-action` / `.api-send-reason` 并重拼 `src/styles.css`。
+- 目录设置校验：`settings:set` 对 `DIR_SETTING_KEYS`（workspaceDir / casesDir / jmxDir / reportDir / allureDir / kbDir / notesDir / projectDir）复用 `isForbiddenScanRoot`，盘符根 / Windows 等系统目录 / 指向它们的目录联接整键拒绝（`FORBIDDEN_DIR`），不写库、不触发工作区派生与建目录；空串仍放行；普通目录与同一 patch 里的其它键照常保存。
+- 测试：`test-security.cjs` 226→235（新增 8.3 目录键拒绝 / 不落库 / 不派生 / 正例 / 混合 patch），`test-api-send.cjs` 241→245（常显原因 / 可聚焦 / aria-describedby / 样式聚合），`test-io-tooltip.cjs` 22→27（导出边界文案与脱敏回执），新增 `test-doc-alignment.cjs` 26 项（版本 / 许可 / 文档 / §9 三态 / 旧设置路径清零 / 目录校验接线）。
+- 验证：unit **150 套件 / 13088 项**（13076 通过 + 12 项显式跳过，113.0s）；`npm run check` 0 错 0 警（176 脚本）；不改数据库结构（仍 13）、不改 IPC 方法数（158）、不改脱敏引擎与 AI / MCP 行为。
+
 **v1.19.1（修复文本框里连续三个星号 `***` 的「中间凸起来」：Cascadia Code 的 `***` 连字，给文本框关掉连字）**：
 
 - 反馈：在数据脱敏输入框里输入正好 3 个 `*`（如 `loginName:12***3456@qq.c***`）时中间那颗星看着抬高/凸起，4 个以上正常。

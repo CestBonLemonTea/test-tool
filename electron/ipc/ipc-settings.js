@@ -87,6 +87,32 @@ function register(deps) {
     }
 
     /**
+     * v1.19.2：目录类设置也过一道「可信根」校验。
+     *
+     * 原来只校验上面 4 个会被执行的路径；workspaceDir / casesDir 等 8 个目录键
+     * 传什么写什么，写进去就会被当成平台信任的读写根，工作区变化时还会立刻
+     * 派生并建子目录（settings:set 的 patch 不是 file/dir 形参，ipc-guard 总表
+     * 管不到）。这里复用扫描根同一套口径：盘符根、Windows/Program Files/
+     * ProgramData 及指向它们的目录联接一律整键拒绝，不进 settings、也不触发
+     * 工作区派生。空串仍然放行（= 清空，走自动推导 / 回到未配置）。
+     */
+    const rejectedDirKeys = new Set();
+    for (const key of sharedHelpers.DIR_SETTING_KEYS) {
+      if (!patch || patch[key] === undefined) continue;
+      const raw = patch[key];
+      const text = raw === null ? '' : String(raw).trim();
+      if (!text) continue;
+      if (sharedHelpers.isForbiddenScanRoot(text)) {
+        rejected.push({
+          key,
+          code: 'FORBIDDEN_DIR',
+          message: '这个目录不能作为工作区或数据目录：' + text + '（盘符根、Windows、Program Files 等系统目录不行）'
+        });
+        rejectedDirKeys.add(key);
+      }
+    }
+
+    /**
      * 其余白名单键：**写入前**过一遍 schema 的归一（v0.99.0）。
      *
      * 为什么改到这里（改造前是「写库存原值、读出来再归一」）：
@@ -115,6 +141,7 @@ function register(deps) {
     const plain = {};
     for (const key of allowed) {
       if (execKeys.indexOf(key) >= 0) continue;
+      if (rejectedDirKeys.has(key)) continue;
       if (key === 'jmeterHideConsole') continue;
       if (!patch || patch[key] === undefined) continue;
       plain[key] = patch[key];
@@ -189,8 +216,13 @@ function register(deps) {
      * 建目录失败（比如把工作区挂在只读盘）只记录在 dirSync.failed 里，不阻塞保存。
      */
     let dirSync = null;
-    if (workspaceDerive.needsWorkspaceSync(patch)) {
-      dirSync = workspaceDerive.applyWorkspaceChange(settings, patch, {
+    let dirPatch = patch;
+    if (rejectedDirKeys.size) {
+      dirPatch = { ...(patch || {}) };
+      for (const key of rejectedDirKeys) delete dirPatch[key];
+    }
+    if (workspaceDerive.needsWorkspaceSync(dirPatch)) {
+      dirSync = workspaceDerive.applyWorkspaceChange(settings, dirPatch, {
         defaultBase: workspaceDerive.defaultWorkspaceDir(app)
       });
     }

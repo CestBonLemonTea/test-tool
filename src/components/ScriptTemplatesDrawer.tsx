@@ -249,7 +249,7 @@ export default function ScriptTemplatesDrawer({
       const s = await api.settings();
       const dir = (s && s.jmxDir) || '';
       if (!dir) {
-        toast('还没配 jmx 目录 —— 去「设置 → 压测」选一个', 'warning');
+        toast('还没配 jmx 目录 —— 去「设置 → 目录配置 → 压测脚本」选一个', 'warning');
         return;
       }
       const res = await api.jmxReveal(dir);
@@ -264,7 +264,7 @@ export default function ScriptTemplatesDrawer({
     try {
       const res = await api.jmxLaunch();
       if (res && res.ok) toast('JMeter 已启动，把代码粘到对应元件里');
-      else toast((res && res.message) || '启动失败：去「设置 → 压测」指定 bin\\jmeter.bat', 'warning');
+      else toast((res && res.message) || '启动失败：去「设置 → 开发环境 → JMeter」指定 bin\\jmeter.bat', 'warning');
     } catch (e: any) {
       toast('启动失败：' + (e && e.message ? e.message : e), 'error');
     }

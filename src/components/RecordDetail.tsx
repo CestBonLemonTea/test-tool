@@ -1814,30 +1814,45 @@ export default function RecordDetail({
       {/*
         v1.16.0「发一次」：只在接口记录（isApis）出现，放在「编辑」左边。
         这是全应用唯一的手动发请求入口：只有点击才发、一次一条、不批量、不自动重发。
-        拼不出合法 http(s) 地址时置灰，悬停（Tooltip）说明原因；busy 时 loading 防连点（另有 sendGateRef 同步兜底）。
+        拼不出合法 http(s) 地址时置灰，原因常显在按钮旁（可聚焦、可被读屏读到），Tooltip 保留；
+        busy 时 loading 防连点（另有 sendGateRef 同步兜底）。只认绑定站点的规则不变。
       */}
       {isApis ? (
-        <Tooltip
-          title={
-            sendTarget.ready
-              ? '发送一次：' + String(data.method || 'GET').trim().toUpperCase() + ' ' + sendTarget.url
-              : sendTarget.reason
-          }
-        >
-          {/* disabled 的 antd Button 不触发鼠标事件：外面包一层 span，悬停才能出 Tooltip */}
-          <span className="api-send-trigger-wrap">
-            <Button
-              size="small"
-              type="primary"
-              loading={sendBusy}
-              disabled={!sendTarget.ready}
-              onClick={sendOnce}
-              aria-label="发一次：向绑定的站点发送这条接口请求（手动，只发一条）"
+        <span className="api-send-action">
+          {!sendTarget.ready ? (
+            <span
+              className="api-send-reason"
+              id="api-send-reason"
+              role="status"
+              tabIndex={0}
+              aria-live="polite"
             >
-              发一次
-            </Button>
-          </span>
-        </Tooltip>
+              {sendTarget.reason}
+            </span>
+          ) : null}
+          <Tooltip
+            title={
+              sendTarget.ready
+                ? '发送一次：' + String(data.method || 'GET').trim().toUpperCase() + ' ' + sendTarget.url
+                : sendTarget.reason
+            }
+          >
+            {/* disabled 的 antd Button 不触发鼠标事件：外面包一层 span，悬停才能出 Tooltip */}
+            <span className="api-send-trigger-wrap">
+              <Button
+                size="small"
+                type="primary"
+                loading={sendBusy}
+                disabled={!sendTarget.ready}
+                onClick={sendOnce}
+                aria-label="发一次：向绑定的站点发送这条接口请求（手动，只发一条）"
+                aria-describedby={!sendTarget.ready ? 'api-send-reason' : undefined}
+              >
+                发一次
+              </Button>
+            </span>
+          </Tooltip>
+        </span>
       ) : null}
       <Button size="small" icon={<EditOutlined />} onClick={onEdit}>
         编辑

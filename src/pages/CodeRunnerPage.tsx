@@ -148,7 +148,7 @@ const ENV_HINT: Record<string, string> = {
   java: '请安装 JDK 17+（Maven 用 JAVA_HOME 找 JDK）',
   javac: '只有 JRE 跑不了 javac —— 需要 JDK 不是 JRE，装完 JDK 后把 JAVA_HOME 指过去',
   mvn: '请安装 Maven 3.8+',
-  jmeter: '请在「设置 → 压测」里配置 JMeter 路径'
+  jmeter: '请在「设置 → 开发环境 → JMeter」里配置 JMeter 路径'
 };
 
 /**

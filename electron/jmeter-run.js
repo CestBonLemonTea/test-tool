@@ -544,7 +544,7 @@ function checkEnvironment(opts) {
   const fs = o.fs || fsDefault;
   const raw = String(o.jmeterPath == null ? '' : o.jmeterPath).trim();
   if (!raw) {
-    return { ok: false, code: 'NO_JMETER', message: '还没有指定 JMeter（设置 → 压测 → JMeter 路径，指到 bin\\jmeter.bat）' };
+    return { ok: false, code: 'NO_JMETER', message: '还没有指定 JMeter（设置 → 开发环境 → JMeter，指到 bin\\jmeter.bat）' };
   }
   if (!/\.bat$/i.test(raw)) {
     if (/\.cmd$/i.test(raw)) {

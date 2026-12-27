@@ -63,6 +63,30 @@ check('导出整库说明可回滚', /回滚/.test(setSrc), 'no rollback');
 check('导出说明不含密码', /不含密码明文/.test(setSrc), 'no mention');
 check('导出含密码有风险提示', /别外发|别进 git/.test(setSrc), 'no warning');
 check('导入说明 JSON/.db 区别', /合并/.test(setSrc) && /整库覆盖/.test(setSrc), 'no diff');
+check('导出说明不再自称「JSON 用来搬家」', !/JSON 用来搬家/.test(setSrc), 'old claim remains');
+check(
+  '设置页说明写明 JSON 不含用例通过状态、执行明细、AI 配置和 PIN，完整回滚/换机用 .db',
+  /JSON 只导集合记录[\s\S]{0,160}?不含用例通过状态、执行明细、AI 配置和 PIN/.test(setSrc) &&
+    /完整回滚 \/ 换机用 \.db/.test(setSrc),
+  'export scope wording missing'
+);
+check(
+  '导出整库 Tooltip 写明含用例通过状态 / 执行明细 / 设置，且换机要重录密码',
+  /包含所有集合、用例通过状态、执行明细、关联和设置/.test(setSrc) && /本机密码需重录/.test(setSrc),
+  'db scope wording missing'
+);
+check(
+  '集合页导出回执带脱敏字段数',
+  /const masked = Number\(res\.maskedFields\) \|\| 0;/.test(collSrc) && /其中 \$\{masked\} 个字段已脱敏/.test(collSrc),
+  'no maskedFields receipt'
+);
+check(
+  '设置页导出回执带脱敏字段数；含明文导出发警告，不冒充「已脱敏」',
+  /const masked = Number\(res\.maskedFields\) \|\| 0;/.test(setSrc) &&
+    /其中 \$\{masked\} 个字段已脱敏/.test(setSrc) &&
+    /含明文密码，未做脱敏，请勿外发/.test(setSrc),
+  'no maskedFields / plaintext warning'
+);
 
 /* ============================================================
  * 4. 不只集合页，其他页面的 IO 按钮也该有提示（抽查）

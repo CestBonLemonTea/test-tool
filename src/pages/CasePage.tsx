@@ -861,7 +861,7 @@ export default function CasePage({ onOpenApi, openCase, onOpenedCase }: Props) {
                     size="page"
                     kind="failed"
                     object="用例索引"
-                    desc="目录没配、路径写错或没有读权限都可能读不到：到「设置 → 用例目录」改一下，或者先换个目录"
+                    desc="目录没配、路径写错或没有读权限都可能读不到：到「设置 → 目录配置 → 测试用例」改一下，或者先换个目录"
                     detail={slot.detail || slot.error}
                     action={{ label: '重新扫描', onClick: () => load(true) }}
                     secondary={{ label: '打开目录', onClick: openDir }}

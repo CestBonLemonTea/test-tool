@@ -36,7 +36,7 @@ const RUNNERS = {
      */
     build(ctx) {
       if (!ctx.java) return { error: '找不到 java，请先装 JDK' };
-      if (!ctx.jmeter) return { error: '找不到 JMeter，请在「设置 → 压测」里配路径' };
+      if (!ctx.jmeter) return { error: '找不到 JMeter，请在「设置 → 开发环境 → JMeter」里配路径' };
       const libDir = path.join(ctx.jmeter, 'lib');
       // Windows 的 classpath 分隔符是 ;
       const cp = path.join(libDir, '*');

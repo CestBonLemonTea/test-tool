@@ -1109,7 +1109,7 @@ export default function ScriptGenPage({ onNavigate }: ScriptGenPageProps = {}) {
                   <label>测试计划名</label>
                   <Input size="small" value={planName} onChange={(e) => setPlanName(e.target.value)} />
                 </div>
-                {/* 版本不用去设置里翻：生成时取「设置 → 压测」的 JMeter，这里只说结果 */}
+                {/* 版本不用去设置里翻：生成时取「设置 → 开发环境」的 JMeter，这里只说结果 */}
                 <div className="scriptgen-field">
                   <label>JMeter 版本</label>
                   <div className="muted" style={{ fontSize: 12, lineHeight: '22px' }}>

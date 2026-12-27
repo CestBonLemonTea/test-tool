@@ -9097,6 +9097,33 @@ body {
   align-items: center;
 }
 
+/* v1.19.2：「发一次」拼不出地址时，原因常显在按钮旁（不只藏在 Tooltip 里）。
+   允许换行、可聚焦；完整原因仍然同时放在 Tooltip 与 aria-describedby 里。 */
+.api-send-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.api-send-reason {
+  max-width: 320px;
+  color: var(--muted, #5a6275);
+  font-size: var(--fs-sm, 12px);
+  line-height: 1.45;
+  text-align: right;
+  overflow-wrap: anywhere;
+}
+
+.api-send-reason:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+  border-radius: 2px;
+}
+
 .api-send-panel {
   display: flex;
   flex-direction: column;
