@@ -23,6 +23,7 @@
  */
 
 const { blockByKey } = require('./configBlocks.js');
+const { accountKeyOf, duplicateAccountKeysHint } = require('./accountLabels.js');
 
 /** 生成器版本号（写进文件头，方便以后按版本做迁移） */
 const CONFIG_SCHEMA_VERSION = 1;
@@ -310,10 +311,13 @@ function generateConfig(input = {}) {
   const acc = blocks.accounts || {};
   const accItems = Array.isArray(acc.items) ? acc.items.filter((x) => x && (x.label || x.account)) : [];
   if (accItems.length) {
+    // 用途重名只提醒、不拦生成：生成的 accounts 段会出现两个同名键（见 shared/accountLabels.js）
+    const dupHint = duplicateAccountKeysHint(accItems);
+    if (dupHint) warnings.push(dupHint);
     out.push('# 测试账号：username 来自「网站管理」，password 是环境变量占位符');
     out.push('accounts:');
     for (const it of accItems) {
-      const label = String(it.label || it.account || '').trim() || 'account';
+      const label = accountKeyOf(it) || 'account';
       const account = String(it.account || '').trim();
       // 环境变量名：先试中文保留原名（剥不出 ASCII 时用账号兜底）
       const envKey = envNameOf(label, 'ACCOUNT', [account]);

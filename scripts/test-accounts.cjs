@@ -296,8 +296,9 @@ check('openUrl 去掉多余斜杠', mainSrc.indexOf("replace(/^\\/+/") >= 0, 'no
 const editorSrc3 = fs.readFileSync(path.join(__dirname, '..', 'src', 'components', 'AccountsEditor.tsx'), 'utf8');
 check('AccountRow 有 tags 字段', /tags: string\[\]/.test(editorSrc3), 'no tags field');
 check('parseAccounts 解析 tags', /tags: accountTagsOf\(x\)/.test(editorSrc3), 'not parsed');
-check('备注填了则标签禁用', /disabled=\{r\.tags\.length > 0\}/.test(editorSrc3), 'note not disabled');
-check('标签选了则备注禁用', /disabled=\{String\(r\.note \|\| ''\)\.trim\(\)\.length > 0\}/.test(editorSrc3), 'tags not disabled');
+// v1.20.0：两样不再二选一 —— 备注和标签可以同时填，编辑态两处 disabled 都已拿掉
+check('备注填了则标签不禁用（两样可并存）', !/disabled=\{r\.tags\.length > 0\}/.test(editorSrc3), 'note still disabled');
+check('标签选了则备注不禁用（两样可并存）', !/disabled=\{String\(r\.note \|\| ''\)\.trim\(\)\.length > 0\}/.test(editorSrc3), 'tags still disabled');
 check('标签用 mode=tags（可自定义）', /mode="tags"/.test(editorSrc3), 'no tags mode');
 check('表头是「备注 / 标签」', /备注 \/ 标签/.test(editorSrc3), 'no header');
 check('dropEmptyAccounts 把 tags 算非空', /accountTagsOf\(r\)\.length/.test(editorSrc3), 'tags not counted');

@@ -4,6 +4,17 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.20.0（账号备注/标签不再二选一 + 用途重名软提醒）**：
+
+- 背景：用户问「账号的用途和标签是不是定位重复」。评审结论：用途是生成配置与登录时用的键名（`accounts.<用途>`），标签只是可复用的分类展示，两者不合并、不删；但编辑态里备注与标签互相禁用的老限制没必要，且用途重名一直没人提醒。用户 2026-12-28 确认按这个方向做，随后要求发版。
+- 编辑表单（`src/components/AccountsEditor.tsx`）：备注输入框不再因「已选标签」禁用，标签下拉不再因「已写备注」禁用，两样可同时填；标签 placeholder 改为「选或新建标签（可多个）」；原「二选一」注释改写为说明两者可并存。只读视图与数据层原本就支持并存，未改。
+- 重名口径唯一事实源（新增 `shared/accountLabels.js`）：`accountUsageOf` 取用途去首尾空格；`accountKeyOf` 有用填写用途、没填退回账号名（与生成时 `accounts.<键>` 一致）、都空返回空串不参与查重；`duplicateAccountKeys` 按首次出现顺序返回 `[{key,count}]`，全是空白的刚添加行不误报；`duplicateAccountKeysHint` 无重名返回空串，有则点名哪个用途重了几次、说明 `accounts` 段会出现同名键、登录按用途名只命中一个、建议改不同的用途名（措辞是提醒不是禁止）。
+- 编辑时（`AccountsEditor`）：有重名才在账号卡片下方渲染 `.account-dup-hint`（`role="status"`、警告图标 + 文案 + 「（不拦你保存）」），没重名 / 空行不出现；样式加在 `src/styles/03-pages.css` 并重拼 `src/styles.css`。
+- 保存后（`src/components/RecordForm.tsx`）：每个 accounts 字段在 `dropEmptyAccounts` 之后用 `parseAccounts` + `duplicateAccountKeysHint` 查重，命中则收集；`api.saveRecord` 成功后先 toast「已保存」/「已新增」，再逐条 `toast(h, 'warning')` 追加黄色提醒，不提前 return、不拦保存。
+- 生成时（`shared/configGen.js`）：账号段改用 `accountKeyOf(it) || 'account'` 作为键（原来手写 `label || account`，行为不变）；`duplicateAccountKeysHint(accItems)` 有提示则 push 进 `warnings`，照常 `ok: true`、两份账号照常写出；`ConfigPage` 原本就展示 `yamlResult.warnings`，未改。
+- 测试：新增 `scripts/test-account-labels.cjs` 63 项（纯函数正反例、真实 `generateConfig` 重名/不重名/无用途/单条、编辑表单源码断言、真实 React + antd 服务端渲染 AccountsEditor 核对提示与禁用状态、序列化/解析保留两样）；`scripts/test-accounts.cjs` 原断言「备注填了则标签禁用 / 标签选了则备注禁用」改为断言「不再禁用」；`scripts/test-dialog-width.cjs` 白名单行号 `RecordForm.tsx:883 → 889`（表单增行导致漂移）。
+- 文档与发版：`scripts/release-notes/v1.20.0.md`、README 当前版本与测试基线、`docs/接续指南.md` 状态表同步。全量 `npm test` 151 套件 / 13197 项（13191 通过 + 6 项显式跳过，本机实测 148.7s）；`npm run check` 0 错 0 警；`build:renderer` / `build:preview` 退出码 0；打包与发布实测见 `docs/接续指南.md` 的 Release 行。
+
 **v1.19.3（AI 定位建议提示词升级：角色 → 锚定名称 → 范围，别带测试数据）**：
 
 - 背景：借鉴「意图定位」里 role + 可访问名 + 范围的思路，做一次只改提示词的小步改进；不新增能力、不改界面和校验。用户 2026-12-28 验收后要求先发一版，故单独发 v1.19.3。

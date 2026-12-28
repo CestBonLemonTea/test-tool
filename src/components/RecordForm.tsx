@@ -13,7 +13,8 @@ import { siteIsEnv } from '../../shared/envResolve';
 import SiteBaseUrlField from './SiteBaseUrlField';
 import { siteFieldHint, siteFormBlockers } from '../features/env/siteBaseUrl';
 import ScenePicker from './ScenePicker';
-import AccountsEditor, { dropEmptyAccounts } from './AccountsEditor';
+import AccountsEditor, { dropEmptyAccounts, parseAccounts } from './AccountsEditor';
+import { duplicateAccountKeysHint } from '../../shared/accountLabels.js';
 import PageElementsEditor, { dropEmptyElements } from './PageElementsEditor';
 import { visibleFields } from '../../shared/runs';
 // 上线结论的三态校验只认 shared/verdict.js 一份（详情页画 Tag 也读它）
@@ -493,11 +494,15 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
     }
     setSaving(true);
     try {
-      // 保存前清理：丢掉完全空的账号行（编辑时不过滤，保存时才过滤）
-      const payload = Object.assign({}, data);
-      for (const f of conf.fields) {
-        if (f.type === 'accounts' && payload[f.key]) {
-          payload[f.key] = dropEmptyAccounts(String(payload[f.key]));
+    // 保存前清理：丢掉完全空的账号行（编辑时不过滤，保存时才过滤）
+    const payload = Object.assign({}, data);
+    /** 账号「用途」重名提醒（v1.20.0）：保存成功后弹黄色轻提示，不拦保存 */
+    const accountDupHints: string[] = [];
+    for (const f of conf.fields) {
+      if (f.type === 'accounts' && payload[f.key]) {
+        payload[f.key] = dropEmptyAccounts(String(payload[f.key]));
+        const dupHint = duplicateAccountKeysHint(parseAccounts(String(payload[f.key])));
+        if (dupHint) accountDupHints.push(dupHint);
           // 原来是数组形态（迁移来的老记录）就还写回数组，别把存储形态改掉
           if (accountsWasArray.current[f.key] && payload[f.key]) {
             try {
@@ -557,9 +562,10 @@ export default function RecordForm({ open, conf, record, prefill, warnings, onCl
         data: payload,
         tags: tagArr,
         favorite
-      });
-      toast(record && record.id ? '已保存' : '已新增');
-      onSaved(saved);
+    });
+    toast(record && record.id ? '已保存' : '已新增');
+    for (const h of accountDupHints) toast(h, 'warning');
+    onSaved(saved);
       onClose();
     } catch (e: any) {
       toast('保存失败：' + (e && e.message ? e.message : e), 'error');

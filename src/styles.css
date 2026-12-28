@@ -3719,6 +3719,25 @@ body {
 .accounts-editor .account-field-wide {
   grid-column: span 3;
 }
+/* 用途重名软提示（v1.20.0）：编辑账号列表时只在真有重名才出现，不拦保存 */
+.accounts-editor .account-dup-hint {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin: 0 0 var(--sp-2);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background: var(--warning-soft);
+  border: 1px solid var(--warning-line);
+  color: var(--text);
+  font-size: var(--fs-xs);
+  line-height: 1.6;
+}
+.accounts-editor .account-dup-hint > .anticon {
+  color: var(--warning);
+  margin-top: 3px;
+  flex: 0 0 auto;
+}
 
 /* 角色标签（显式表达） */
 .role-tags .ant-tag {

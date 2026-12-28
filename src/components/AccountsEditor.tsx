@@ -1,6 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { Input, Button, Select, Tag, Tooltip, Checkbox } from 'antd';
-import { PlusOutlined, DeleteOutlined, CopyOutlined, StarFilled } from '@ant-design/icons';
+import { PlusOutlined, DeleteOutlined, CopyOutlined, StarFilled, WarningOutlined } from '@ant-design/icons';
 import {
   fieldOptions,
   getOptionsSync,
@@ -12,6 +12,7 @@ import {
 import { toast } from '../msg';
 import api from '../api';
 import { clipboardHint } from '../utils/clipboardHint';
+import { duplicateAccountKeys, duplicateAccountKeysHint } from '../../shared/accountLabels.js';
 
 export type AccountRow = {
   label: string;
@@ -427,6 +428,13 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
   }
 
   // 编辑：卡片式（每行一个账号，字段多，表格塞不下）
+  /*
+   * 用途重名的软提示（v1.20.0）：只提醒，不拦保存。
+   * 口径与生成 config.yaml 的警告是同一份（shared/accountLabels.js）——
+   * 用途是 accounts.<用途> 的键，两个账号同名会写出两个同名键，登录只认其中一个。
+   */
+  const dupUses = duplicateAccountKeys(rows);
+  const dupHint = dupUses.length ? duplicateAccountKeysHint(rows) : '';
   return (
     <div className="accounts-editor">
       {rows.map((r, i) => (
@@ -481,13 +489,16 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
             </div>
             <div className="account-field account-field-wide">
               <label>备注 / 标签</label>
-              {/* 二选一：填了备注就不能选标签，选了标签就不能填备注 */}
+              {/*
+                备注和标签不再二选一（v1.20.0）：备注是给这个账号的注意事项，标签是可复用的分类，
+                两样可以同时填。老数据和只读视图本来就把两者并存显示，这里只是把编辑态的
+                disabled 拿掉，和数据层对齐。
+              */}
               <div className="note-tag-row">
                 <Input
                   size="small"
                   value={r.note}
                   placeholder="限制、注意事项…"
-                  disabled={r.tags.length > 0}
                   onChange={(e) => setCell(i, 'note', e.target.value)}
                   style={{ flex: 1 }}
                 />
@@ -495,8 +506,7 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
                   size="small"
                   mode="tags"
                   value={r.tags}
-                  placeholder="或选标签"
-                  disabled={String(r.note || '').trim().length > 0}
+                  placeholder="选或新建标签（可多个）"
                   options={tagOptions}
                   onChange={(v) => {
                     setCell(i, 'tags', v);
@@ -510,6 +520,13 @@ export default function AccountsEditor({ value, onChange, readOnly }: Props) {
           </div>
         </div>
       ))}
+
+      {dupHint ? (
+        <div className="account-dup-hint" role="status">
+          <WarningOutlined />
+          <span>{dupHint}（不拦你保存）</span>
+        </div>
+      ) : null}
 
       {!rows.length ? (
         <div className="muted" style={{ fontSize: 12, padding: '8px 0' }}>
