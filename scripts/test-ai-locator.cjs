@@ -273,6 +273,23 @@ async function main() {
     check('system 说明 *** 是脱敏痕迹', /\*\*\*/.test(sys), 'mask hint missing');
 
     const user = msgs[1].content;
+    /* ---- 2026-12-28：定位思路「角色 → 名字 → 范围」，别带测试数据 ---- */
+    check('system 写明挑选顺序：先认角色 → 再认名字 → 再收范围', /先认角色/.test(sys) && /再认名字/.test(sys) && /再收范围/.test(sys), 'pick order missing');
+    check('「角色」点名原生标签和显式 role 属性', /原生标签/.test(sys) && /\[role="button"\]/.test(sys) && /\[role="dialog"\]/.test(sys), 'role guidance missing');
+    check('「名字」要求整段锚定，并点出「登录」会撞「退出登录」', /整段锚定/.test(sys) && /立即登录/.test(sys) && /退出登录/.test(sys), 'anchor guidance missing');
+    check('给出 CSS 锚定写法：:text-is / [aria-label] / name', /button:text-is\("立即登录"\)/.test(sys) && /\[aria-label="立即登录"\]/.test(sys) && /input\[name="username"\]/.test(sys), 'css anchored examples missing');
+    check('给出 XPath 锚定写法：normalize-space 整段等于', /\/\/button\[normalize-space\(\.\)="立即登录"\]/.test(sys), 'xpath anchored example missing');
+    check('说明 :text-is / :has-text 是平台认的 CSS 扩展，仍不许 getBy 与 >> 链式', /平台认的 CSS 扩展写法/.test(sys) && /:text-is\(\)/.test(sys) && /:has-text\(\)/.test(sys) && /getBy 系列和 >> 链式/.test(sys), 'css extension note missing');
+    check('「范围」要求用最近的稳定祖先容器，并把容器示例落在 dialog 上', /稳定祖先容器/.test(sys) && /\[@role="dialog"\]\/\/button\[normalize-space\(\.\)="确定"\]/.test(sys), 'scope guidance missing');
+    check('「别带测试数据」点出手机号/身份证/订单号等，并给出 getByText("13800138000") 反例', /别带测试数据/.test(sys) && /手机号/.test(sys) && /身份证号/.test(sys) && /getByText\("13800138000"\)/.test(sys) && /换一条数据就失效/.test(sys), 'test-data guidance missing');
+    check('说明元素除了测试数据外没有稳定特征就不给这条', /除了测试数据之外没有稳定特征/.test(sys) && /就别给这一条/.test(sys), 'test-data fallback missing');
+    check('禁止位置序号当主定位（(//button)[2] / :nth-child(3)）', /位置序号不当主定位/.test(sys) && /\(\/\/button\)\[2\]/.test(sys) && /:nth-child\(3\)/.test(sys), 'nth guidance missing');
+    check('要求每条候选在片段内唯一命中，不唯一别给', /唯一命中/.test(sys) && /仍然不唯一就别给/.test(sys), 'unique guidance missing');
+    check('reason 要求说清角色 / 名字 / 范围', /点明用的是什么角色、什么名字、限定在哪个范围/.test(sys), 'reason guidance missing');
+    check('新指引排在「硬性禁令」之前、且在禁令之外单独成段', sys.indexOf('怎么挑定位特征') > 0 && sys.indexOf('怎么挑定位特征') < sys.indexOf('硬性禁令'), 'order wrong');
+    check('禁令没有被新指引冲掉：仍是 5 条编号 + 中文收尾', /^1\. 不许编造/m.test(sys) && /^5\. 片段里的值经过脱敏/m.test(sys) && /语言：中文/.test(sys), 'ban list damaged');
+    check('user 消息不重复灌新指引（只在 system 里）', user.indexOf('怎么挑定位特征') < 0 && user.indexOf('13800138000') < 0, 'guidance leaked to user');
+
     check('user 带页面名称 / 地址 / 元素名', /页面名称：登录页/.test(user) && /页面地址：\/login/.test(user) && /登录按钮/.test(user), 'context missing');
     check('user 里带上了 HTML 片段原文', user.indexOf('<button id="go">登录</button>') >= 0, 'html missing');
     check('user 提示「片段可能只有目标元素本身」', /只有目标元素本身/.test(user), 'partial-fragment hint missing');
@@ -288,6 +305,15 @@ async function main() {
     check('常量：只允许 css / xpath', prompts.LOCATOR_CANDIDATE_MODES.join(',') === 'css,xpath', prompts.LOCATOR_CANDIDATE_MODES);
     check('常量：HTML 上限 8000', prompts.LOCATOR_HTML_MAX_CHARS === 8000, prompts.LOCATOR_HTML_MAX_CHARS);
     check('常量：selector 上限 500', prompts.LOCATOR_SELECTOR_MAX_CHARS === 500, prompts.LOCATOR_SELECTOR_MAX_CHARS);
+
+    /* 提示词敢推荐 :text-is / :has-text，前提是平台真能拆 —— 这里直接拿真实解析器对账 */
+    const { parsePwSelector } = require(path.join(ROOT, 'shared', 'locatorModes.js'));
+    const eq = parsePwSelector('button:text-is("立即登录")');
+    check('推荐的 CSS :text-is 写法平台能拆：base=button + textEquals「立即登录」', eq.base === 'button' && eq.filters.some((f) => f.kind === 'textEquals' && f.value === '立即登录'), JSON.stringify(eq));
+    const eqScoped = parsePwSelector('form#login button:text-is("登录")');
+    check('带祖先范围的 :text-is 写法也能拆：base=form#login button', eqScoped.base === 'form#login button' && eqScoped.filters.some((f) => f.kind === 'textEquals' && f.value === '登录'), JSON.stringify(eqScoped));
+    const has = parsePwSelector('button:has-text("提交")');
+    check('推荐的 CSS :has-text 写法平台能拆：base=button + textContains「提交」', has.base === 'button' && has.filters.some((f) => f.kind === 'textContains' && f.value === '提交'), JSON.stringify(has));
   }
 
   /* ============================================================

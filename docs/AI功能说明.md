@@ -514,9 +514,16 @@ usable = found === 1 && visible === true && !inIframe
 ### 发出去的消息（摘要）
 
 ```
-SYSTEM: 你是自动化测试的助手。根据页面信息和元素描述，给出几个可能的选择器候选。
-        只输出 JSON 数组，每项 { "selector": "…", "type": "css|text|xpath", "reason": "…" }
-        …（每条都要能唯一命中，不要给会命中多个的）
+SYSTEM: 你是前端自动化测试工程师的助手，只看得到下面这一小段「已经脱敏」的 HTML 片段。
+        给目标元素写 2~3 条能直接填进「页面元素」表格的定位值（只收 CSS 与 XPath）。
+        只输出一个 JSON 数组，每项 { "mode": "css|xpath", "selector": "…", "reason": "…" }
+        怎么挑定位特征，按这个顺序想：
+          ① 先认角色：button / a[href] / [role="dialog"] 这类语义角色，不靠一长串 class；
+          ② 再认名字：可见文字 / aria-label / <label>，整段锚定，如 button:text-is("立即登录")；
+          ③ 再收范围：名字太通用时用最近的稳定祖先容器限定，如 //div[@role="dialog"]//button[…="确定"]。
+        别带测试数据（手机号、订单号…认的是数据不是元素）；位置序号不当主定位；
+        唯一命中才给，不唯一别给、不许硬凑。
+        （禁令照旧：不许编造、动态 class / 自动生成 id 不当主定位、不许 getBy 语法、空数组比硬凑好）
 
 USER:   页面名称：订单列表页
         页面地址：https://host-1/admin/orders
@@ -524,21 +531,27 @@ USER:   页面名称：订单列表页
         （页面 HTML 已脱敏，略）
 ```
 
+> **2026-12-28 提示词更新**：上面这段是当前系统提示词的摘要。新增的只是「怎么挑」——角色 → 名字 → 范围 + 别带测试数据。
+> 模型照不照做不受平台控制，**采纳门槛没变**：仍是逐个去真实页面校验，`found === 1 && visible === true && !inIframe` 才能采纳；
+> 解析器、候选种类（仍只有 `css` / `xpath`）和实时校验逻辑都没动。`:text-is()` / `:has-text()` 是平台本来就认的 CSS 扩展写法
+> （`shared/locatorModes.js` 的 `parsePwSelector` 负责拆开再校验），不是新开的口子。这次没有跑「旧提示词 vs 新提示词」的对比评测，
+> 实际采纳率变化要看真机使用。
+
 ### 回来后发生什么（这才是重点）
 
 ```
 模型给 4 条候选：
-  ["button:has-text('查看详情')", ".el-table__row:first-child .btn-detail", "text=查看详情", "div > button:nth-child(3)"]
+  ["button:text-is('查看详情')", ".el-table__row:first-child .btn-detail", "//button[normalize-space(.)='查看详情']", "div > button:nth-child(3)"]
 
 逐个走真实页面校验（复用 sniff 通道，不是新造）：
   ① sniff:start     —— 起浏览器打开 https://host-1/admin/orders
   ② 对每条候选 sniff:highlight —— 拿回 { found, total, visible, inIframe }
 
 结果：
-  button:has-text('查看详情')           found=8  → ❌ 不能用：命中 8 个，不唯一
+  button:text-is('查看详情')               found=8  → ❌ 不能用：名字整段锚定了，但每行都有这个按钮，不唯一（该收范围）
   .el-table__row:first-child .btn-detail found=1 visible=true  → ✅ 可采纳
-  text=查看详情                        found=8  → ❌ 不能用：命中 8 个
-  div > button:nth-child(3)            found=1 visible=false → ❌ 不能用：元素不可见
+  //button[normalize-space(.)='查看详情']  found=8  → ❌ 不能用：命中 8 个，不唯一
+  div > button:nth-child(3)              found=1 visible=false → ❌ 不能用：元素不可见
 ```
 
 ### 完整预演
