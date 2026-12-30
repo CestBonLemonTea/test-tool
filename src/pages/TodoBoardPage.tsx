@@ -24,6 +24,9 @@ import dayjs, { type Dayjs } from 'dayjs';
 import api, { type RecordItem } from '../api';
 import { toast } from '../msg';
 import TodoIntakeDrawer from '../components/TodoIntakeDrawer';
+import { classifySaveResult } from '../utils/saveOutcome';
+
+type PersistedTodo = { rec: RecordItem; diskFailed: boolean; message: string };
 
 const COLLECTION = 'todos';
 
@@ -196,8 +199,14 @@ export default function TodoBoardPage({ onCounts }: Props) {
     load();
   }, [load]);
 
-  /** 把一条记录写入（新建或更新）。撞乐观锁 / 落盘失败在这里统一处理；成功返回最新记录，失败返回 null */
-  const persist = useCallback(async (rec: RecordItem | null, data: TodoData): Promise<RecordItem | null> => {
+  /**
+   * 把一条记录写入（新建或更新）。撞乐观锁 / 没返回记录在这里统一处理并提示；成功返回最新记录 + 落盘结论。
+   *
+   * 注意（v1.22.1）：不要把回包里 persisted 为 false 当成失败 —— 主进程 400ms 防抖写盘，
+   * 刚存完那一刻 pending 必为 true、persisted 必为 false。真实写盘失败看 persistState.ok === false：
+   * 那时记录已入库，回 diskFailed:true 让调用方提醒用户（别再保存一遍，会重复）。
+   */
+  const persist = useCallback(async (rec: RecordItem | null, data: TodoData): Promise<PersistedTodo | null> => {
     const payload: any = {
       collection: COLLECTION,
       data,
@@ -211,16 +220,24 @@ export default function TodoBoardPage({ onCounts }: Props) {
       payload.baseUpdatedAt = rec.updated_at;
     }
     const res: any = await api.saveRecord(payload);
-    if (res && res.conflict) {
+    const out = classifySaveResult(res);
+    if (out.conflict) {
       toast('这条待办刚被别处改过，已重新载入最新内容', 'warning');
       await load();
       return null;
     }
-    if (res && res.persisted === false) {
-      toast('已保存到内存，但写入本地数据库失败，重启后可能丢失', 'warning');
+    if (!out.saved) {
+      toast('保存失败：' + out.message, 'error');
+      return null;
     }
-    return res as RecordItem;
+    return { rec: res as RecordItem, diskFailed: out.diskFailed, message: out.message };
   }, [load]);
+
+  /** 成功提示；写盘失败时改成 warning，把主进程给的原因带上（记录本身已入库） */
+  const savedToast = useCallback((text: string, saved: PersistedTodo) => {
+    if (saved.diskFailed) toast(`${text}，但写盘失败：${saved.message}（程序会自动重试，先别关软件）`, 'warning');
+    else toast(text, 'success');
+  }, []);
 
   /** 数据变动后：重读列表 + 刷新侧栏角标 */
   const reloadAll = useCallback(async () => {
@@ -412,13 +429,13 @@ export default function TodoBoardPage({ onCounts }: Props) {
       }
       await reloadAll();
       if (rec) {
-        setEditing(saved);
+        setEditing(saved.rec);
         setMode('view');
-        toast('已保存', 'success');
+        savedToast('已保存', saved);
       } else {
         setEditing(null);
         setOpen(false);
-        toast('已创建待办', 'success');
+        savedToast('已创建待办', saved);
       }
     } catch (e: any) {
       toast('保存失败：' + errText(e), 'error');
@@ -453,7 +470,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
         return;
       }
       await reloadAll();
-      if (announce) toast('已移到「' + next + '」', 'success');
+      if (announce) savedToast('已移到「' + next + '」', saved);
     } catch (e: any) {
       toast('更新状态失败：' + errText(e), 'error');
       // 失败时重读一次，避免卡片停在错误的状态上
@@ -485,7 +502,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
       if (!saved) return;
       setQuickTitle('');
       await reloadAll();
-      toast('已添加到待办', 'success');
+      savedToast('已添加到待办', saved);
     } catch (e: any) {
       toast('新建失败：' + errText(e), 'error');
     } finally {

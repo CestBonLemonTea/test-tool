@@ -68,7 +68,7 @@ check('只保存勾选的草稿：drafts.filter((d) => d.checked)', drawer.inclu
 check('勾选的草稿必须有标题，否则拦下并提示', /const noTitle = picked\.find\(\(d\) => !d\.data\.title\.trim\(\)\);/.test(drawer) && drawer.includes('有勾选的草稿还没填标题'));
 check("走通用 api.saveRecord，collection: 'todos'，status 强制 '待办'", /api\.saveRecord\(\{\s*collection: 'todos',\s*data: \{ \.\.\.d\.data, title: d\.data\.title\.trim\(\), status: '待办' \}\s*\}\)/.test(drawer));
 check('逐条 try/catch，单条失败不影响其他条；成功才通知看板 reloadAll', /for \(const d of picked\) \{\s*try \{/.test(drawer) && drawer.includes('savedIds.push(d.id)') && drawer.includes('await onSaved()') && drawer.includes('保存成功 ${ok} 条，${fail} 条没存上'));
-check('persisted === false 视为未落库（不当成功）', /if \(res && res\.persisted === false\) \{\s*fail \+= 1;/.test(drawer));
+check('落盘结论走 classifySaveResult：不再把 persisted === false 当失败', drawer.includes('classifySaveResult(res)') && !drawer.includes('res.persisted === false'));
 check('不点保存不写库：整个组件只有一处 api.saveRecord({ 调用（在 saveChecked 里）', (drawer.match(/api\.saveRecord\(\{/g) || []).length === 1);
 check('页头按钮文案仍是「新建待办」，看板有入口', page.includes('新建待办'));
 check('共享契约 todos.kind 含三档（需求 / 测试任务 / 其他工作）', /key: 'kind'[\s\S]{0,260}\{ value: '测试任务', label: '测试任务' \}/.test(collections));
@@ -86,5 +86,84 @@ check('抽屉样式颜色走主题令牌（新增段落无 hex / rgb / rgba）',
   assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(seg), 'raw color found in intake styles');
 });
 
-console.log('\n' + pass + ' passed, ' + fail + ' failed, 0 skipped');
-process.exit(fail ? 1 : 0);
+/* ========================================================================== *
+ * [5] 保存回包口径：v1.22.1 真机「落盘报错」回归
+ *   真机 records:save 是 store.save 后立刻读 persistState：400ms 防抖期间 pending=true，
+ *   所以 persisted 恒为 false（不是失败）。真实失败看 persistState.ok === false。
+ * ========================================================================== */
+console.log('\n[5] 保存回包口径（classifySaveResult）');
+check('抽屉：out.saved 为 false 才算没存上；out.diskFailed 只记提醒', /if \(!out\.saved\) \{\s*fail \+= 1;/.test(drawer) && /if \(out\.diskFailed\) diskErr = out\.message;/.test(drawer) && drawer.includes('但写盘失败：${diskErr}'));
+check('看板：不再以 persisted === false 判失败', !page.includes('.persisted === false') && page.includes('classifySaveResult(res)'));
+
+const esbuild = require('esbuild');
+const outSrc = read('src/utils/saveOutcome.ts');
+const outJs = esbuild.transformSync(outSrc, { loader: 'ts', format: 'cjs', target: 'es2020' }).code;
+const outMod = { exports: {} };
+new Function('require', 'module', 'exports', outJs)(require, outMod, outMod.exports);
+const { classifySaveResult } = outMod.exports;
+
+checkFn('真机刚保存完：persisted=false + persistState{ok:true,pending:true} → 保存成功、不算写盘失败', () => {
+  const out = classifySaveResult({ id: 'r1', persisted: false, persistState: { ok: true, pending: true, lastError: '' } });
+  assert.deepStrictEqual(out, { saved: true, conflict: false, diskFailed: false, message: '' });
+});
+checkFn('防抖写入完成：persisted=true + pending=false → 保存成功', () => {
+  const out = classifySaveResult({ id: 'r1', persisted: true, persistState: { ok: true, pending: false, lastError: '' } });
+  assert.strictEqual(out.saved, true);
+  assert.strictEqual(out.diskFailed, false);
+});
+checkFn('真实写盘失败：persistState.ok=false → 记录已入库(saved:true)＋diskFailed:true 带 lastError', () => {
+  const out = classifySaveResult({ id: 'r1', persisted: false, persistState: { ok: false, pending: true, lastError: 'disk full' } });
+  assert.strictEqual(out.saved, true);
+  assert.strictEqual(out.diskFailed, true);
+  assert.ok(out.message.includes('disk full'), out.message);
+});
+checkFn('乐观锁冲突：conflict:true → 未保存、conflict:true、不算写盘失败', () => {
+  const out = classifySaveResult({ conflict: true, current: { id: 'r1' } });
+  assert.deepStrictEqual(out, { saved: false, conflict: true, diskFailed: false, message: '记录刚被别处改过' });
+});
+checkFn('主进程没回记录（null）→ saved:false 且给出原因', () => {
+  const out = classifySaveResult(null);
+  assert.strictEqual(out.saved, false);
+  assert.strictEqual(out.conflict, false);
+  assert.ok(out.message.includes('没有返回记录'), out.message);
+});
+checkFn('mock 回包（只有 persisted:true，没有 persistState）→ 保存成功', () => {
+  const out = classifySaveResult({ id: 'r1', persisted: true });
+  assert.strictEqual(out.saved, true);
+  assert.strictEqual(out.diskFailed, false);
+});
+
+(async () => {
+  console.log('\n[6] 真 store 回包形状（不走 mock，真 init 一个临时库）');
+  const fs = require('fs');
+  const os = require('os');
+  let dir = '';
+  try {
+    const store = require(path.join(ROOT, 'electron', 'store.js'));
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'todo-intake-ui-'));
+    await store.init(dir);
+    const saved = store.save({
+      collection: 'todos',
+      data: { title: '回包口径回归', kind: '测试任务', status: '待办', priority: '中' }
+    });
+    const st = store.getPersistState();
+    // 与 electron/ipc/ipc-records.js 的 records:save 回包同构
+    const ipcShape = { ...saved, persisted: st.ok === true && st.pending === false, persistState: st };
+    check('真 store 刚 save 完：persisted 为 false、persistState.pending 为 true（防抖中）', ipcShape.persisted === false && st.pending === true && st.ok === true, st);
+    const out = classifySaveResult(ipcShape);
+    check('该真回包经 classifySaveResult → 保存成功、不报写盘失败', out.saved === true && out.diskFailed === false, out);
+    check('记录确实已在库里（不是没落库）', !!store.get(saved.id));
+    await new Promise((r) => setTimeout(r, 650));
+    const st2 = store.getPersistState();
+    check('等过防抖（约 650ms）后 pending 回到 false、ok 仍为 true', st2.pending === false && st2.ok === true, st2);
+    store.close();
+  } catch (e) {
+    check('真 store 回包形状检查执行成功', false, e && e.stack ? e.stack : e);
+  } finally {
+    if (dir) {
+      try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* 临时目录删不掉不影响结论 */ }
+    }
+  }
+  console.log('\n' + pass + ' passed, ' + fail + ' failed, 0 skipped');
+  process.exit(fail ? 1 : 0);
+})();

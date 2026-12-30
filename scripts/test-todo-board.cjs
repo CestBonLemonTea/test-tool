@@ -161,11 +161,12 @@ check('表单九字段齐全（title/kind/status/priority/dueAt/project/requeste
   EXPECTED_KEYS.every((k) => new RegExp('Form\\.Item[^>]*name="' + k + '"', 's').test(pageSrc) || pageSrc.includes('name="' + k + '"')), EXPECTED_KEYS.filter((k) => !pageSrc.includes('name="' + k + '"')));
 check('保存走通用 api.saveRecord(payload)，没有新 IPC', pageSrc.includes('await api.saveRecord(payload)') && pageSrc.includes('await api.records(COLLECTION)') && pageSrc.includes('await api.removeRecord(editing.id)'));
 check('更新时带回原 tags / favorite（否则 store.save 会按默认值清空）', pageSrc.includes('tags: rec && Array.isArray(rec.tags) ? rec.tags : []') && pageSrc.includes('favorite: !!(rec && rec.favorite)'));
-check('更新时带 baseUpdatedAt 做乐观锁，并处理 conflict / persisted === false', pageSrc.includes('payload.baseUpdatedAt = rec.updated_at') && pageSrc.includes('if (res && res.conflict)') && pageSrc.includes('res.persisted === false'));
+check('更新时带 baseUpdatedAt 做乐观锁；落盘结论走 classifySaveResult（不再把 persisted === false 当失败）', pageSrc.includes('payload.baseUpdatedAt = rec.updated_at') && pageSrc.includes('classifySaveResult(res)') && pageSrc.includes('if (out.conflict)') && !pageSrc.includes('res.persisted === false'));
 check('乐观锁冲突：提示 + 重读，不拿旧值硬覆盖', pageSrc.includes('这条待办刚被别处改过，已重新载入最新内容') && pageSrc.includes('return null'));
 check('拖动/菜单改状态只改 status，其余字段由 toData 当前值回写（changeStatus 用 { ...cur, status: next }）', pageSrc.includes('const saved = await persist(rec, { ...cur, status: next });'));
 check('保存成功/删除/快速添加都走全仓 toast（TipBar），并刷新列表与侧栏角标',
-  pageSrc.includes("toast('已保存', 'success')") && pageSrc.includes("toast('已创建待办', 'success')") && pageSrc.includes("toast('已移到回收站，可在「回收站」恢复', 'success')") && pageSrc.includes('await reloadAll();'));
+  pageSrc.includes("savedToast('已保存', saved)") && pageSrc.includes("savedToast('已创建待办', saved)") && pageSrc.includes("savedToast('已添加到待办', saved)") && pageSrc.includes("toast('已移到回收站，可在「回收站」恢复', 'success')") && pageSrc.includes('await reloadAll();'));
+check('写盘失败（persistState.ok === false）只提醒、不当作保存失败：savedToast 降级为 warning 并带原因', pageSrc.includes('if (saved.diskFailed)') && pageSrc.includes('写盘失败：${saved.message}') && pageSrc.includes('先别关软件'));
 check('逾期标红只给未完成卡片（标签里 isOverdue / viewDue.over 控制）', pageSrc.includes('const od = isOverdue(d);') || pageSrc.includes('isOverdue(d)'));
 check('项目筛选项从现有待办现算（不单独维护配置）', pageSrc.includes('const projects = useMemo(') && pageSrc.includes('from existing') === false && pageSrc.includes('return Array.from(set).sort'));
 

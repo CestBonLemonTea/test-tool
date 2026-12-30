@@ -18,6 +18,7 @@ import { DeleteOutlined, ScissorOutlined, ThunderboltOutlined } from '@ant-desig
 import api from '../api';
 import { toast } from '../msg';
 import { parseChatText, type IntakeBasis, type IntakeDraft, type IntakeTodoData } from '../utils/todoIntake';
+import { classifySaveResult } from '../utils/saveOutcome';
 
 type Draft = {
   id: string;
@@ -152,6 +153,7 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
     let ok = 0;
     let fail = 0;
     let lastErr = '';
+    let diskErr = '';
     const savedIds: string[] = [];
     for (const d of picked) {
       try {
@@ -159,12 +161,16 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
           collection: 'todos',
           data: { ...d.data, title: d.data.title.trim(), status: '待办' }
         });
-        if (res && res.persisted === false) {
+        const out = classifySaveResult(res);
+        if (!out.saved) {
           fail += 1;
-          lastErr = '保存没有落库';
+          lastErr = out.message;
         } else {
           ok += 1;
           savedIds.push(d.id);
+          // 真机刚保存完 persisted 常为 false：那是 400ms 防抖还没写盘（pending=true, ok=true），不是失败。
+          // 只有 persistState.ok === false 才是写盘失败；记录已入库，算保存成功但必须提醒。
+          if (out.diskFailed) diskErr = out.message;
         }
       } catch (e: any) {
         fail += 1;
@@ -182,9 +188,10 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
     if (fail === 0) {
       const left = drafts.length - ok;
       setNotice(left > 0 ? `已保存 ${ok} 条到「待办」列，还有 ${left} 条没勾选的草稿留着。` : `已保存 ${ok} 条到「待办」列，可继续粘贴下一段。`);
-      toast(`已保存 ${ok} 条待办`, 'success');
+      if (diskErr) toast(`已保存 ${ok} 条待办，但写盘失败：${diskErr}（程序会自动重试，先别关软件）`, 'warning');
+      else toast(`已保存 ${ok} 条待办`, 'success');
     } else {
-      toast(`保存成功 ${ok} 条，${fail} 条没存上：${lastErr}`, 'error');
+      toast(`保存成功 ${ok} 条，${fail} 条没存上：${lastErr}${diskErr ? `；另有写盘失败：${diskErr}` : ''}`, 'error');
     }
     setSaving(false);
   };

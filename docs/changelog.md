@@ -4,6 +4,15 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.22.1（修复：v1.22.0 识别建待办保存时误报「保存没有落库」）**：
+
+- 现象（用户真机截图）：识别抽屉点「保存勾选的」，红字提示「保存成功 0 条，1 条没存上：保存没有落库」，草稿还留在窗口里。实际记录已经写进 todos 集合，是误报；若用户再点一次保存，会建出重复的待办。
+- 根因：`electron/ipc/ipc-records.js` 的 `records:save` 回 `persisted = persistState.ok && !pending`；而 `store.save()` 之后走 400ms 防抖（`schedulePersist` 立刻把 `pending` 置 true），所以**真机刚保存完的每条记录都带 `persisted:false`**——含义是「还在等写盘」，不是失败；并且真机上乐观锁之外一定会带 `persistState` 快照。v1.22.0 的 `TodoIntakeDrawer.saveChecked` 与 `TodoBoardPage.persist` 都把 `persisted === false` 当成了写盘失败（前者更把它算成「没存上」，不把草稿移出 savedIds）。预览 mock 恒回 `persisted:true`，所以 E2E 没暴露。
+- 修复（新增 `src/utils/saveOutcome.ts`）：`classifySaveResult(res)` 统一翻译回包——`saved` 看是否返回记录本体（null 为没入库）；`conflict` 看 `res.conflict`；真实写盘失败只看 `persistState.ok === false`（带 `lastError` 作原因，主进程会自动重试）。`TodoIntakeDrawer` 用它判定成败：记录已入库就计入 `savedIds` 并移出草稿，仅在 `diskFailed` 时弹 warning「已保存 N 条待办，但写盘失败：…（程序会自动重试，先别关软件）」；`TodoBoardPage.persist` 改为返回 `{ rec, diskFailed, message }`，编辑保存 / 快速记一条 / 改状态统一用 `savedToast()`：正常走 success，`diskFailed` 走 warning 并带原因（不再被后面的 success toast 覆盖）。未改主进程 IPC / store 契约，未改数据库结构（仍 13），未新增依赖 / 网络请求。
+- 测试：`scripts/test-todo-intake-ui.cjs` 27 → 39 项（新增 `classifySaveResult` 口径：刚保存完 persisted=false+pending=true 算成功、真失败 ok=false 带原因、冲突、null、mock 回包；并真起临时 SQLite 库验证 `store.save()` 即时回包为 `persisted=false / pending=true`、记录已在库、约 650ms 后 pending=false）；`scripts/test-todo-board.cjs` 66 → 67 项（看板改用同一判定、写盘失败提示文案受测）；同步去掉两处源码断言对旧口径的依赖。全量 `npm test` 见 README 测试基线。
+- 文档与发版：新增 `scripts/release-notes/v1.22.1.md`；README 当前版本与测试基线、本文件顶部与 §2 状态表、§9.2 同步；`package.json` / `package-lock.json` 升到 `1.22.1`。打包与发布实测见 §2 的 Release 行。
+- 已知边界：同一种误读还存在于 v1.22.1 之前就有的 `ReportPage.tsx`（回归对比建缺陷的软提示）与 `DataPoolCard.tsx`（存入数据池的 warning），本轮按最小改动未动它们，留待单独确认；drag 等其余未重测项沿用 v1.22.0 结论。
+
 **v1.22.0（新增「识别建待办」：粘贴群聊 → 本地规则拆草稿 → 核对后保存；待办类型扩三档）**：
 
 - 背景：v1.21.0 验收后用户提了两个设想：兼容接入 TAPD / JIRA、粘贴一句话识别建待办。本版只做后者；用真实群聊里 6 条提测通知校对后确认口径：不做「是不是待办」过滤，粘进来的默认都建、默认全勾，字段可改可删；类型扩成 需求 / 测试任务 / 其他工作；相对日期以识别当天为基准；手动创建收进窗口左下角，返回识别保留粘贴文本。TAPD / JIRA 仍留在 §9.1 待办。
