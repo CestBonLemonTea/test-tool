@@ -397,9 +397,11 @@ async function main() {
    * 一个长期假红的发布闸门，比没有闸门更糟：它会训练人忽略它，真出问题时也一起被忽略。
    * 现在对齐成 9，并在出错信息里带上实际 key，下次再加减工具能一眼看出差在哪。
    */
-  await check('shared/collections.js 可 require，8 集合 + 9 工具', () => {
+  /* v1.21.0：新增「需求待办」集合 todos，集合数 8 → 9（工具数不变） */
+  await check('shared/collections.js 可 require，9 集合 + 9 工具', () => {
     const col = require(A('shared/collections.js'));
-    if (col.COLLECTIONS.length !== 8) return '集合 ' + col.COLLECTIONS.length + ' 个：' + col.COLLECTIONS.map((c) => c.key).join(',');
+    if (col.COLLECTIONS.length !== 9) return '集合 ' + col.COLLECTIONS.length + ' 个：' + col.COLLECTIONS.map((c) => c.key).join(',');
+    if (!col.COLLECTIONS.some((c) => c.key === 'todos')) return '缺少 todos 集合';
     if (col.TOOLS.length !== 9) {
       return '工具 ' + col.TOOLS.length + ' 个：' + col.TOOLS.map((t) => t.key).join(',');
     }

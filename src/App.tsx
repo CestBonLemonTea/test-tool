@@ -29,6 +29,7 @@ import CasePage from './pages/CasePage';
 import KnowledgePage from './pages/KnowledgePage';
 import NotesPage from './pages/NotesPage';
 import TrashPage from './pages/TrashPage';
+import TodoBoardPage from './pages/TodoBoardPage';
 import { COLLECTIONS, TOOLS } from '../shared/collections';
 
 /* ============================================================================
@@ -583,6 +584,8 @@ function PageSkeleton() {
 const renderPage = (): React.ReactNode => {
     switch (route.type) {
       case 'collection': {
+        // 需求待办（v1.21.0）：集合 todos 不走通用表格，统一落到看板页（快捷窗 / 旧跳转按 collection 来也一样）
+        if (route.key === 'todos') return <TodoBoardPage onCounts={refreshCounts} />;
         if (!conf) return <PageMissing what={'集合「' + route.key + '」'} onHome={goHome} />;
         return (
           <CollectionPage
@@ -631,6 +634,10 @@ const renderPage = (): React.ReactNode => {
 
       case 'notes':
         return <NotesPage />;
+
+      /* 需求待办看板（v1.21.0）：四列看板，数据落集合 todos */
+      case 'todos':
+        return <TodoBoardPage onCounts={refreshCounts} />;
 
       /* 回收站：常规列表看不到的已删除记录在这里恢复 / 彻底删除 */
       case 'trash':

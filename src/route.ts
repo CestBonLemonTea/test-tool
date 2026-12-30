@@ -42,6 +42,8 @@ export type Route =
   | (FocusHolder & { type: 'jmx' })
   | (FocusHolder & { type: 'kb' })
   | (FocusHolder & { type: 'notes' })
+  /* 需求待办看板（v1.21.0）：集合 todos 的专用页；从快捷窗等地方按 collection 跳过来也会落到同一页 */
+  | (FocusHolder & { type: 'todos' })
   | (FocusHolder & { type: 'trash' })
   | (FocusHolder & { type: 'tool'; key: string })
   | (FocusHolder & { type: 'settings' });

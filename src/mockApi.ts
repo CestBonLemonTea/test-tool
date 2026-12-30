@@ -80,6 +80,14 @@ const impactFixture = (at: number) => ({
   ]
 });
 
+/** 预览种子用：相对今天偏移 n 天的本地日期 YYYY-MM-DD（待办看板演示「逾期 / 今天 / 未来」） */
+function dayFromNow(n: number): string {
+  const t = new Date();
+  t.setDate(t.getDate() + n);
+  const p = (x: number) => String(x).padStart(2, '0');
+  return t.getFullYear() + '-' + p(t.getMonth() + 1) + '-' + p(t.getDate());
+}
+
 const SEED: Record<string, any[]> = {
   sites: [
     {
@@ -517,6 +525,73 @@ const SEED: Record<string, any[]> = {
       favorite: false,
       created_at: now() - 1800000,
       updated_at: now() - 1800000
+    }
+  ],
+  /* 需求待办（预览模式的演示数据）：截止日相对今天生成，保证「逾期 / 今天到期 / 未来」三种状态都能看到 */
+  todos: [
+    {
+      id: 'todo-seed-1',
+      collection: 'todos',
+      title: '对账报表增加按商户导出',
+      data: { title: '对账报表增加按商户导出', kind: '需求', status: '待办', priority: '高', dueAt: dayFromNow(2), project: '订单中心', requester: '产品-李敏', link: 'https://docs.example.local/order-report', note: '支持按商户 + 日期范围导出 Excel；字段口径等产品给最终版。' },
+      tags: [],
+      favorite: false
+    },
+    {
+      id: 'todo-seed-2',
+      collection: 'todos',
+      title: '商品列表支持批量上下架',
+      data: { title: '商品列表支持批量上下架', kind: '需求', status: '进行中', priority: '高', dueAt: dayFromNow(5), project: '商品中心', requester: '产品-周航', link: 'https://docs.example.local/goods-batch', note: '已和开发对过方案，等联调环境到位后跟一轮回归。' },
+      tags: [],
+      favorite: false
+    },
+    {
+      id: 'todo-seed-3',
+      collection: 'todos',
+      title: '登录页验证码偶发不显示',
+      data: { title: '登录页验证码偶发不显示', kind: '需求', status: '等待中', priority: '中', dueAt: dayFromNow(6), project: '用户中心', requester: '测试-陈可', link: '', note: '等运维确认短信通道限流配置，有结论再继续。' },
+      tags: [],
+      favorite: false
+    },
+    {
+      id: 'todo-seed-4',
+      collection: 'todos',
+      title: '购物车合单优惠校验需求评审',
+      data: { title: '购物车合单优惠校验需求评审', kind: '需求', status: '待办', priority: '中', dueAt: dayFromNow(8), project: '订单中心', requester: '产品-李敏', link: '', note: '评审前先看 PRD 第 3 章，列出测试关注点。' },
+      tags: [],
+      favorite: false
+    },
+    {
+      id: 'todo-seed-5',
+      collection: 'todos',
+      title: '回归环境测试账号权限申请',
+      data: { title: '回归环境测试账号权限申请', kind: '其他工作', status: '进行中', priority: '中', dueAt: dayFromNow(0), project: '工作台', requester: '运维-赵毅', link: '', note: '今天到期：先把新增账号清单发给运维。' },
+      tags: [],
+      favorite: false
+    },
+    {
+      id: 'todo-seed-6',
+      collection: 'todos',
+      title: '11 月质量周报数据整理',
+      data: { title: '11 月质量周报数据整理', kind: '其他工作', status: '进行中', priority: '中', dueAt: dayFromNow(-1), project: '报告', requester: '测试负责人', link: '', note: '逾期示例：缺陷趋势和自动化通过率两块还没补。' },
+      tags: [],
+      favorite: false
+    },
+    {
+      id: 'todo-seed-7',
+      collection: 'todos',
+      title: '新人 onboarding 测试流程说明补充',
+      data: { title: '新人 onboarding 测试流程说明补充', kind: '其他工作', status: '待办', priority: '低', dueAt: dayFromNow(14), project: '团队', requester: '测试-陈可', link: '', note: '把提测、冒烟、回归三个环节的入口链接补进文档。' },
+      tags: [],
+      favorite: false
+    },
+    {
+      id: 'todo-seed-8',
+      collection: 'todos',
+      title: '整理 Q4 自动化脚本待补清单',
+      data: { title: '整理 Q4 自动化脚本待补清单', kind: '其他工作', status: '已完成', priority: '低', dueAt: dayFromNow(-3), project: '工作台', requester: '自己', link: '', note: '已同步到团队周会纪要。' },
+      tags: [],
+      favorite: false
     }
   ]
 };

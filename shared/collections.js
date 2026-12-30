@@ -859,6 +859,79 @@ const COLLECTIONS = [
       { key: 'runRef', label: '关联执行', type: 'link', linkTo: 'runs', placeholder: '从「测试执行」里选，可留空' },
       { key: 'note', label: '备注', type: 'textarea', placeholder: '这批数据给谁用、什么场景、有什么坑…（选填）' }
     ]
+  },
+
+  /**
+   * 需求待办：测试之外的工作收口（需求、对接、临时事项）。
+   *
+   * 展示不走通用表格，而是「待办看板」页（src/pages/TodoBoardPage.tsx，路由 type:'todos'）：
+   *   4 列 = 待办 / 进行中 / 等待中 / 已完成；点卡片先「查看」（只读），点「编辑」才可改。
+   * 这里只声明数据契约 —— 落库仍走通用 records/saveRecord，备份、回收站、导入模板自动覆盖。
+   * 注意：更新记录时要把原 tags / favorite 一起回传，否则 store.save 会按默认值清空（看板页已处理）。
+   */
+  {
+    key: 'todos',
+    name: '需求待办',
+    group: '资产',
+    // 图标沿用已有映射：CheckSquareOutlined（看板/待办）
+    icon: 'CheckSquareOutlined',
+    desc: '需求和其他工作的待办看板',
+    titleField: 'title',
+    titlePlaceholder: '如：对账报表增加按商户导出',
+    listFields: ['kind', 'status', 'priority', 'dueAt', 'project'],
+    filterField: 'status',
+    noFavorite: true,
+    capabilities: {
+      open: null,
+      copyKinds: ['text'],
+      sync: null,
+      showRunLog: false,
+      favorite: false,
+      headerActions: ['importData', 'importTemplate', 'exportData', 'refresh'],
+      titleWidthPct: 40
+    },
+    fields: [
+      { key: 'title', label: '标题', type: 'text', required: true, placeholder: '一句话说清要做什么，如：对账报表增加按商户导出' },
+      {
+        key: 'kind',
+        label: '类型',
+        type: 'select',
+        default: '需求',
+        options: [
+          { value: '需求', label: '需求' },
+          { value: '其他工作', label: '其他工作' }
+        ]
+      },
+      {
+        key: 'status',
+        label: '状态',
+        type: 'select',
+        default: '待办',
+        options: [
+          { value: '待办', label: '待办' },
+          { value: '进行中', label: '进行中' },
+          { value: '等待中', label: '等待中' },
+          { value: '已完成', label: '已完成' }
+        ]
+      },
+      {
+        key: 'priority',
+        label: '优先级',
+        type: 'select',
+        default: '中',
+        options: [
+          { value: '高', label: '高' },
+          { value: '中', label: '中' },
+          { value: '低', label: '低' }
+        ]
+      },
+      // 截止日只存 YYYY-MM-DD 字符串（不存时间戳）：跨时区/备份还原都不变；逾期判断交给看板页按本地日期算
+      { key: 'dueAt', label: '截止日期', type: 'date' },
+      { key: 'project', label: '所属项目 / 业务线', type: 'text', placeholder: '如：订单中心（选填，输入新的会出现在项目筛选里）' },
+      { key: 'requester', label: '需求方 / 对接人', type: 'text', placeholder: '如：产品-李敏（选填）' },
+      { key: 'link', label: '参考链接', type: 'text', placeholder: 'https://… 或文档路径（选填）' },
+      { key: 'note', label: '说明 / 备注', type: 'textarea', placeholder: '背景、口径、验收要点…（选填）' }
+    ]
   }
 ];
 

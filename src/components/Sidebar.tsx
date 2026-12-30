@@ -36,6 +36,15 @@ export default function Sidebar({ route, onNavigate, counts, onLock, trashCount 
   /** 回收站：独立一项，挂在「资产」组最后 —— 删掉的东西就在资产里，找回去最顺手 */
   const trashItem = { key: 'trash', name: '回收站', icon: 'DeleteOutlined', isTrash: true };
   /**
+   * 资产组排序（v1.21.0）：需求待办排第一 —— 每天一打开就先看它；其余集合保持 collections.js 的原顺序。
+   *
+   * 为什么不直接把 todos 挪到 COLLECTIONS 数组第一位：App 的 HOME_KEY = COLLECTIONS[0].key，
+   * 那样会顺手把启动首页从「网站管理」改成待办看板 —— 这次没要求改首页，所以只在侧栏排序。
+   */
+  const assetItems = [...COLLECTIONS.filter((c: any) => c.group === '资产')];
+  const todoItem = assetItems.find((c: any) => c.key === 'todos');
+  const orderedAssets = todoItem ? [todoItem, ...assetItems.filter((c: any) => c.key !== 'todos')] : assetItems;
+  /**
    * 侧栏分组：按「测试工作流」排序。
    *
    *   资产   → 网站/账号、接口记录、SQL 片段、测试执行（存什么）
@@ -44,7 +53,7 @@ export default function Sidebar({ route, onNavigate, counts, onLock, trashCount 
    *   辅助   → 测试数据、JSON 工具、工具箱（日常小工具）
    */
   const groups = [
-    { label: '资产', items: [...COLLECTIONS.filter((c: any) => c.group === '资产'), trashItem] },
+    { label: '资产', items: [...orderedAssets, trashItem] },
     { label: '索引', items: [caseItem, jmxItem, kbItem, notesItem] },
     {
       label: '自动化',
@@ -73,6 +82,8 @@ export default function Sidebar({ route, onNavigate, counts, onLock, trashCount 
     if (item.isKb) return route.type === 'kb';
     if (item.isNotes) return route.type === 'notes';
     if (item.isTrash) return route.type === 'trash';
+    // 待办看板走专用路由 type:'todos'；按 collection 跳进来的也认，避免出现「进了页面但侧栏没选中」
+    if (item.key === 'todos') return route.type === 'todos' || (route.type === 'collection' && route.key === 'todos');
     return route.type === 'collection' && route.key === item.key;
   };
 
@@ -122,6 +133,7 @@ export default function Sidebar({ route, onNavigate, counts, onLock, trashCount 
     else if (item.isKb) onNavigate({ type: 'kb' });
     else if (item.isNotes) onNavigate({ type: 'notes' });
     else if (item.isTrash) onNavigate({ type: 'trash' });
+    else if (item.key === 'todos') onNavigate({ type: 'todos' });
     else onNavigate({ type: 'collection', key: item.key });
   };
 

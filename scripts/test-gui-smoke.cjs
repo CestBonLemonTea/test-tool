@@ -63,7 +63,11 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 /* ------------------------------------------------------------------ */
 function expectedRoutes() {
   const { COLLECTIONS, TOOLS } = require(path.join(ROOT, 'shared', 'collections.js'));
-  const assets = COLLECTIONS.filter((c) => c.group === '资产').map((c) => c.name);
+  const assetsRaw = COLLECTIONS.filter((c) => c.group === '资产').map((c) => c.name);
+  /* v1.21.0：Sidebar 的资产组把「需求待办」排第一（其余保持 collections.js 顺序），这里镜像同一规则 */
+  const assets = assetsRaw.includes('需求待办')
+    ? ['需求待办'].concat(assetsRaw.filter((n) => n !== '需求待办'))
+    : assetsRaw;
   const auto = TOOLS.filter((t) => t.group === '自动化').map((t) => t.name);
   const misc = TOOLS.filter((t) => t.group === '辅助').map((t) => t.name);
   /* 分组顺序 = Sidebar.tsx 里的 groups 顺序；每组的项也要逐个对，不能只对组名 */

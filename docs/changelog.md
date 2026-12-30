@@ -4,6 +4,18 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.21.0（新增「需求待办」看板：四列 + 九字段 + 点卡只读、编辑才可改）**：
+
+- 背景：用户 2026-12-30 提出“想增加一个需求待办看板，用来归纳待办的需求和其他测试以外的工作业务”，先出规划方案与原型确认，再落地；明确「点卡片默认查看、各字段只读不可编辑，点编辑按钮后才能改」。
+- 数据层（`shared/collections.js`）：新增第九个集合 `todos`（`group: '资产'`、`noFavorite`、标题字段 `title`、`headerActions`），九个字段按顺序：`title` 标题（必填）、`kind` 类型（需求 / 其他工作）、`status` 状态（待办 / 进行中 / 等待中 / 已完成）、`priority` 优先级（高 / 中 / 低）、`dueAt` 截止日期（`date`）、`project` 所属项目 / 业务线、`requester` 需求方 / 对接人、`link` 参考链接（仅 http/https 可点）、`note` 说明 / 备注。列就是四列，不加「已取消 / 阻塞」，阻塞信息写「等待中」+ 备注。
+- 页面（新增 `src/pages/TodoBoardPage.tsx`，918 行）：四列看板，列头有圆点、数量、说明；页头统计「共 N 项 · 未完成 N 项 · 逾期 N 项」随筛选更新。截止口径 `dueInfo`：已完成不标；到期日在今天之后显示「还有 N 天」；今天显示「今天到期」；昨天及更早显示「已逾期 N 天」并给卡片红色左边；截止空显示「未设截止」。筛选：关键字（标题 / 项目 / 对接人 / 说明）+ 类型 + 优先级 + 项目 + 只看逾期；空结果给空态与「清空筛选」。快速记一条：待办列顶部输入回车或点加号，生成 `服务端默认`（待办 / 需求 / 中优先级）卡片。卡片操作：「完成」按钮、`移到 ▾` 菜单（到各列，可键盘）、HTML5 拖拽换列（合成 DragEvent 已测，真实指针未测）。抽屉：点卡片打开只读面板，标题下为状态 / 优先级 / 类型标签，字段逐项只读列出，底部「删除 / 关闭 / 编辑」；点「编辑」才渲染 `Form`（九字段，标题必填，日期 `DatePicker` → `YYYY-MM-DD`），「保存」走 `api.saveRecord` 并带 `tags` / `favorite` / `baseUpdatedAt` 乐观锁，失败 `CONFLICT` / `STALE` 时关抽屉让用户重看，不能拿旧值覆盖；「取消」回只读并重置表单；`Form.useWatch` / `useEffect` 同步避免残留上次输入。只读抽屉里没有任何输入控件。
+- 样式（新增 `src/styles/14-todos.css` 533 行，重拼 `src/styles.css` 14 片段 / 11862 行）：看板四列 `grid` 等高、窄屏（<892px）横向滚动；逾期红、今天到期金、「只读」pill、拖拽高亮 `.todo-col--over`、已完成列 `.todo-col--done`、`.todo-col--dragging` 等，全部用现有主题令牌。
+- 接线：`src/App.tsx` 两处（`route.type === 'collection' && route.key === 'todos'` 与 `case 'todos'` 都落到 `TodoBoardPage`，旧跳转/快捷窗不漏）；`src/route.ts` 加 `{ type: 'todos' }`；`src/components/Sidebar.tsx` 把「需求待办」排到资产组第一位（不改 `COLLECTIONS` 顺序、不改 `HOME_KEY`），按 `todos` 路由或集合 key 都高亮；`src/icons.tsx` 注册 `CheckSquareOutlined`。未新增 IPC / 依赖 / 迁移。
+- 测试：新增 `scripts/test-todo-board.cjs` 66 项（todos 契约、`toData` / `dueInfo` / `isOverdue` / `isWebLink` / `isValidYmd` 纯逻辑真跑、只读/编辑源码契约、乐观锁保存、接线与样式聚合）并登记进 `scripts/lib/suites.cjs`；`scripts/verify-asar.cjs` 集合数 8 → 9 且必须含 `todos`；`scripts/test-gui-smoke.cjs` 的 `expectedRoutes()` 镜像资产组首位 `需求待办`；`scripts/test-quick-palette.cjs` 的 `ORDER` 收尾断言改为 `14-todos.css`；`src/styles/14-todos.css` 在 `scripts/build-styles.cjs` 的 `ORDER` 末尾登记。`test-gui-smoke` / `verify-asar` / 预览 E2E 仅在本轮手工跑，未走 env 档重跑。
+- 验证：全量 `npm test` 152 套件 / 13271 项（13265 通过 + 6 项显式跳过，2026-12-30 实测 135.3s）；`npm run check` 0 错 0 警（脚本 180 个，含当日临时脚本）；`build:renderer` / `build:preview` 退出码 0；`dist/preview` 真实浏览器 E2E 41/41（只读查看、编辑保存、取消不落库、空标题拦截、删除进回收站、快速添加、完成 / 移到 / 合成拖拽、搜索 / 类型 / 优先级 / 项目 / 只看逾期 / 空态清空，全程无 console 报错）；`tsc --noEmit -p tsconfig.preflight.json` 相关文件零报错（唯一一条是既有的 `src/mockApi.ts(1325,33)` `require` 报错）。
+- 文档与发版：`scripts/release-notes/v1.21.0.md`、`README.md`（当前版本、测试基线、入口数 22 → 23、功能地图加需求待办）、`docs/接续指南.md` 状态表与 §9 同步；`package.json` / `package-lock.json` 升到 `1.21.0`。打包与发布实测见 `docs/接续指南.md` 的 Release 行。
+- 未验证 / 已知边界：真实鼠标指针拖拽（无头 Chromium 模拟鼠标未触发原生 `dragstart`，只验了合成 `DragEvent` 的处理器与写库）；真实 Electron 窗口的磁盘持久化（预览走 mockApi 内存）；窄屏仅 CSS 契约断言。正式安装包首次打开为空看板（8 条示例数据只在 mockApi / 预览里）。
+
 **v1.20.0（账号备注/标签不再二选一 + 用途重名软提醒）**：
 
 - 背景：用户问「账号的用途和标签是不是定位重复」。评审结论：用途是生成配置与登录时用的键名（`accounts.<用途>`），标签只是可复用的分类展示，两者不合并、不删；但编辑态里备注与标签互相禁用的老限制没必要，且用途重名一直没人提醒。用户 2026-12-28 确认按这个方向做，随后要求发版。

@@ -17,6 +17,7 @@ import {
   SafetyOutlined,
   FileSearchOutlined,
   LayoutOutlined,
+  CheckSquareOutlined,
   DeleteOutlined,
   SettingOutlined
 } from '@ant-design/icons';
@@ -40,6 +41,8 @@ const MAP: Record<string, any> = {
   SafetyOutlined,
   FileSearchOutlined,
   LayoutOutlined,
+  // 需求待办看板（v1.21.0）
+  CheckSquareOutlined,
   // 回收站入口（侧栏用）
   DeleteOutlined,
   // 测试配置（v0.74.0，自动化组）

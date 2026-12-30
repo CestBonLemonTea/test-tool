@@ -243,7 +243,9 @@ const unit = [
 'test-data-pool.cjs',
 'test-data-health.cjs',
 // v1.19.2：说明与界面口径对齐（文档真相 / 旧设置指引清零 / 导出与脱敏回执 / 发一次原因 / 目录校验接线）
-'test-doc-alignment.cjs'
+'test-doc-alignment.cjs',
+// v1.21.0：需求待办看板（todos 契约 / 截止口径纯逻辑 / 看板只读查看与编辑保存契约 / 接线与样式）
+'test-todo-board.cjs'
 ];
 
 /**
