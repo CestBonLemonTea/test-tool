@@ -441,10 +441,136 @@
   margin-bottom: var(--sp-3);
 }
 
-.todo-view-tags .todo-tag.ant-tag {
+/* 查看态可点胶囊：每个取值一种颜色（全部走主题令牌 / color-mix，不写死色值） */
+.todo-pill {
+  --pill-bg: var(--fill);
+  --pill-fg: var(--muted);
+  --pill-line: var(--line-strong);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--pill-line);
+  border-radius: var(--radius-pill);
+  background: var(--pill-bg);
+  color: var(--pill-fg);
   font-size: var(--fs-sm);
-  line-height: 20px;
-  padding: 0 8px;
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: filter 0.15s ease, box-shadow 0.15s ease;
+}
+
+.todo-pill:hover {
+  filter: brightness(0.97);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--pill-fg) 16%, transparent);
+}
+
+.todo-pill:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+
+.todo-pill:disabled {
+  cursor: progress;
+  opacity: 0.65;
+}
+
+.todo-pill-caret {
+  font-size: 10px;
+  opacity: 0.72;
+}
+
+/* 状态：待办灰 / 进行中蓝 / 等待中琥珀 / 已完成绿 */
+.todo-pill.is-todo {
+  --pill-bg: var(--fill);
+  --pill-fg: var(--muted);
+  --pill-line: var(--line-strong);
+}
+
+.todo-pill.is-doing {
+  --pill-fg: var(--info);
+  --pill-bg: color-mix(in srgb, var(--pill-fg) 10%, var(--surface));
+  --pill-line: color-mix(in srgb, var(--pill-fg) 30%, var(--surface));
+}
+
+.todo-pill.is-waiting {
+  --pill-bg: var(--warning-soft);
+  --pill-fg: var(--warning);
+  --pill-line: var(--warning-line);
+}
+
+.todo-pill.is-done {
+  --pill-bg: var(--success-soft);
+  --pill-fg: var(--success-text);
+  --pill-line: var(--success-line);
+}
+
+/* 优先级：高红 / 中橙 / 低灰蓝 */
+.todo-pill.is-high {
+  --pill-bg: var(--danger-soft);
+  --pill-fg: var(--danger-text);
+  --pill-line: var(--danger-line);
+}
+
+.todo-pill.is-mid {
+  --pill-fg: color-mix(in srgb, var(--warning) 62%, var(--danger));
+  --pill-bg: color-mix(in srgb, var(--pill-fg) 14%, var(--surface));
+  --pill-line: color-mix(in srgb, var(--pill-fg) 34%, var(--surface));
+}
+
+.todo-pill.is-low {
+  --pill-bg: var(--bg-subtle);
+  --pill-fg: var(--muted);
+  --pill-line: var(--line);
+}
+
+/* 类型：需求紫 / 测试任务青绿 / 其他工作暖棕 */
+.todo-pill.is-req {
+  --pill-bg: var(--primary-soft);
+  --pill-fg: var(--primary-text);
+  --pill-line: var(--primary-line-strong);
+}
+
+.todo-pill.is-test {
+  --pill-fg: color-mix(in srgb, var(--info) 55%, var(--success-text));
+  --pill-bg: color-mix(in srgb, var(--pill-fg) 12%, var(--surface));
+  --pill-line: color-mix(in srgb, var(--pill-fg) 30%, var(--surface));
+}
+
+.todo-pill.is-other {
+  --pill-fg: color-mix(in srgb, var(--warning) 55%, var(--text-body));
+  --pill-bg: color-mix(in srgb, var(--pill-fg) 10%, var(--surface));
+  --pill-line: color-mix(in srgb, var(--pill-fg) 28%, var(--surface));
+}
+
+/* 下拉菜单里的选项：色点 + 文案 */
+.todo-pill-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 112px;
+}
+
+.todo-pill.todo-pill-dot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--pill-fg);
+  cursor: default;
+  box-shadow: none;
+  filter: none;
+}
+
+.todo-pill.todo-pill-dot:hover {
+  box-shadow: none;
+  filter: none;
 }
 
 .todo-view-list {
@@ -503,8 +629,18 @@
   color: var(--warning);
 }
 
+.todo-view-links {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 .todo-view-link {
   color: var(--primary-text);
+  word-break: break-all;
+}
+
+.todo-view-link-text {
   word-break: break-all;
 }
 

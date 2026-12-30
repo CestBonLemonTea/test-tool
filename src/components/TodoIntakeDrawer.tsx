@@ -6,13 +6,15 @@
  *   → 点「保存勾选的」才真正落库（走通用 api.saveRecord，进入「待办」列）。
  *
  * 约定：
- *   · 识别只是草稿：不点保存，什么都不会写进看板；没勾的草稿原样留着，可以下次再保存。
- *   · 左下角「手动创建」切到原来的空白表单；那里点「返回识别」回到本抽屉，已粘贴的文本还在
- *     （本组件始终保持挂载，只用 open 控制显隐）。
+ *   · 识别只是草稿：不点保存，什么都不会写进看板；保存全部成功或关闭窗口后草稿清空（没勾的也一并清掉）。
+ *   · 确认添加（保存全部成功）后清空粘贴内容与草稿；关闭本抽屉（关闭按钮 / 右上角 X / 遮罩 / ESC）也清空，
+ *     下次打开「新建待办」是干净的空窗口。有失败项时保留草稿和文本，方便改完重试。
+ *   · 左下角「手动创建」切到原来的空白表单；那里点「返回识别」回到本抽屉，同一轮新建里已粘贴的文本还在
+ *     （本组件始终保持挂载，只用 open 控制显隐）；手动新建表单保存或关闭时由看板发 resetSignal 清空本抽屉。
  *   · 保存时逐条独立：某条失败不影响其他条，最后汇总成功几条、失败几条和最后一条错误。
  *   · 草稿的 status 恒为「待办」，保存后可在看板上拖拽 / 改状态下发。
  */
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { Button, Drawer, Empty, Input, Select, Tooltip } from 'antd';
 import { DeleteOutlined, ScissorOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import api from '../api';
@@ -61,15 +63,35 @@ export type TodoIntakeDrawerProps = {
   onManualCreate: () => void;
   /** 有草稿成功落库后通知看板重读 */
   onSaved: () => void | Promise<void>;
+  /** 看板递增此值 → 清空本抽屉已粘贴的文本 / 草稿 / 提示（手动新建表单保存或关闭时触发） */
+  resetSignal?: number;
 };
 
-export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSaved }: TodoIntakeDrawerProps) {
+export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSaved, resetSignal = 0 }: TodoIntakeDrawerProps) {
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [notice, setNotice] = useState('');
   const [saving, setSaving] = useState(false);
 
   const checkedCount = useMemo(() => drafts.filter((d) => d.checked).length, [drafts]);
+
+  const clearAll = () => {
+    setText('');
+    setDrafts([]);
+    setNotice('');
+  };
+
+  // 看板侧要求重置（手动新建保存成功 / 关闭手动新建窗口）：下一次打开识别抽屉是空白的
+  useEffect(() => {
+    clearAll();
+  }, [resetSignal]);
+
+  /** 关闭新建窗口：先清空已输入信息（粘贴文本 / 草稿 / 提示），再通知父级收起 */
+  const handleClose = () => {
+    if (saving) return;
+    clearAll();
+    onClose();
+  };
 
   const recognize = () => {
     if (!text.trim()) {
@@ -186,11 +208,12 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
       }
     }
     if (fail === 0) {
-      const left = drafts.length - ok;
-      setNotice(left > 0 ? `已保存 ${ok} 条到「待办」列，还有 ${left} 条没勾选的草稿留着。` : `已保存 ${ok} 条到「待办」列，可继续粘贴下一段。`);
+      // 确认添加成功：清空已输入信息（文本 / 草稿 / 提示），抽屉保持打开，可继续粘贴下一段
+      clearAll();
       if (diskErr) toast(`已保存 ${ok} 条待办，但写盘失败：${diskErr}（程序会自动重试，先别关软件）`, 'warning');
       else toast(`已保存 ${ok} 条待办`, 'success');
     } else {
+      setNotice(`保存成功 ${ok} 条，${fail} 条没存上。剩下的草稿和文本先留着，改完再试。`);
       toast(`保存成功 ${ok} 条，${fail} 条没存上：${lastErr}${diskErr ? `；另有写盘失败：${diskErr}` : ''}`, 'error');
     }
     setSaving(false);
@@ -202,7 +225,7 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
         手动创建
       </Button>
       <div className="todo-drawer-foot-right">
-        <Button onClick={onClose} disabled={saving}>
+        <Button onClick={handleClose} disabled={saving}>
           关闭
         </Button>
         <Button type="primary" loading={saving} disabled={!checkedCount} onClick={saveChecked}>
@@ -215,9 +238,7 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
   return (
     <Drawer
       open={open}
-      onClose={() => {
-        if (!saving) onClose();
-      }}
+      onClose={handleClose}
       width={560}
       footer={footer}
       className="todo-drawer todo-intake-drawer"
@@ -335,9 +356,11 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
                   </div>
                   <div className="todo-intake-field todo-intake-field--full">
                     <span>参考链接</span>
-                    <Input
+                    <Input.TextArea
                       value={d.data.link}
-                      maxLength={500}
+                      rows={2}
+                      maxLength={2000}
+                      placeholder="每行一条链接，聊天里带的 URL 会一起认出来（选填）"
                       aria-label="草稿参考链接"
                       onChange={(e) => patch(d.id, { link: e.target.value })}
                     />

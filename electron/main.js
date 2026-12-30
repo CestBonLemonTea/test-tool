@@ -1,11 +1,12 @@
 'use strict';
 
-const { app, BrowserWindow, ipcMain, clipboard, shell, Tray, Menu, globalShortcut, dialog, nativeImage, protocol, net } = require('electron');
+const { app, BrowserWindow, ipcMain, clipboard, shell, Tray, Menu, globalShortcut, dialog, nativeImage, protocol, net, Notification } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const store = require('./store');
 const demo = require('./demo');
 const updater = require('./updater');
+const todoReminder = require('./todo-reminder');
 const sharedHelpers = require('./shared-helpers');
 const ipcGuard = require('./ipc-guard');
 const navGuard = require('./nav-guard');
@@ -63,7 +64,10 @@ app.setAppUserModelId('com.testtool.workbench');
 let win = null;
 let tray = null;
 let locked = true;
+/** @type {Record<string, any>} */
 let settings = {};
+/** 待办到期提醒控制器（v1.23.0）：whenReady 里 startTodoReminder() 创建 —— 零 Electron 依赖的内核在 ./todo-reminder.js */
+let todoReminderCtl = null;
 /** 当前正在跑的代码任务 id（runner:output 事件要用） */
 let currentRunId = '';
 let initialized = false;
@@ -867,6 +871,61 @@ function notifyStoreInit(info) {
     });
 }
 
+/**
+ * 待办到期提醒（v1.23.0）：每天在设定时刻（settings.todoNotifyTime，默认 09:30）发一条 Windows 系统通知，
+ * 只汇总「今天到期 + 已逾期（未完成）」的条数；正文不列标题。规则细节见 ./todo-reminder.js 顶部注释。
+ *
+ * 为什么通知在**主进程**建：渲染层没有系统通知能力；主进程在托盘常驻期间一直活着，窗口隐藏着也能弹。
+ * 点击通知：把窗口叫出来（从托盘隐藏 / 最小化里恢复）并发 'todos:open'，渲染层 App.tsx 订阅后跳到待办看板。
+ */
+function showTodoReminderNotice(payload) {
+  try {
+    if (typeof Notification !== 'function') return false;
+    if (typeof Notification.isSupported === 'function' && !Notification.isSupported()) return false;
+    const n = new Notification({ title: payload.title, body: payload.body });
+    n.on('click', () => {
+      try {
+        if (!win) createWindow();
+        if (!win) return;
+        if (typeof win.isMinimized === 'function' && win.isMinimized()) win.restore();
+        win.show();
+        win.focus();
+        win.webContents.send('todos:open');
+      } catch (e) {
+        logStartup('todo reminder click failed: ' + ((e && e.message) || e));
+      }
+    });
+    n.show();
+    return true;
+  } catch (e) {
+    logStartup('todo reminder notify failed: ' + ((e && e.message) || e));
+    return false;
+  }
+}
+
+function startTodoReminder() {
+  try {
+    if (todoReminderCtl) return;
+    // 设置对象每次 loadSettings 会被整体换掉：闭包里实时读变量（不能先取出来存着，那会读到启动时的旧值）
+    const live = () => /** @type {any} */ (settings);
+    todoReminderCtl = todoReminder.createTodoReminder({
+      stateFile: path.join(DATA_DIR, todoReminder.STATE_FILE),
+      // 全部未删除待办；已删除的记录 listPage 默认就不返回
+      listTodos: () => (store.listPage('todos', { limit: 0 }).items || []),
+      getEnabled: () => {
+        return (/** @type {any} */ (settingsSchema.normalizeAll({ todoNotify: live().todoNotify }))).todoNotify !== false;
+      },
+      getNotifyTime: () => todoReminder.normalizeClock(live().todoNotifyTime),
+      notify: showTodoReminderNotice,
+      log: (line) => logStartup('todo-reminder: ' + line)
+    });
+    todoReminderCtl.start();
+    logStartup('todo reminder started');
+  } catch (e) {
+    logStartup('todo reminder start failed: ' + ((e && e.message) || e));
+  }
+}
+
 app.whenReady().then(async () => {
   logStartup('=== app ready, version=' + app.getVersion() + ' ===');
 
@@ -957,6 +1016,8 @@ app.whenReady().then(async () => {
       logStartup('global shortcut Control+Alt+K failed: ' + ((e && e.message) || e));
     }
     initialized = true;
+    // 待办到期提醒（v1.23.0）：启动即查一次（到点时没开 → 现在补发当天一条），之后内核每 30 秒看一次表
+    startTodoReminder();
     logStartup('startup complete');
     if (DEBUG) debugLog('ready, db=' + store.dbPath);
   } catch (err) {

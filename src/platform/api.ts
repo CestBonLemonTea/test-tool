@@ -289,6 +289,8 @@ export interface RendererApi {
   sendApi(payload: { method?: string; url?: string; headers?: string; body?: string; timeoutMs?: number }): Promise<any>;
   /** v1.16.0：全局快捷窗 —— 订阅主进程的 palette:open 事件，返回取消订阅函数 */
   onQuickSearch(cb: (data?: any) => void): () => void;
+  /** v1.23.0：待办到期提醒 —— 订阅主进程的 todos:open（通知被点击），返回取消订阅函数 */
+  onOpenTodos(cb: () => void): () => void;
 
   /**
    * 其余通道（未逐一冻结）。想给某个方法上类型：

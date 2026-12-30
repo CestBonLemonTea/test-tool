@@ -71,6 +71,23 @@ function resolveTipSeconds(raw) {
   return Math.max(TIP_SECONDS_MIN, Math.min(TIP_SECONDS_MAX, n));
 }
 
+/** 待办每日提醒时刻默认值（本地时间 'HH:mm'，v1.23.0） */
+const NOTIFY_TIME_DEFAULT = '09:30';
+
+/**
+ * 归一提醒时刻：'H:mm' / 'HH:mm'，0<=时<=23、0<=分<=59 → 'HH:mm'；其余（含空串 / 脏值）回落 fallback。
+ * 主进程的提醒内核（electron/todo-reminder.js）也 require 这一份，别在别处再抄一份。
+ */
+function resolveNotifyTime(raw, fallback) {
+  const fb = fallback || NOTIFY_TIME_DEFAULT;
+  const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(raw == null ? '' : raw));
+  if (!m) return fb;
+  const h = +m[1];
+  const mi = +m[2];
+  if (h > 23 || mi > 59) return fb;
+  return String(h).padStart(2, '0') + ':' + m[2];
+}
+
 /* ============================================================
  * 二、设置项表
  *
@@ -136,6 +153,12 @@ const SETTINGS = {
   tipDurationSeconds: { type: 'number', default: TIP_SECONDS_DEFAULT, normalize: (v) => resolveTipSeconds(v) },
   // 只有明确的 false（含字符串 'false'）才算关；缺键 / 脏值都按开（老配置保持老观感）
   tipShowBar: { type: 'boolean', default: true, normalize: (v) => v !== false && v !== 'false' },
+
+  /* ---------- 待办到期提醒（v1.23.0，主进程定时读；新键追加在公开键末尾，不打乱既有键顺序）---------- */
+  // 只有明确的 false（含字符串 'false'）才算关；缺键 / 脏值按开
+  todoNotify: { type: 'boolean', default: true, normalize: (v) => v !== false && v !== 'false' },
+  // 每天几点提醒（本地时间 'HH:mm'）；脏值回落 09:30
+  todoNotifyTime: { type: 'string', default: NOTIFY_TIME_DEFAULT, normalize: (v) => resolveNotifyTime(v) },
 
   /* ============================================================
    * 三、两个**故意**不在白名单里的内部键
@@ -242,5 +265,7 @@ module.exports = {
   resolveTipSeconds,
   TIP_SECONDS_MIN,
   TIP_SECONDS_MAX,
-  TIP_SECONDS_DEFAULT
+  TIP_SECONDS_DEFAULT,
+  resolveNotifyTime,
+  NOTIFY_TIME_DEFAULT
 };

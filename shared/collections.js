@@ -930,7 +930,7 @@ const COLLECTIONS = [
       { key: 'dueAt', label: '截止日期', type: 'date' },
       { key: 'project', label: '所属项目 / 业务线', type: 'text', placeholder: '如：订单中心（选填，输入新的会出现在项目筛选里）' },
       { key: 'requester', label: '需求方 / 对接人', type: 'text', placeholder: '如：产品-李敏（选填）' },
-      { key: 'link', label: '参考链接', type: 'text', placeholder: 'https://… 或文档路径（选填）' },
+      { key: 'link', label: '参考链接', type: 'textarea', placeholder: '每行一条：https://… 或文档路径（选填）' },
       { key: 'note', label: '说明 / 备注', type: 'textarea', placeholder: '背景、口径、验收要点…（选填）' }
     ]
   }

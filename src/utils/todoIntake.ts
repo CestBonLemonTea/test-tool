@@ -20,7 +20,7 @@
  *   · 标题：按提测句式提炼（需求：… / 多试几个…正不正常 / 新增了… / 已发环境·已发布 / 测一下…），
  *       认不出就取第一句原话（可改）；测试服 / 测试环境 / 生产环境等进标题括注；
  *   · 说明：原话原样保留；项目 / 对接人只认显式标签（【项目】 / 项目： / 对接人：），不猜；
- *   · 链接：取原话里第一个 http(s) 链接放进「参考链接」；
+ *   · 链接：把原话里所有 http(s) 链接按出现顺序去重收进「参考链接」，一条一行（多条用换行分隔）；
  *   · 任何字段识别偏了都能在预览里直接改，全部保存之前不落库。
  */
 
@@ -63,6 +63,22 @@ export type SaveResult = {
 /* ------------------------------ 拆消息 ------------------------------ */
 
 const TIME_RE = '\\d{1,2}:\\d{2}(?::\\d{2})?';
+
+/** 一条链接的写法（链接字符集与 linksFromText 共用同一套边界：遇空白 / 中英文标点即止） */
+const URL_TOKEN = 'https?:\\/\\/[^\\s，。；：、！？（）【】《》「」『』`()\\[\\]"\'<>;]+';
+/**
+ * 「只有链接或短标签 + 链接」的行：资金池充值 https://… / 会员充值：https://… / https://…
+ * 这类行是上一条消息的补充链接，不单独成一条待办（一句话里带正文的链接行不算，仍是独立消息）。
+ */
+const LINK_LINE_RE = new RegExp('^(?:[^\\s，。；：！？]{0,16}[\\s:：]*' + URL_TOKEN + '[\\s，,、。；;.!！？?]*)+$', 'i');
+/** 标签里出现这些字眼说明是「一句话在派活」，不是「名字 + 链接」：这种带链接的行仍是独立消息，不能并进上一条 */
+const LINK_LABEL_BAD_RE = /要|测|验|看|查|请|帮|麻烦|需要|可以|能否|是否|正常|吗|呢|吧|了|的|啊|呀|哦|嘛/;
+
+function isLinkLine(line: string): boolean {
+  if (!LINK_LINE_RE.test(line)) return false;
+  const labelOnly = line.replace(new RegExp(URL_TOKEN, 'gi'), '');
+  return !LINK_LABEL_BAD_RE.test(labelOnly);
+}
 
 function isMetaLine(line: string): boolean {
   return (
@@ -118,7 +134,7 @@ export function splitMessages(text: string): string[] {
     // 紧跟在某条消息后面的「字段行 / 纯链接行」算同一条消息的补充信息，不单独成条：
     //   需求方：产品-李敏 / 对接人：… / 项目：… / 参考文档：https://…
     const isMetaField = /^(?:需求方|对接人|联系人|所属项目|项目|业务线|参考链接|参考文档|文档链接|文档|链接|备注|说明)\s*[:：]/.test(cleaned);
-    const isLinkOnly = /^https?:\/\/\S+$/i.test(cleaned);
+    const isLinkOnly = isLinkLine(cleaned);
     if (isMetaField || isLinkOnly) {
       if (out.length) out[out.length - 1] = out[out.length - 1] + '\n' + cleaned;
       else pendingMeta.push(cleaned);
@@ -614,10 +630,19 @@ function priorityOf(raw: string): { priority: string; basis: string } {
   return { priority: '中', basis: '原话没提急不急，先按「中」' };
 }
 
-function firstLink(raw: string): string {
-  const m = raw.match(/https?:\/\/[^\s，。；;、）)】\]"'<>]+/i);
-  if (!m) return '';
-  return m[0].replace(/[.,;:!?]+$/g, '');
+/**
+ * 从原话里取出全部 http(s) 链接：按出现顺序、去重、去句末标点；识别不了的后缀不硬猜。
+ * 多条链接在「参考链接」里一条一行（换行分隔）——看板查看时分列展示、逐条可点。
+ */
+export function linksFromText(raw: string): string[] {
+  const out: string[] = [];
+  const re = new RegExp(URL_TOKEN, 'gi');
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(String(raw || '')))) {
+    const url = m[0].replace(/[.,;:!?]+$/g, '');
+    if (url && out.indexOf(url) < 0) out.push(url);
+  }
+  return out;
 }
 
 function toDraft(raw: string, index: number, today: Date): IntakeDraft {
@@ -626,7 +651,7 @@ function toDraft(raw: string, index: number, today: Date): IntakeDraft {
   const p = priorityOf(raw);
   const kind = /需求(?!方)/.test(raw) ? '需求' : '测试任务';
   const due = dateFromText(body, today);
-  const link = firstLink(raw);
+  const links = linksFromText(raw);
 
   let project = '';
   const br = raw.match(/^【([^】]{1,20})】\s*/);
@@ -646,7 +671,7 @@ function toDraft(raw: string, index: number, today: Date): IntakeDraft {
     dueAt: due ? due.date : '',
     project,
     requester,
-    link,
+    link: links.join('\n'),
     note: raw
   };
   const basis: IntakeBasis = {
@@ -656,7 +681,8 @@ function toDraft(raw: string, index: number, today: Date): IntakeDraft {
     dueAt: due ? due.basis : '原话没提日期，先留空',
     note: '原话原样放进说明，可自行补充'
   };
-  if (link) basis.link = '原话里的链接，已放到参考链接';
+  if (links.length === 1) basis.link = '原话里的链接，已放到参考链接';
+  else if (links.length > 1) basis.link = '原话里的 ' + links.length + ' 条链接，已按出现顺序去重放进参考链接（每行一条）';
   return { id: 'draft-' + (index + 1), raw, data, basis };
 }
 

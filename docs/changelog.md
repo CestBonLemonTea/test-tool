@@ -4,6 +4,15 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.23.0（待办到期系统通知 + 查看态胶囊快捷改 + 识别多条链接 + 关闭新建窗口清空输入）**：
+
+- 待办到期提醒（`electron/todo-reminder.js` 新增，零 Electron 依赖内核；`electron/main.js`、`electron/preload.js`、`shared/settings-schema.js`、`src/App.tsx`、`src/platform/api.ts`、`src/pages/SettingsPage.tsx`、`src/mockApi.ts` 接线）：设置新增 `todoNotify`（默认开）与 `todoNotifyTime`（默认 `09:30`，归一 `HH:mm`）；只汇总「今天到期 + 已逾期且未完成」的条数，明天到期不提前提醒，已完成 / 无日期 / 非法日期 / 回收站不计；每天设定时刻发一条 Windows 系统通知，正文只写条数不列标题；到点程序没开则之后启动补发当天一条，同日防重（数据目录 `todo-reminder.json` 记 `lastNotifiedDate`，内核每 30 秒对表）；关开关或无待办不弹不记日期；点通知唤起主窗口发 `todos:open`，渲染层跳到「需求待办」。不改数据库结构（仍 13），不新增依赖 / 网络请求。
+- 查看态三个胶囊可点即改（`src/pages/TodoBoardPage.tsx`、`src/styles/14-todos.css`、`src/styles.css`）：点卡片只读面板里的状态 / 优先级 / 类型标签改为可点胶囊按钮（Dropdown 菜单），选中即 `patchView` + `api.saveRecord` 落库，菜单收回、胶囊变色、看板列同步、右下角提示；每个取值一种颜色（状态 待办 / 进行中 / 等待中 / 已完成 四色，优先级 高 / 中 / 低 三色，类型 需求 / 测试任务 / 其他工作 三色），下拉选项前带同色色点、当前值高亮；保存中禁用防连点；点当前值不发请求；其余字段仍只在「编辑」中可改，`STALE` / `CONFLICT` 仍重读最新记录。
+- 识别建待办支持多条链接（`src/utils/todoIntake.ts`、`src/components/TodoIntakeDrawer.tsx`、`src/pages/TodoBoardPage.tsx`、`shared/collections.js`）：正文中所有 `http(s)` 链接按出现顺序去重后全部进「参考链接」（一条一行，去掉句末标点，保留查询参数）；「短标签 + 链接」的补充行并入上一条正文不单独成条，但本身是派活句（带测 / 验 / 看 / 请 / 链接等）时仍独立成条；纯链接行不单独出草稿（挂到上一条或首条）；`link` 字段由单行 input 改多行 textarea，查看态逐行渲染、每条 `http(s)` 可单独点开；说明仍保留整段原话。
+- 关闭「新建待办」清掉上一轮粘贴（`src/components/TodoIntakeDrawer.tsx`、`src/pages/TodoBoardPage.tsx`）：关闭识别抽屉时清空粘贴文本、草稿、已存 id 与错误提示；同一轮里点「手动创建」再「返回识别」仍保留文本。识别抽屉的多条链接改动与重置逻辑。
+- 测试：新增 `scripts/test-todo-reminder.cjs` 53 项并登记 `scripts/lib/suites.cjs`；`scripts/test-todo-intake.cjs` 91 → 101 项、`scripts/test-todo-intake-ui.cjs` 39 → 50 项、`scripts/test-todo-board.cjs` 67 → 70 项；全量 `npm test` **155 套件 / 13479 项**（13473 通过 + 6 项显式跳过，2026-12-30 实测 140.9s）。浏览器 E2E（`dist/preview`）需求待办 52/52 通过（含胶囊点选改值、下拉收回、配色区分、看板列联动、编辑态仍只读其余字段）；识别建待办 E2E 本轮未重跑。
+- 文档与发版：新增 `scripts/release-notes/v1.23.0.md`；README 当前版本 / 测试基线 / 需求待办功能地图、本文件、`docs/接续指南.md` 状态表与 §9 同步；`package.json` / `package-lock.json` 升到 `1.23.0`。打包与发布实测见 `docs/接续指南.md` 的 Release 行。
+
 **v1.22.1（修复：v1.22.0 识别建待办保存时误报「保存没有落库」）**：
 
 - 现象（用户真机截图）：识别抽屉点「保存勾选的」，红字提示「保存成功 0 条，1 条没存上：保存没有落库」，草稿还留在窗口里。实际记录已经写进 todos 集合，是误报；若用户再点一次保存，会建出重复的待办。

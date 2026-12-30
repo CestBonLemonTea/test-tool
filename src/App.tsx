@@ -345,6 +345,17 @@ function AppBody({
     if (boot && !locked) refreshCounts();
   }, [boot, locked, route]);
 
+  /**
+   * v1.23.0：待办到期提醒 —— 主进程的系统通知被点击后发 'todos:open'，这里跳到需求待办看板。
+   * 锁定状态下也保持订阅：路由先记下，解锁后直接落在待办看板（通知里只有条数，不含待办内容）。
+   */
+  useEffect(() => {
+    const subscribe = (api as any).onOpenTodos;
+    if (typeof subscribe !== 'function') return;
+    const off = subscribe(() => setRoute({ type: 'todos' }));
+    return typeof off === 'function' ? off : undefined;
+  }, []);
+
   // 表单控件（input / textarea）会吞掉滚轮事件，指针停在输入框上时整页滚不动。
 // 控件自己没有滚动余量时，把滚轮转给主滚动区。
   useEffect(() => {

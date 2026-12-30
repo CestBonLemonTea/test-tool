@@ -250,7 +250,9 @@ const unit = [
 
   // 识别建待办：抽屉接线与保存契约（静态）
   'test-todo-intake-ui.cjs',
-  'test-todo-intake.cjs'
+  'test-todo-intake.cjs',
+  // v1.23.0：待办到期提醒（只算今天到期 + 已逾期未完成 / 每天设定时刻一条只写条数 / 启动补发 / 同日防重 / 真 store 临时库）
+  'test-todo-reminder.cjs'
 ];
 
 /**

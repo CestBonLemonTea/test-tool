@@ -32,7 +32,7 @@ const src = fs.readFileSync(path.join(ROOT, 'src', 'utils', 'todoIntake.ts'), 'u
 const js = esbuild.transformSync(src, { loader: 'ts', format: 'cjs', target: 'es2020' }).code;
 const mod = { exports: {} };
 new Function('require', 'module', 'exports', js)(require, mod, mod.exports);
-const { splitMessages, dateFromText, parseChatText } = mod.exports;
+const { splitMessages, dateFromText, parseChatText, linksFromText } = mod.exports;
 
 const D = (y, m, d) => new Date(y, m - 1, d);
 const ANCHOR = D(2026, 12, 30); // 周三
@@ -226,6 +226,53 @@ check('纯附和 / 客套 / 表情不成草稿（好的收到 / 谢谢啦 / ok /
   if (msgs[0].data.priority !== '低' || msgs[1].data.dueAt !== '2026-12-31') throw new Error(JSON.stringify(msgs.map((d) => d.data)));
   return true;
 })());
+
+/* ========================================================================== *
+ * 5. 多条链接（v1.23.0）：短标签 + 链接行并入上一条；一条消息里的 URL 全部收进参考链接，一条一行
+ * ========================================================================== */
+console.log('\n===== 5. 多条链接 =====');
+const shotMulti = parseChatText(
+  [
+    '商家端资金池充值，会员充值，修改密码的发布到测试环境了，微信充值的只能在线上测试，可以使用输入url访问',
+    '资金池充值 https://test.example.local/recharge?from=wx',
+    '会员充值：https://test.example.local/vip',
+    '修改密码 https://test.example.local/pwd。'
+  ].join('\n'),
+  ANCHOR
+);
+check('截图场景：正文 + 三行「短标签 + 链接」→ 只出 1 张草稿（链接行并入正文，不各自成条）', shotMulti.length === 1, shotMulti.map((d) => d.data.title));
+check('三条链接按出现顺序一行一条填进参考链接（去句号，保留 ?from=wx 参数）', shotMulti[0] && shotMulti[0].data.link === 'https://test.example.local/recharge?from=wx\nhttps://test.example.local/vip\nhttps://test.example.local/pwd', shotMulti[0] && shotMulti[0].data.link);
+check('说明 / 备注保留整段原话（含三行链接）', !!shotMulti[0] && /资金池充值 https:\/\/test\.example\.local\/recharge\?from=wx/.test(shotMulti[0].data.note) && /修改密码 https:\/\/test\.example\.local\/pwd。/.test(shotMulti[0].data.note), shotMulti[0] && shotMulti[0].data.note);
+check('识别依据写明认出了 3 条链接、每行一条', !!shotMulti[0] && /3 条链接/.test(shotMulti[0].basis.link || '') && /每行一条/.test(shotMulti[0].basis.link || ''), shotMulti[0] && shotMulti[0].basis.link);
+
+checkFn('去重：同一链接在正文 / 字段行 / 链接行重复出现只留一次，顺序按首次出现', () => {
+  const d = parseChatText('退款流程要验证一下\n参考文档：https://a.example/doc\nhttps://a.example/doc\n补充 https://b.example/x https://a.example/doc', ANCHOR)[0];
+  if (d.data.link !== 'https://a.example/doc\nhttps://b.example/x') throw new Error(JSON.stringify(d.data.link));
+  if (!/2 条链接/.test(d.basis.link || '')) throw new Error('basis: ' + d.basis.link);
+});
+checkFn('linksFromText：全角标点 / 反引号 / 括号 / 句末英文标点都截干净，query 里的 ? & = 保留', () => {
+  const got = linksFromText('看 `https://a.example/pay?x=1&y=2` 和（https://b.example/doc）。再看 https://c.example/x!，最后 https://d.example/y:,');
+  const want = ['https://a.example/pay?x=1&y=2', 'https://b.example/doc', 'https://c.example/x', 'https://d.example/y'];
+  if (JSON.stringify(got) !== JSON.stringify(want)) throw new Error(JSON.stringify(got));
+  if (linksFromText('没有链接的一段话').length !== 0) throw new Error('should be empty');
+});
+checkFn('一句带正文的任务消息里出现链接 → 仍是独立消息，链接收进自己草稿', () => {
+  const two = parseChatText('支付回调要测一下，文档 https://example.local/pay\n退款流程有空帮忙测一下', ANCHOR);
+  if (two.length !== 2) throw new Error('got ' + two.length + ': ' + JSON.stringify(two.map((d) => d.data.title)));
+  if (two[0].data.link !== 'https://example.local/pay' || two[1].data.link !== '') throw new Error(JSON.stringify(two.map((d) => d.data.link)));
+});
+checkFn('一句话在派活 + 链接（无逗号）不误判成「标签 + 链接」，仍单独成草稿', () => {
+  const one = parseChatText('支付回调要测一下 https://example.local/pay', ANCHOR);
+  if (one.length !== 1 || one[0].data.link !== 'https://example.local/pay') throw new Error(JSON.stringify(one.map((d) => d.data)));
+});
+checkFn('只有链接行没有正文 → 不出草稿（与原有纯链接行口径一致）', () => {
+  const only = parseChatText('https://a.example/x\n会员充值 https://b.example/y', ANCHOR);
+  if (only.length !== 0) throw new Error('got ' + only.length + ': ' + JSON.stringify(only.map((d) => d.data)));
+});
+checkFn('链接行排在正文前面（先链接后说明）也并入紧跟的那条正文', () => {
+  const one = parseChatText('会员充值 https://a.example/vip\n退款流程要验证一下', ANCHOR);
+  if (one.length !== 1 || one[0].data.link !== 'https://a.example/vip') throw new Error(JSON.stringify(one.map((d) => d.data)));
+});
 
 /* ========================================================================== *
  * 汇总

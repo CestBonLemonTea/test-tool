@@ -47,7 +47,7 @@ check('页面导入 TodoIntakeDrawer 组件', /import TodoIntakeDrawer from '\.\
 check('类型常量三档：需求 / 测试任务 / 其他工作', /const KINDS = \['需求', '测试任务', '其他工作'\];/.test(page));
 check('「新建待办」默认打开识别抽屉（openNew 只开 intakeOpen，不直接开空表单）', /const openNew = \(\) => \{\s*setIntakeOpen\(true\);\s*\};/.test(page), (page.match(/const openNew = \(\) => \{[\s\S]{0,120}?\};/) || [''])[0]);
 check('手动创建：关识别抽屉 → 空表单进入编辑态', /const openManual = \(\) => \{\s*setIntakeOpen\(false\);\s*setEditing\(null\);\s*setMode\('edit'\);\s*setOpen\(true\);\s*\};/.test(page));
-check('空白新建表单左下有「返回识别」，文本不丢（抽屉保持挂载）', page.includes('返回识别') && /const backToIntake = \(\) => \{\s*setOpen\(false\);\s*setIntakeOpen\(true\);\s*\};/.test(page) && /<TodoIntakeDrawer open=\{intakeOpen\} onClose=\{\(\) => setIntakeOpen\(false\)\} onManualCreate=\{openManual\} onSaved=\{reloadAll\} \/>/.test(page));
+check('空白新建表单左下有「返回识别」，同一轮新建内文本不丢（抽屉保持挂载）', page.includes('返回识别') && /const backToIntake = \(\) => \{\s*setOpen\(false\);\s*setIntakeOpen\(true\);\s*\};/.test(page) && /<TodoIntakeDrawer open=\{intakeOpen\} onClose=\{\(\) => setIntakeOpen\(false\)\} onManualCreate=\{openManual\} onSaved=\{reloadAll\} resetSignal=\{intakeReset\} \/>/.test(page));
 check('看板定位文案更新为「手头所有要干的活」并点到三类', page.includes('手头所有要干的活都在这：需求、测试任务和测试以外的工作'));
 check('点卡片仍是只读查看（openView → mode=view），未被识别流程改掉', /const openView = \(rec: RecordItem\) => \{\s*setEditing\(rec\);\s*setMode\('view'\);\s*setOpen\(true\);\s*\};/.test(page));
 
@@ -58,6 +58,7 @@ check('草稿默认勾选（fromParsed 里 checked: true），全不勾时保存
 check('识别结果提示「已全部勾选」，空结果有明确交代不装死', drawer.includes('已全部勾选') && drawer.includes('没从这段文字里认出可建待办的消息'));
 check('空文本点识别只提醒、不调解析', /if \(!text\.trim\(\)\) \{\s*toast\('先粘贴聊天记录，再点识别', 'warning'\);\s*return;\s*\}/.test(drawer));
 check('九字段表单齐全（标题/类型/优先级/截止日期/所属项目/对接人/参考链接/说明 + 状态恒待办）', ['标题', '类型', '优先级', '截止日期', '所属项目 / 业务线', '需求方 / 对接人', '参考链接', '说明 / 备注'].every((s) => drawer.includes(s)));
+check('草稿参考链接是多行输入（Input.TextArea rows={2}，maxLength 2000），支持多条链接一人一行', /<span>参考链接<\/span>\s*<Input\.TextArea\s+value=\{d\.data\.link\}\s+rows=\{2\}\s+maxLength=\{2000\}/.test(drawer));
 check('可再拆一条（splitOne）且拆不出时给空标题草稿由用户补', drawer.includes('再拆一条') && /const splitOne = \(id: string\) => \{/.test(drawer) && drawer.includes('手动拆分：请补一条标题'));
 check('可删草稿（remove），且删除只是移出草稿列表、不触库', /const remove = \(id: string\) => \{\s*setDrafts\(\(ds\) => ds\.filter\(\(d\) => d\.id !== id\)\);\s*\};/.test(drawer));
 check('展示识别依据与原话（灰色说明，仅供参考）', drawer.includes('识别依据') && drawer.includes('d.basis.title') && drawer.includes('原话：{d.raw}'));
@@ -94,6 +95,32 @@ check('抽屉样式颜色走主题令牌（新增段落无 hex / rgb / rgba）',
 console.log('\n[5] 保存回包口径（classifySaveResult）');
 check('抽屉：out.saved 为 false 才算没存上；out.diskFailed 只记提醒', /if \(!out\.saved\) \{\s*fail \+= 1;/.test(drawer) && /if \(out\.diskFailed\) diskErr = out\.message;/.test(drawer) && drawer.includes('但写盘失败：${diskErr}'));
 check('看板：不再以 persisted === false 判失败', !page.includes('.persisted === false') && page.includes('classifySaveResult(res)'));
+
+/* ========================================================================== *
+ * [6] 新建窗口（识别抽屉 / 手动新建表单）输入清空
+ *   确认添加（保存全部成功）后清空粘贴文本 + 草稿 + 提示；关闭新建窗口也清空；
+ *   有失败项时保留草稿与文本方便重试；手动新建表单保存或关闭时由看板递增 resetSignal 让识别抽屉也清空。
+ * ========================================================================== */
+console.log('\n[6] 新建窗口输入清空');
+check('识别抽屉：clearAll 同时清空粘贴文本 / 草稿 / 提示', /const clearAll = \(\) => \{\s*setText\(''\);\s*setDrafts\(\[\]\);\s*setNotice\(''\);\s*\};/.test(drawer));
+check('识别抽屉：监听 resetSignal，变化时 clearAll（看板侧要求重置）', /useEffect\(\(\) => \{\s*clearAll\(\);\s*\}, \[resetSignal\]\);/.test(drawer));
+check('关闭新建窗口：handleClose 先判保存中 → clearAll → onClose', /const handleClose = \(\) => \{\s*if \(saving\) return;\s*clearAll\(\);\s*onClose\(\);\s*\};/.test(drawer));
+check('Drawer 的 onClose 与页脚「关闭」按钮统一走 handleClose', /<Drawer[\s\S]{0,200}?onClose=\{handleClose\}/.test(drawer) && /<Button onClick=\{handleClose\} disabled=\{saving\}>\s*关闭/.test(drawer) && !/onClick=\{onClose\}/.test(drawer) && !/onClose=\{\(\) => \{\s*if \(!saving\) onClose\(\);/.test(drawer));
+check('确认添加全部成功：fail === 0 分支先 clearAll 再 toast，抽屉不残留上次文本 / 草稿', /if \(fail === 0\) \{[\s\S]{0,500}?clearAll\(\);[\s\S]{0,500}?toast\(`已保存 \$\{ok\} 条待办`/.test(drawer));
+check('有失败项：保留文本与未存上的草稿，并提示改完再试（不清空）', /\} else \{\s*setNotice\(`保存成功 \$\{ok\} 条，\$\{fail\} 条没存上。剩下的草稿和文本先留着，改完再试。`\);/.test(drawer));
+check('看板：关闭新建（手动）表单时递增 resetSignal', /const closeDrawer = \(\) => \{[\s\S]{0,200}?if \(!editing\) setIntakeReset\(\(n\) => n \+ 1\);[\s\S]{0,60}?setOpen\(false\);\s*\};/.test(page));
+check('看板：手动新建成功 / 取消新建时也递增 resetSignal（下次开「新建待办」是空白的）', (page.match(/setIntakeReset\(\(n\) => n \+ 1\)/g) || []).length === 3);
+check('看板：把 resetSignal 传给 TodoIntakeDrawer', page.includes('resetSignal={intakeReset}'));
+check('同一轮新建内「手动创建 → 返回识别」不清空（openManual / backToIntake 不碰 intakeReset）', (() => {
+  const fnBody = (name) => {
+    const i = page.indexOf('const ' + name + ' = ');
+    if (i < 0) return '';
+    const j = page.indexOf('\n  };', i);
+    return j < 0 ? '' : page.slice(i, j + 5);
+  };
+  const body = fnBody('openManual') + fnBody('backToIntake');
+  return body.includes('setIntakeOpen(false)') && body.includes('setIntakeOpen(true)') && !body.includes('setIntakeReset');
+})());
 
 const esbuild = require('esbuild');
 const outSrc = read('src/utils/saveOutcome.ts');

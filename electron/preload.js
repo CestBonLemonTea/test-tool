@@ -414,6 +414,15 @@ contextBridge.exposeInMainWorld('api', {
     ipcRenderer.on('palette:open', handler);
     return () => ipcRenderer.removeListener('palette:open', handler);
   },
+  /**
+   * v1.23.0：待办到期提醒的系统通知被点击 —— 主进程发 todos:open，渲染层跳待办看板。
+   * 返回取消订阅函数（App 卸载时解绑）。
+   */
+  onOpenTodos: (cb) => {
+    const handler = () => cb();
+    ipcRenderer.on('todos:open', handler);
+    return () => ipcRenderer.removeListener('todos:open', handler);
+  },
   exportBugsFile: (payload) => invoke('bugs:exportFile', payload),
 info: () => invoke('app:info')
 });

@@ -1248,6 +1248,32 @@ export default function SettingsPage({ boot, onChanged }: Props) {
           </span>
         </div>
 
+        {/* 待办到期提醒（v1.23.0）：主进程按设定时刻发一条系统通知，只汇总条数；开关 / 时刻实时生效（内核每 30 秒看一次表） */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '6px 0', borderTop: '1px solid var(--line-soft)', flexWrap: 'wrap' }}>
+          <div style={{ width: 120 }} className="muted">
+            待办到期提醒
+          </div>
+          <Switch
+            aria-label="待办到期提醒开关"
+            checked={settings.todoNotify !== false && settings.todoNotify !== 'false'}
+            onChange={(v) => saveSettings({ todoNotify: v })}
+          />
+          <span className="muted" style={{ fontSize: 12 }}>
+            每天
+          </span>
+          <Input
+            type="time"
+            aria-label="待办每日提醒时刻"
+            value={typeof settings.todoNotifyTime === 'string' && /^\d{2}:\d{2}$/.test(settings.todoNotifyTime) ? settings.todoNotifyTime : '09:30'}
+            disabled={settings.todoNotify === false || settings.todoNotify === 'false'}
+            onChange={(e) => saveSettings({ todoNotifyTime: e.target.value })}
+            style={{ width: 112 }}
+          />
+          <span className="muted" style={{ fontSize: 12 }}>
+            发一条系统通知，只汇总「今天到期 + 已逾期（未完成）」的条数，不列标题；到点时程序没开、之后启动会补发当天一条（同一天只提醒一次）
+          </span>
+        </div>
+
         {info && !info.encryptionAvailable ? (
           <Alert
             type="warning"

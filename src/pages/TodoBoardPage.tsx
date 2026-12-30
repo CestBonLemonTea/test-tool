@@ -6,8 +6,8 @@
  * 导入模板自动覆盖，不需要新 IPC。
  *
  * 交互约定（用户明确要求）：
- *   · 点卡片 = 查看：抽屉里各字段只读，没有任何可编辑控件；
- *   · 点「编辑」= 进入编辑态：表单才可改，点「保存」才落库，点「取消」回到只读；
+ *   · 点卡片 = 查看：其余字段只读；只有「状态 / 优先级 / 类型」三个胶囊可直接点开下拉改（选完即存，不用进编辑态）；
+ *   · 点「编辑」= 进入编辑态：其余字段在表单里改，点「保存」才落库，点「取消」回到查看；
  *   · 新建 = 默认打开「识别建待办」抽屉（粘聊天记录提炼草稿）；里面的「手动创建」才进空白表单；
  *   · 删除（编辑态 / 查看态都有）= 软删进回收站，可在「回收站」恢复；
  *   · 状态下拉 / 拖拽 / 卡片上的「完成」= 只改 status，其余字段原样保留；
@@ -19,7 +19,7 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, DatePicker, Drawer, Dropdown, Empty, Form, Input, Popconfirm, Select, Spin, Tag } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import { DeleteOutlined, DownOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import api, { type RecordItem } from '../api';
 import { toast } from '../msg';
@@ -42,19 +42,22 @@ const STATUS_HINT: Record<Status, string> = {
   等待中: '等别人 / 等环境',
   已完成: '已交付或关闭'
 };
-/** 列头圆点 / 查看态状态标签的语义色（都走主题令牌，换主题跟着变） */
+/** 列头圆点 / 查看态状态胶囊的语义色（与 14-todos.css 的 .todo-pill.is-* 保持一致，都走主题令牌） */
 const STATUS_DOT: Record<Status, string> = {
   待办: 'var(--text-3)',
-  进行中: 'var(--primary)',
+  进行中: 'var(--info)',
   等待中: 'var(--warning)',
   已完成: 'var(--success)'
 };
-const STATUS_TAG: Record<Status, string> = {
-  待办: 'default',
-  进行中: 'processing',
-  等待中: 'gold',
-  已完成: 'success'
+/** 查看态三个可点胶囊的配色类名（每个取值一种颜色；具体颜色在 14-todos.css） */
+const STATUS_PILL: Record<Status, string> = {
+  待办: 'is-todo',
+  进行中: 'is-doing',
+  等待中: 'is-waiting',
+  已完成: 'is-done'
 };
+const PRIORITY_PILL: Record<string, string> = { 高: 'is-high', 中: 'is-mid', 低: 'is-low' };
+const KIND_PILL: Record<string, string> = { 需求: 'is-req', 测试任务: 'is-test', 其他工作: 'is-other' };
 const PRIORITY_TAG: Record<string, string> = { 高: 'red', 中: 'gold', 低: 'default' };
 const PRIORITY_ORDER: Record<string, number> = { 高: 0, 中: 1, 低: 2 };
 
@@ -115,7 +118,7 @@ function toData(rec: RecordItem): TodoData {
     dueAt: isValidYmd(str(raw.dueAt)) ? str(raw.dueAt) : '',
     project: str(raw.project).trim(),
     requester: str(raw.requester).trim(),
-    link: str(raw.link).trim(),
+    link: str(raw.link).replace(/\r\n?/g, '\n').trim(),
     note: str(raw.note).trim()
   };
 }
@@ -146,6 +149,14 @@ function isWebLink(v: string): boolean {
   return /^https?:\/\//i.test(v);
 }
 
+/** 参考链接支持多条：一条一行，拆成非空行并去首尾空白；只有一条时结果就一行 */
+function linkLines(v: string): string[] {
+  return str(v)
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 type Props = {
   /** 数据变动后通知外壳刷新侧栏角标（与 CollectionPage 的 onCounts 同一约定） */
   onCounts?: () => void;
@@ -173,12 +184,16 @@ export default function TodoBoardPage({ onCounts }: Props) {
   // 快速添加（待办列顶部的输入框）
   const [quickTitle, setQuickTitle] = useState('');
   const [quickBusy, setQuickBusy] = useState(false);
+  // 查看态点胶囊快捷修改（请求进行中时禁用三个胶囊，避免连点）
+  const [patching, setPatching] = useState(false);
 
   // 拖拽
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<Status | null>(null);
   /** 识别建待办抽屉（「新建待办」默认打开它；手动创建才走下面的空白表单） */
   const [intakeOpen, setIntakeOpen] = useState(false);
+  /** 递增 → 让识别抽屉清空已粘贴的文本 / 草稿（手动新建表单保存成功或关闭时） */
+  const [intakeReset, setIntakeReset] = useState(0);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -379,6 +394,8 @@ export default function TodoBoardPage({ onCounts }: Props) {
   };
 
   const closeDrawer = () => {
+    // 关闭「新建待办」窗口：识别抽屉里的输入也一并清掉，下次打开是空白的
+    if (!editing) setIntakeReset((n) => n + 1);
     setOpen(false);
   };
 
@@ -394,6 +411,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
       fillForm(toData(editing));
       setMode('view');
     } else {
+      setIntakeReset((n) => n + 1);
       setOpen(false);
     }
   };
@@ -412,7 +430,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
       dueAt: values.dueAt ? values.dueAt.format('YYYY-MM-DD') : '',
       project: str(values.project).trim(),
       requester: str(values.requester).trim(),
-      link: str(values.link).trim(),
+      link: str(values.link).replace(/\r\n?/g, '\n').trim(),
       note: str(values.note).trim()
     };
     setSaving(true);
@@ -434,6 +452,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
         savedToast('已保存', saved);
       } else {
         setEditing(null);
+        setIntakeReset((n) => n + 1);
         setOpen(false);
         savedToast('已创建待办', saved);
       }
@@ -475,6 +494,53 @@ export default function TodoBoardPage({ onCounts }: Props) {
       toast('更新状态失败：' + errText(e), 'error');
       // 失败时重读一次，避免卡片停在错误的状态上
       await load();
+    }
+  };
+
+  /**
+   * 查看态里点胶囊直接改一个字段（状态 / 优先级 / 类型），其余字段按当前值原样回写，不用进编辑态。
+   * 成功后用回包里的最新记录刷新抽屉（带新的 updated_at，下一次乐观锁才对得上）。
+   */
+  const patchView = async (rec: RecordItem, field: 'status' | 'priority' | 'kind', value: string) => {
+    if (patching || !editing) return;
+    const cur = toData(editing);
+    if (cur[field] === value) return;
+    const next: TodoData =
+      field === 'status'
+        ? { ...cur, status: value as Status }
+        : field === 'priority'
+          ? { ...cur, priority: value }
+          : { ...cur, kind: value };
+    setPatching(true);
+    try {
+      const saved = await persist(rec, next);
+      if (!saved) {
+        // 撞锁 / 保存失败：persist 已提示并重读列表；这里把抽屉里这条也换成最新记录，别拿旧 updated_at 再保存
+        try {
+          const res: any = await api.records(COLLECTION);
+          const list = res && Array.isArray(res.items) ? res.items : [];
+          const fresh = list.find((x: RecordItem) => x.id === rec.id);
+          if (fresh) setEditing(fresh);
+          else {
+            setEditing(null);
+            setOpen(false);
+          }
+        } catch (_) {
+          /* 重读失败就保持原样 */
+        }
+        return;
+      }
+      await reloadAll();
+      setEditing(saved.rec);
+      savedToast(
+        field === 'status' ? '已改为「' + value + '」' : field === 'priority' ? '优先级已改为「' + value + '」' : '类型已改为「' + value + '」',
+        saved
+      );
+    } catch (e: any) {
+      toast('更新失败：' + errText(e), 'error');
+      await reloadAll();
+    } finally {
+      setPatching(false);
     }
   };
 
@@ -615,6 +681,30 @@ export default function TodoBoardPage({ onCounts }: Props) {
 
   const view = editing ? toData(editing) : null;
   const viewDue = view ? dueInfo(view) : null;
+
+  /** 查看态胶囊的下拉菜单：每个选项前带同款色点；当前值由 selectedKeys 打勾 */
+  const pillMenu = (
+    field: 'status' | 'priority' | 'kind',
+    current: string,
+    values: readonly string[],
+    labelOf: (v: string) => string,
+    clsOf: Record<string, string>
+  ) => ({
+    selectedKeys: [current],
+    items: values.map((v) => ({
+      key: v,
+      label: (
+        <span className="todo-pill-opt">
+          <span className={'todo-pill-dot todo-pill ' + (clsOf[v] || '')} aria-hidden="true" />
+          {labelOf(v)}
+        </span>
+      )
+    })),
+    onClick: (info: { key: string | number }) => {
+      if (!editing) return;
+      patchView(editing, field, String(info.key));
+    }
+  });
 
   const modeLabel = mode === 'view' ? '待办详情' : editing ? '编辑待办' : '新建待办';
 
@@ -865,13 +955,54 @@ export default function TodoBoardPage({ onCounts }: Props) {
           <div className="todo-view">
             <h3 className="todo-view-title">{view.title}</h3>
             <div className="todo-view-tags">
-              <Tag color={STATUS_TAG[view.status]} className="todo-tag">
-                {view.status}
-              </Tag>
-              <Tag color={PRIORITY_TAG[view.priority] || 'default'} className="todo-tag">
-                {view.priority}优先级
-              </Tag>
-              <Tag className="todo-tag">{view.kind}</Tag>
+              <Dropdown
+                trigger={['click']}
+                disabled={patching}
+                menu={pillMenu('status', view.status, STATUSES, (v) => v, STATUS_PILL)}
+              >
+                <button
+                  type="button"
+                  className={'todo-pill ' + STATUS_PILL[view.status]}
+                  title="点击修改状态"
+                  aria-label={'状态：' + view.status + '，点击修改'}
+                  aria-haspopup="menu"
+                >
+                  {view.status}
+                  <DownOutlined className="todo-pill-caret" aria-hidden="true" />
+                </button>
+              </Dropdown>
+              <Dropdown
+                trigger={['click']}
+                disabled={patching}
+                menu={pillMenu('priority', view.priority, PRIORITIES, (v) => v + '优先级', PRIORITY_PILL)}
+              >
+                <button
+                  type="button"
+                  className={'todo-pill ' + (PRIORITY_PILL[view.priority] || 'is-low')}
+                  title="点击修改优先级"
+                  aria-label={'优先级：' + view.priority + '，点击修改'}
+                  aria-haspopup="menu"
+                >
+                  {view.priority}优先级
+                  <DownOutlined className="todo-pill-caret" aria-hidden="true" />
+                </button>
+              </Dropdown>
+              <Dropdown
+                trigger={['click']}
+                disabled={patching}
+                menu={pillMenu('kind', view.kind, KINDS, (v) => v, KIND_PILL)}
+              >
+                <button
+                  type="button"
+                  className={'todo-pill ' + (KIND_PILL[view.kind] || 'is-other')}
+                  title="点击修改类型"
+                  aria-label={'类型：' + view.kind + '，点击修改'}
+                  aria-haspopup="menu"
+                >
+                  {view.kind}
+                  <DownOutlined className="todo-pill-caret" aria-hidden="true" />
+                </button>
+              </Dropdown>
             </div>
             <dl className="todo-view-list">
               <div className="todo-view-row">
@@ -902,14 +1033,20 @@ export default function TodoBoardPage({ onCounts }: Props) {
               <div className="todo-view-row">
                 <dt>参考链接</dt>
                 <dd>
-                  {view.link ? (
-                    isWebLink(view.link) ? (
-                      <a href={view.link} target="_blank" rel="noopener noreferrer" className="todo-view-link">
-                        {view.link}
-                      </a>
-                    ) : (
-                      <span>{view.link}</span>
-                    )
+                  {linkLines(view.link).length ? (
+                    <div className="todo-view-links">
+                      {linkLines(view.link).map((u, i) =>
+                        isWebLink(u) ? (
+                          <a key={i} href={u} target="_blank" rel="noopener noreferrer" className="todo-view-link">
+                            {u}
+                          </a>
+                        ) : (
+                          <span key={i} className="todo-view-link-text">
+                            {u}
+                          </span>
+                        )
+                      )}
+                    </div>
                   ) : (
                     <span className="todo-view-muted">未填写</span>
                   )}
@@ -925,7 +1062,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
               {' · '}
               最近更新 {dayjs(editing.updated_at).isValid() ? dayjs(editing.updated_at).format('YYYY-MM-DD HH:mm') : '—'}
             </div>
-            <div className="todo-form-tip">当前为只读查看，点右下角「编辑」后才能修改字段。</div>
+            <div className="todo-form-tip">状态 / 优先级 / 类型可直接点上面的胶囊切换，选完立即保存；其余字段点右下角「编辑」后修改。</div>
           </div>
         ) : (
           <Form<TodoFormValues> form={form} layout="vertical" requiredMark className="todo-form" onFinish={handleFinish}>
@@ -967,7 +1104,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
               <Input placeholder="如：产品-李敏（选填）" maxLength={60} autoComplete="off" />
             </Form.Item>
             <Form.Item name="link" label="参考链接">
-              <Input placeholder="https://…（选填）" maxLength={500} autoComplete="off" />
+              <Input.TextArea rows={3} placeholder="每行一条链接：https://…（选填）" maxLength={2000} />
             </Form.Item>
             <Form.Item name="note" label="说明 / 备注">
               <Input.TextArea rows={4} placeholder="背景、口径、验收要点…（选填）" maxLength={2000} />
@@ -979,7 +1116,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
         )}
       </Drawer>
 
-      <TodoIntakeDrawer open={intakeOpen} onClose={() => setIntakeOpen(false)} onManualCreate={openManual} onSaved={reloadAll} />
+      <TodoIntakeDrawer open={intakeOpen} onClose={() => setIntakeOpen(false)} onManualCreate={openManual} onSaved={reloadAll} resetSignal={intakeReset} />
     </div>
   );
 }

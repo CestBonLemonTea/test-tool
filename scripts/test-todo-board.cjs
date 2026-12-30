@@ -54,7 +54,7 @@ check('status：select，四列严格按 待办/进行中/等待中/已完成 �
   !!f('status') && f('status').type === 'select' && same(vals(f('status')), ['待办', '进行中', '等待中', '已完成']) && f('status').default === '待办', f('status'));
 check('priority：select，高/中/低，默认 中', !!f('priority') && f('priority').type === 'select' && same(vals(f('priority')), ['高', '中', '低']) && f('priority').default === '中', f('priority'));
 check('dueAt：date（只存日期）', !!f('dueAt') && f('dueAt').type === 'date', f('dueAt'));
-check('project / requester / link：text；note：textarea', ['project', 'requester', 'link'].every((k) => f(k) && f(k).type === 'text') && !!f('note') && f('note').type === 'textarea');
+check('project / requester：text；link（支持多条，一条一行）/ note：textarea', ['project', 'requester'].every((k) => f(k) && f(k).type === 'text') && ['link', 'note'].every((k) => f(k) && f(k).type === 'textarea'));
 check('select 选项都是 {value,label} 且 value === label（落库就是中文标签）',
   ['kind', 'status', 'priority'].every((k) => (f(k).options || []).every((o) => o && typeof o === 'object' && String(o.value) === String(o.label))));
 check('字段九宫格里没有「负责人/指派人/工时/来源单号」这类没确认过的字段',
@@ -72,7 +72,7 @@ const logicStart = pageSrc.indexOf("const COLLECTION = 'todos';");
 const logicEnd = pageSrc.indexOf('type Props = {');
 check('能从 TodoBoardPage.tsx 切出纯逻辑区', logicStart > 0 && logicEnd > logicStart, { logicStart, logicEnd });
 const logicJs = esbuild.transformSync(pageSrc.slice(logicStart, logicEnd), { loader: 'ts', format: 'cjs' }).code;
-const logic = new Function('require', 'module', 'exports', 'dayjs', logicJs + '\nreturn { STATUSES, KINDS, PRIORITIES, toData, dueInfo, isOverdue, isWebLink, isValidYmd };')(require, {}, { exports: {} }, dayjs);
+const logic = new Function('require', 'module', 'exports', 'dayjs', logicJs + '\nreturn { STATUSES, KINDS, PRIORITIES, toData, dueInfo, isOverdue, isWebLink, linkLines, isValidYmd };')(require, {}, { exports: {} }, dayjs);
 
 check('四列与类型/优先级常量与契约一致',
   same([...logic.STATUSES], ['待办', '进行中', '等待中', '已完成']) && same([...logic.KINDS], ['需求', '测试任务', '其他工作']) && same([...logic.PRIORITIES], ['高', '中', '低']));
@@ -100,6 +100,16 @@ checkFn('toData：字段首尾空白被 trim', () => {
 checkFn('toData：空 data / null 不抛，全部落到合法默认值', () => {
   const d = logic.toData({ id: 'x', title: '老记录只有标题', data: null });
   assert.deepStrictEqual(d, { title: '老记录只有标题', kind: '需求', status: '待办', priority: '中', dueAt: '', project: '', requester: '', link: '', note: '' });
+});
+checkFn('toData：多条参考链接按行保留，Windows 的 \\r\\n 统一成 \\n', () => {
+  const d = logic.toData({ id: 'a', data: { ...FULL, link: '  https://a.example/1\r\nhttps://b.example/2\rhttps://c.example/3  ' } });
+  assert.strictEqual(d.link, 'https://a.example/1\nhttps://b.example/2\nhttps://c.example/3');
+});
+checkFn('linkLines：一条一行、去空行与行首尾空白；空串 / 纯空白 → []；单条 → 一行', () => {
+  assert.deepStrictEqual(logic.linkLines('https://a\n\n  https://b  \r\n文档路径'), ['https://a', 'https://b', '文档路径']);
+  assert.deepStrictEqual(logic.linkLines(''), []);
+  assert.deepStrictEqual(logic.linkLines('   \n  '), []);
+  assert.deepStrictEqual(logic.linkLines('https://only'), ['https://only']);
 });
 checkFn('toData：不认识的枚举值/非法截止日被归位（不把脏值带进看板）', () => {
   const d = logic.toData({ id: 'x', data: { title: 't', kind: '缺陷', status: '已取消', priority: '紧急', dueAt: '2027/01/10', project: 123, requester: null, link: undefined, note: { a: 1 } } });
@@ -145,7 +155,7 @@ check('查看块包含 .todo-view，且里面没有任何可编辑控件（无 F
   viewBlock.includes('className="todo-view"') && !/<(Form|Input|Input\.TextArea|Select|DatePicker|TextArea)\b/.test(viewBlock) && !/contentEditable/.test(viewBlock), viewBlock.length);
 check('查看块把状态/优先级/类型、截止、项目、对接人、参考链接、说明都展示出来',
   ['view.status', 'view.priority', 'view.kind', 'view.dueAt', 'view.project', 'view.requester', 'view.link', 'view.note'].every((k) => viewBlock.includes(k)));
-check('查看块参考链接只把 http(s) 渲染成 <a>（isWebLink 把关，带 noopener noreferrer）', viewBlock.includes('isWebLink(view.link) ?') && viewBlock.includes('rel="noopener noreferrer"'));
+check('查看块参考链接逐行渲染（linkLines(view.link).map），只把 http(s) 渲染成 <a>（isWebLink 把关，带 noopener noreferrer）', viewBlock.includes('linkLines(view.link).map') && viewBlock.includes('isWebLink(u) ?') && viewBlock.includes('rel="noopener noreferrer"'));
 check('抽屉标题在查看态带「只读」pill', pageSrc.includes('{mode === \'view\' ? <span className="todo-mode-pill">只读</span> : null}'));
 check('查看态底部按钮：删除 / 关闭 / 编辑（编辑按钮进入编辑态）', pageSrc.includes("deleteConfirm('删除')") && pageSrc.includes('<Button onClick={closeDrawer}>关闭</Button>') && pageSrc.includes('onClick={enterEdit}'));
 check('编辑态底部按钮：删除到回收站 / 取消 / 保存；保存才 form.submit()', pageSrc.includes("deleteConfirm('删除到回收站')") && pageSrc.includes('onClick={cancelEdit}') && pageSrc.includes('onClick={() => form.submit()}'));
@@ -159,6 +169,7 @@ check('编辑取消/新建关闭不落库：closeDrawer / cancelEdit 里没有 s
 check('表单校验：标题必填（whitespace）+ 最多 200 字，提示「标题不能为空」', pageSrc.includes("{ required: true, whitespace: true, message: '标题不能为空' }") && pageSrc.includes("message: '标题最多 200 个字'"));
 check('表单九字段齐全（title/kind/status/priority/dueAt/project/requester/link/note 的 Form.Item name）',
   EXPECTED_KEYS.every((k) => new RegExp('Form\\.Item[^>]*name="' + k + '"', 's').test(pageSrc) || pageSrc.includes('name="' + k + '"')), EXPECTED_KEYS.filter((k) => !pageSrc.includes('name="' + k + '"')));
+check('编辑表单参考链接是多行输入（Form.Item name="link" 内是 Input.TextArea rows={3}，maxLength 2000）', /<Form\.Item name="link" label="参考链接">\s*<Input\.TextArea rows=\{3\}[^>]*maxLength=\{2000\}/.test(pageSrc));
 check('保存走通用 api.saveRecord(payload)，没有新 IPC', pageSrc.includes('await api.saveRecord(payload)') && pageSrc.includes('await api.records(COLLECTION)') && pageSrc.includes('await api.removeRecord(editing.id)'));
 check('更新时带回原 tags / favorite（否则 store.save 会按默认值清空）', pageSrc.includes('tags: rec && Array.isArray(rec.tags) ? rec.tags : []') && pageSrc.includes('favorite: !!(rec && rec.favorite)'));
 check('更新时带 baseUpdatedAt 做乐观锁；落盘结论走 classifySaveResult（不再把 persisted === false 当失败）', pageSrc.includes('payload.baseUpdatedAt = rec.updated_at') && pageSrc.includes('classifySaveResult(res)') && pageSrc.includes('if (out.conflict)') && !pageSrc.includes('res.persisted === false'));

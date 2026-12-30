@@ -1148,6 +1148,9 @@ const mockRunDirs: string[] = [];
         // 提示条（v0.90.0）：这两个键漏了的表现是「预览里拖了停留时长 / 关了绿条，一点反应都没有」
         tipDurationSeconds: settings.tipDurationSeconds,
         tipShowBar: settings.tipShowBar,
+        // 待办到期提醒（v1.23.0）：同理，漏了的表现是「预览里关了开关 / 改了时刻，界面纹丝不动」
+        todoNotify: settings.todoNotify,
+        todoNotifyTime: settings.todoNotifyTime,
         bgImage: settings.bgImage,
         bgOpacity: settings.bgOpacity,
         bgTextMode: settings.bgTextMode,
@@ -2283,7 +2286,19 @@ const mockRunDirs: string[] = [];
       if (g.__ttQuickSearch === cb) g.__ttQuickSearch = null;
     };
   },
-allureFlaky: async () => ({ ok: true, runs: 2, flaky: [{ fullName: 't1', name: '正确用户名和密码登录成功', history: ['passed', 'failed', 'passed'], flaky: true }], errors: [] }),
+  /**
+   * v1.23.0 预览桩：待办提醒通知被点击（预览里没有主进程系统通知，永远不自动触发）。
+   * 走查脚本可 `window.__ttOpenTodos()` 手动触发，验证「点击通知 → 跳待办看板」。
+   * 真机走 preload 的 ipcRenderer.on('todos:open')，与这里无关。
+   */
+  onOpenTodos: (cb: any) => {
+    const g: any = globalThis;
+    g.__ttOpenTodos = typeof cb === 'function' ? cb : null;
+    return () => {
+      if (g.__ttOpenTodos === cb) g.__ttOpenTodos = null;
+    };
+  },
+  allureFlaky: async () => ({ ok: true, runs: 2, flaky: [{ fullName: 't1', name: '正确用户名和密码登录成功', history: ['passed', 'failed', 'passed'], flaky: true }], errors: [] }),
     allureArchive: async (payload: any) => ({
       ok: true,
       // 预览里不落库，给个假 id 让「去测试执行看看」的跳转能跑通
