@@ -1,0 +1,369 @@
+/**
+ * 识别建待办抽屉（挂在需求待办看板页头「新建待办」上）
+ *
+ * 流程：粘贴群聊 / 聊天记录 → 点「识别」（纯本地规则，src/utils/todoIntake.ts，不联网、不调模型）
+ *   → 每条消息出一张草稿卡（默认全部勾选）→ 逐条核对 / 改字段 / 不要了 / 再拆一条
+ *   → 点「保存勾选的」才真正落库（走通用 api.saveRecord，进入「待办」列）。
+ *
+ * 约定：
+ *   · 识别只是草稿：不点保存，什么都不会写进看板；没勾的草稿原样留着，可以下次再保存。
+ *   · 左下角「手动创建」切到原来的空白表单；那里点「返回识别」回到本抽屉，已粘贴的文本还在
+ *     （本组件始终保持挂载，只用 open 控制显隐）。
+ *   · 保存时逐条独立：某条失败不影响其他条，最后汇总成功几条、失败几条和最后一条错误。
+ *   · 草稿的 status 恒为「待办」，保存后可在看板上拖拽 / 改状态下发。
+ */
+import React, { useMemo, useState } from 'react';
+import { Button, Drawer, Empty, Input, Select, Tooltip } from 'antd';
+import { DeleteOutlined, ScissorOutlined, ThunderboltOutlined } from '@ant-design/icons';
+import api from '../api';
+import { toast } from '../msg';
+import { parseChatText, type IntakeBasis, type IntakeDraft, type IntakeTodoData } from '../utils/todoIntake';
+
+type Draft = {
+  id: string;
+  raw: string;
+  checked: boolean;
+  data: IntakeTodoData;
+  basis: IntakeBasis;
+};
+
+const KINDS = ['需求', '测试任务', '其他工作'];
+const PRIORITIES = ['高', '中', '低'];
+
+const BLANK: IntakeTodoData = {
+  title: '',
+  kind: '需求',
+  status: '待办',
+  priority: '中',
+  dueAt: '',
+  project: '',
+  requester: '',
+  link: '',
+  note: ''
+};
+
+let seq = 0;
+const nextId = () => `ui-draft-${++seq}`;
+
+const fromParsed = (d: IntakeDraft): Draft => ({
+  id: nextId(),
+  raw: d.raw,
+  checked: true,
+  data: { ...d.data },
+  basis: { ...d.basis }
+});
+
+export type TodoIntakeDrawerProps = {
+  open: boolean;
+  onClose: () => void;
+  /** 切去空白表单手动创建 */
+  onManualCreate: () => void;
+  /** 有草稿成功落库后通知看板重读 */
+  onSaved: () => void | Promise<void>;
+};
+
+export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSaved }: TodoIntakeDrawerProps) {
+  const [text, setText] = useState('');
+  const [drafts, setDrafts] = useState<Draft[]>([]);
+  const [notice, setNotice] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const checkedCount = useMemo(() => drafts.filter((d) => d.checked).length, [drafts]);
+
+  const recognize = () => {
+    if (!text.trim()) {
+      toast('先粘贴聊天记录，再点识别', 'warning');
+      return;
+    }
+    const list = parseChatText(text);
+    setDrafts(list.map(fromParsed));
+    setNotice(
+      list.length
+        ? `识别到 ${list.length} 条消息，已全部勾选。核对 / 改完点「保存勾选的」；不想建的取消勾选或删掉。`
+        : '没从这段文字里认出可建待办的消息（可能只贴了字段行 / 链接行，或者根本没内容）。补一句正文再试，或点左下角「手动创建」。'
+    );
+  };
+
+  const patch = (id: string, changes: Partial<IntakeTodoData>) => {
+    setDrafts((ds) => ds.map((d) => (d.id === id ? { ...d, data: { ...d.data, ...changes } } : d)));
+  };
+
+  const toggle = (id: string) => {
+    setDrafts((ds) => ds.map((d) => (d.id === id ? { ...d, checked: !d.checked } : d)));
+  };
+
+  const remove = (id: string) => {
+    setDrafts((ds) => ds.filter((d) => d.id !== id));
+  };
+
+  /**
+   * 再拆一条：这句里不止一件事时，按标点从中间切成两段各自再识别一遍；
+   * 切不出两条（只有一句话 / 某半段认不出）就复制一份空标题草稿，其余字段照抄，让用户自己补。
+   * 原草稿会被拆出来的结果替换。
+   */
+  const splitOne = (id: string) => {
+    setDrafts((ds) => {
+      const i = ds.findIndex((d) => d.id === id);
+      if (i < 0) return ds;
+      const d = ds[i];
+      const raw = d.raw;
+      const marks: number[] = [];
+      const re = /[，,。；;！!？?\n]/g;
+      let m: RegExpExecArray | null;
+      while ((m = re.exec(raw))) {
+        const p = m.index + m[0].length;
+        if (p >= 4 && p <= raw.length - 4) marks.push(p);
+      }
+      let added: Draft[] = [];
+      if (marks.length) {
+        const cut = marks[Math.floor((marks.length - 1) / 2)];
+        const pa = parseChatText(raw.slice(0, cut));
+        const pb = parseChatText(raw.slice(cut));
+        if (pa.length && pb.length) added = [...pa, ...pb].map(fromParsed);
+      }
+      if (!added.length) {
+        added = [
+          {
+            ...d,
+            id: nextId(),
+            checked: true,
+            raw,
+            data: { ...d.data, title: '' },
+            basis: { ...d.basis, title: '手动拆分：请补一条标题', note: '手动拆分' }
+          }
+        ];
+      }
+      return [...ds.slice(0, i), ...added, ...ds.slice(i + 1)];
+    });
+  };
+
+  const saveChecked = async () => {
+    const picked = drafts.filter((d) => d.checked);
+    if (!picked.length) {
+      toast('先勾选要保存的草稿', 'warning');
+      return;
+    }
+    const noTitle = picked.find((d) => !d.data.title.trim());
+    if (noTitle) {
+      toast('有勾选的草稿还没填标题，补上再保存', 'warning');
+      return;
+    }
+    setSaving(true);
+    let ok = 0;
+    let fail = 0;
+    let lastErr = '';
+    const savedIds: string[] = [];
+    for (const d of picked) {
+      try {
+        const res: any = await api.saveRecord({
+          collection: 'todos',
+          data: { ...d.data, title: d.data.title.trim(), status: '待办' }
+        });
+        if (res && res.persisted === false) {
+          fail += 1;
+          lastErr = '保存没有落库';
+        } else {
+          ok += 1;
+          savedIds.push(d.id);
+        }
+      } catch (e: any) {
+        fail += 1;
+        lastErr = (e && e.message) || String(e);
+      }
+    }
+    setDrafts((ds) => ds.filter((d) => !savedIds.includes(d.id)));
+    if (ok > 0) {
+      try {
+        await onSaved();
+      } catch {
+        /* 看板自己会提示读取失败；这里不因为刷新失败把已保存的草稿又放回去 */
+      }
+    }
+    if (fail === 0) {
+      const left = drafts.length - ok;
+      setNotice(left > 0 ? `已保存 ${ok} 条到「待办」列，还有 ${left} 条没勾选的草稿留着。` : `已保存 ${ok} 条到「待办」列，可继续粘贴下一段。`);
+      toast(`已保存 ${ok} 条待办`, 'success');
+    } else {
+      toast(`保存成功 ${ok} 条，${fail} 条没存上：${lastErr}`, 'error');
+    }
+    setSaving(false);
+  };
+
+  const footer = (
+    <div className="todo-drawer-foot todo-intake-foot">
+      <Button type="link" className="todo-manual-btn" onClick={onManualCreate} disabled={saving}>
+        手动创建
+      </Button>
+      <div className="todo-drawer-foot-right">
+        <Button onClick={onClose} disabled={saving}>
+          关闭
+        </Button>
+        <Button type="primary" loading={saving} disabled={!checkedCount} onClick={saveChecked}>
+          {checkedCount ? `保存勾选的（${checkedCount}）` : '保存勾选的'}
+        </Button>
+      </div>
+    </div>
+  );
+
+  return (
+    <Drawer
+      open={open}
+      onClose={() => {
+        if (!saving) onClose();
+      }}
+      width={560}
+      footer={footer}
+      className="todo-drawer todo-intake-drawer"
+      title={
+        <span className="todo-drawer-title">
+          <span>识别建待办</span>
+          <span className="todo-mode-pill">本地识别</span>
+        </span>
+      }
+    >
+      <div className="todo-intake">
+        <section className="todo-intake-paste" aria-label="粘贴聊天记录">
+          <div className="todo-intake-label">把群聊 / 聊天记录粘进来</div>
+          <Input.TextArea
+            className="todo-intake-input"
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            rows={6}
+            aria-label="聊天记录"
+            placeholder={'例如：\n@小瑟 购物车券叠加已经发到测试环境了，27年1月10日前要验完\n退款流程有空帮忙测一下'}
+          />
+          <div className="todo-intake-row">
+            <Button type="primary" icon={<ThunderboltOutlined />} onClick={recognize}>
+              识别
+            </Button>
+            <span className="todo-intake-hint">按行拆消息；日期以今天为基准换算；认不出的字段留空，不瞎编</span>
+          </div>
+        </section>
+
+        {notice ? (
+          <div className="todo-intake-notice" role="status">
+            {notice}
+          </div>
+        ) : null}
+
+        <div className="todo-intake-list">
+          {drafts.length === 0 ? (
+            <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="还没有草稿：粘一段聊天记录，点「识别」" />
+          ) : (
+            drafts.map((d, idx) => (
+              <article key={d.id} className={'todo-intake-card' + (d.checked ? '' : ' is-off')}>
+                <header className="todo-intake-card-head">
+                  <label className="todo-check">
+                    <input type="checkbox" checked={d.checked} onChange={() => toggle(d.id)} />
+                    <span>保存这条</span>
+                  </label>
+                  <span className="todo-intake-no">草稿 {idx + 1}</span>
+                  <span className="todo-intake-acts">
+                    <Tooltip title="这句里不止一件事？按句子再拆成两条，拆完可改">
+                      <Button type="link" size="small" icon={<ScissorOutlined />} onClick={() => splitOne(d.id)}>
+                        再拆一条
+                      </Button>
+                    </Tooltip>
+                    <Button type="link" size="small" danger icon={<DeleteOutlined />} onClick={() => remove(d.id)}>
+                      不要了
+                    </Button>
+                  </span>
+                </header>
+
+                <div className="todo-intake-fields">
+                  <div className="todo-intake-field todo-intake-field--full">
+                    <span>标题</span>
+                    <Input
+                      value={d.data.title}
+                      maxLength={200}
+                      status={d.data.title.trim() ? '' : 'error'}
+                      aria-label="草稿标题"
+                      onChange={(e) => patch(d.id, { title: e.target.value })}
+                    />
+                  </div>
+                  <div className="todo-intake-field">
+                    <span>类型</span>
+                    <Select
+                      value={d.data.kind}
+                      aria-label="草稿类型"
+                      options={KINDS.map((k) => ({ value: k, label: k }))}
+                      onChange={(v) => patch(d.id, { kind: String(v) })}
+                    />
+                  </div>
+                  <div className="todo-intake-field">
+                    <span>优先级</span>
+                    <Select
+                      value={d.data.priority}
+                      aria-label="草稿优先级"
+                      options={PRIORITIES.map((p) => ({ value: p, label: p }))}
+                      onChange={(v) => patch(d.id, { priority: String(v) })}
+                    />
+                  </div>
+                  <div className="todo-intake-field">
+                    <span>截止日期</span>
+                    <Input
+                      type="date"
+                      value={d.data.dueAt}
+                      aria-label="草稿截止日期"
+                      onChange={(e) => patch(d.id, { dueAt: e.target.value })}
+                    />
+                  </div>
+                  <div className="todo-intake-field">
+                    <span>所属项目 / 业务线</span>
+                    <Input
+                      value={d.data.project}
+                      maxLength={60}
+                      aria-label="草稿所属项目"
+                      onChange={(e) => patch(d.id, { project: e.target.value })}
+                    />
+                  </div>
+                  <div className="todo-intake-field todo-intake-field--full">
+                    <span>需求方 / 对接人</span>
+                    <Input
+                      value={d.data.requester}
+                      maxLength={60}
+                      aria-label="草稿对接人"
+                      onChange={(e) => patch(d.id, { requester: e.target.value })}
+                    />
+                  </div>
+                  <div className="todo-intake-field todo-intake-field--full">
+                    <span>参考链接</span>
+                    <Input
+                      value={d.data.link}
+                      maxLength={500}
+                      aria-label="草稿参考链接"
+                      onChange={(e) => patch(d.id, { link: e.target.value })}
+                    />
+                  </div>
+                  <div className="todo-intake-field todo-intake-field--full">
+                    <span>说明 / 备注</span>
+                    <Input.TextArea
+                      value={d.data.note}
+                      rows={2}
+                      maxLength={2000}
+                      aria-label="草稿说明"
+                      onChange={(e) => patch(d.id, { note: e.target.value })}
+                    />
+                  </div>
+                </div>
+
+                <details className="todo-intake-basis">
+                  <summary>识别依据 · 灰色字仅供参考，保存以你改后的为准</summary>
+                  <ul>
+                    <li>标题：{d.basis.title}</li>
+                    <li>类型：{d.basis.kind}</li>
+                    <li>优先级：{d.basis.priority}</li>
+                    <li>截止日期：{d.basis.dueAt}</li>
+                    {d.basis.link ? <li>参考链接：{d.basis.link}</li> : null}
+                    <li>说明：{d.basis.note}</li>
+                  </ul>
+                  <div className="todo-intake-origin">原话：{d.raw}</div>
+                </details>
+              </article>
+            ))
+          )}
+        </div>
+      </div>
+    </Drawer>
+  );
+}

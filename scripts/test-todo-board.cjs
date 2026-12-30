@@ -49,7 +49,7 @@ check('集合总数 9（本次新增第 9 个：todos）', collections.COLLECTIO
 const EXPECTED_KEYS = ['title', 'kind', 'status', 'priority', 'dueAt', 'project', 'requester', 'link', 'note'];
 check('九个字段且顺序照契约：' + EXPECTED_KEYS.join(' / '), !!todos && same(todos.fields.map((x) => x.key), EXPECTED_KEYS), todos && todos.fields.map((x) => x.key));
 check('title：必填 text', !!f('title') && f('title').type === 'text' && f('title').required === true, f('title'));
-check('kind：select，只有 需求 / 其他工作 两类，默认 需求', !!f('kind') && f('kind').type === 'select' && same(vals(f('kind')), ['需求', '其他工作']) && f('kind').default === '需求', f('kind'));
+check('kind：select，三档 需求 / 测试任务 / 其他工作，默认 需求', !!f('kind') && f('kind').type === 'select' && same(vals(f('kind')), ['需求', '测试任务', '其他工作']) && f('kind').default === '需求', f('kind'));
 check('status：select，四列严格按 待办/进行中/等待中/已完成 排序，默认 待办（没有已取消/阻塞）',
   !!f('status') && f('status').type === 'select' && same(vals(f('status')), ['待办', '进行中', '等待中', '已完成']) && f('status').default === '待办', f('status'));
 check('priority：select，高/中/低，默认 中', !!f('priority') && f('priority').type === 'select' && same(vals(f('priority')), ['高', '中', '低']) && f('priority').default === '中', f('priority'));
@@ -75,7 +75,7 @@ const logicJs = esbuild.transformSync(pageSrc.slice(logicStart, logicEnd), { loa
 const logic = new Function('require', 'module', 'exports', 'dayjs', logicJs + '\nreturn { STATUSES, KINDS, PRIORITIES, toData, dueInfo, isOverdue, isWebLink, isValidYmd };')(require, {}, { exports: {} }, dayjs);
 
 check('四列与类型/优先级常量与契约一致',
-  same([...logic.STATUSES], ['待办', '进行中', '等待中', '已完成']) && same([...logic.KINDS], ['需求', '其他工作']) && same([...logic.PRIORITIES], ['高', '中', '低']));
+  same([...logic.STATUSES], ['待办', '进行中', '等待中', '已完成']) && same([...logic.KINDS], ['需求', '测试任务', '其他工作']) && same([...logic.PRIORITIES], ['高', '中', '低']));
 check('isValidYmd：合法日期 true；空串 / 非补零 / 带时间 / 乱写 false',
   logic.isValidYmd('2027-01-10') === true && logic.isValidYmd('') === false && logic.isValidYmd('2027-1-5') === false && logic.isValidYmd('2027-01-10 08:00') === false && logic.isValidYmd('next week') === false);
 
@@ -188,13 +188,13 @@ check('侧栏高亮：todos 路由或按 collection=todos 跳进来都选中「�
 
 const mockSrc = read('src/mockApi.ts');
 const seedBlock = mockSrc.slice(mockSrc.indexOf('todos: ['), mockSrc.indexOf('/** 预览模式的压测报告'));
-check('预览种子 8 条：待办 3 / 进行中 3 / 等待中 1 / 已完成 1',
-  (seedBlock.match(/collection: 'todos'/g) || []).length === 8 &&
-  (seedBlock.match(/status: '待办'/g) || []).length === 3 && (seedBlock.match(/status: '进行中'/g) || []).length === 3 &&
+check('预览种子 9 条：待办 4 / 进行中 3 / 等待中 1 / 已完成 1',
+  (seedBlock.match(/collection: 'todos'/g) || []).length === 9 &&
+  (seedBlock.match(/status: '待办'/g) || []).length === 4 && (seedBlock.match(/status: '进行中'/g) || []).length === 3 &&
   (seedBlock.match(/status: '等待中'/g) || []).length === 1 && (seedBlock.match(/status: '已完成'/g) || []).length === 1,
   { total: (seedBlock.match(/collection: 'todos'/g) || []).length });
 check('预览种子覆盖三种截止态：逾期(-1) / 今天(0) / 未来(2/5/6/8/14)', ['dayFromNow(-1)', 'dayFromNow(0)', 'dayFromNow(2)', 'dayFromNow(5)', 'dayFromNow(14)'].every((s) => seedBlock.includes(s)));
-check('预览种子两类都有（需求 / 其他工作）', seedBlock.includes("kind: '需求'") && seedBlock.includes("kind: '其他工作'"));
+check('预览种子三档都有（需求 / 测试任务 / 其他工作）', seedBlock.includes("kind: '需求'") && seedBlock.includes("kind: '测试任务'") && seedBlock.includes("kind: '其他工作'"));
 
 check('样式片段 14-todos.css 登记在 build-styles.ORDER 末尾（聚合 styles.css 最后一段）', stylesOrder[stylesOrder.length - 1] === '14-todos.css' && ['13-datahealth.css', '14-todos.css'].every((x) => stylesOrder.includes(x)), stylesOrder);
 check('聚合 styles.css 已包含待办看板样式（.todo-board / .todo-col / .todo-card / .todo-view / .todo-form）', ['.todo-board', '.todo-col', '.todo-card', '.todo-view', '.todo-form'].every((c) => aggCss.includes(c)));

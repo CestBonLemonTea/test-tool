@@ -1,14 +1,14 @@
 /**
  * 需求待办看板（v1.21.0）
  *
- * 用来归纳「待办的需求」和「测试以外的工作」：四列看板（待办 / 进行中 / 等待中 / 已完成），
+ * 用来归纳手头所有要干的活（需求 / 测试任务 / 其他工作）：四列看板（待办 / 进行中 / 等待中 / 已完成），
  * 数据落通用 records 集合 `todos`（字段契约见 shared/collections.js），所以备份、回收站、
  * 导入模板自动覆盖，不需要新 IPC。
  *
  * 交互约定（用户明确要求）：
  *   · 点卡片 = 查看：抽屉里各字段只读，没有任何可编辑控件；
  *   · 点「编辑」= 进入编辑态：表单才可改，点「保存」才落库，点「取消」回到只读；
- *   · 新建 = 直接进入编辑态（空表单）；
+ *   · 新建 = 默认打开「识别建待办」抽屉（粘聊天记录提炼草稿）；里面的「手动创建」才进空白表单；
  *   · 删除（编辑态 / 查看态都有）= 软删进回收站，可在「回收站」恢复；
  *   · 状态下拉 / 拖拽 / 卡片上的「完成」= 只改 status，其余字段原样保留；
  *   · 截止日当天不算逾期；状态为「已完成」的卡片不再标红。
@@ -19,17 +19,18 @@
  */
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Button, DatePicker, Drawer, Dropdown, Empty, Form, Input, Popconfirm, Select, Spin, Tag } from 'antd';
-import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons';
+import { DeleteOutlined, EditOutlined, PlusOutlined, ReloadOutlined, SearchOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import dayjs, { type Dayjs } from 'dayjs';
 import api, { type RecordItem } from '../api';
 import { toast } from '../msg';
+import TodoIntakeDrawer from '../components/TodoIntakeDrawer';
 
 const COLLECTION = 'todos';
 
 const STATUSES = ['待办', '进行中', '等待中', '已完成'] as const;
 type Status = (typeof STATUSES)[number];
 
-const KINDS = ['需求', '其他工作'];
+const KINDS = ['需求', '测试任务', '其他工作'];
 const PRIORITIES = ['高', '中', '低'];
 
 const STATUS_HINT: Record<Status, string> = {
@@ -173,6 +174,8 @@ export default function TodoBoardPage({ onCounts }: Props) {
   // 拖拽
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<Status | null>(null);
+  /** 识别建待办抽屉（「新建待办」默认打开它；手动创建才走下面的空白表单） */
+  const [intakeOpen, setIntakeOpen] = useState(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -342,9 +345,20 @@ export default function TodoBoardPage({ onCounts }: Props) {
   };
 
   const openNew = () => {
+    setIntakeOpen(true);
+  };
+
+  /** 识别抽屉里的「手动创建」：切到空白表单；「返回识别」时抽屉还挂着，已粘的文本不丢 */
+  const openManual = () => {
+    setIntakeOpen(false);
     setEditing(null);
     setMode('edit');
     setOpen(true);
+  };
+
+  const backToIntake = () => {
+    setOpen(false);
+    setIntakeOpen(true);
   };
 
   const closeDrawer = () => {
@@ -622,7 +636,13 @@ export default function TodoBoardPage({ onCounts }: Props) {
       </div>
     ) : (
       <div className="todo-drawer-foot">
-        {editing ? deleteConfirm('删除到回收站') : <span />}
+        {editing ? (
+          deleteConfirm('删除到回收站')
+        ) : (
+          <Button type="text" icon={<ThunderboltOutlined />} className="todo-back-intake" onClick={backToIntake} disabled={saving}>
+            返回识别
+          </Button>
+        )}
         <div className="todo-drawer-foot-right">
           <Button onClick={cancelEdit} disabled={saving}>
             取消
@@ -649,7 +669,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
       <header className="page-head todo-head">
         <div>
           <h1 className="page-title">需求待办</h1>
-          <div className="page-desc">归纳待办的需求和测试以外的工作 · 点卡片查看，点「编辑」才可修改</div>
+          <div className="page-desc">手头所有要干的活都在这：需求、测试任务和测试以外的工作 · 点卡片查看，点「编辑」才可修改</div>
         </div>
         <div className="page-head-right">
           <Button icon={<ReloadOutlined />} onClick={() => load()} loading={loading}>
@@ -941,6 +961,8 @@ export default function TodoBoardPage({ onCounts }: Props) {
           </Form>
         )}
       </Drawer>
+
+      <TodoIntakeDrawer open={intakeOpen} onClose={() => setIntakeOpen(false)} onManualCreate={openManual} onSaved={reloadAll} />
     </div>
   );
 }

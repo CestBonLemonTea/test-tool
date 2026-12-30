@@ -592,6 +592,14 @@ const SEED: Record<string, any[]> = {
       data: { title: '整理 Q4 自动化脚本待补清单', kind: '其他工作', status: '已完成', priority: '低', dueAt: dayFromNow(-3), project: '工作台', requester: '自己', link: '', note: '已同步到团队周会纪要。' },
       tags: [],
       favorite: false
+    },
+    {
+      id: 'todo-seed-9',
+      collection: 'todos',
+      title: '验证购物车券叠加（测试环境）',
+      data: { title: '验证购物车券叠加（测试环境）', kind: '测试任务', status: '待办', priority: '高', dueAt: dayFromNow(4), project: '订单中心', requester: '产品-李敏', link: '', note: '提测通知：购物车券叠加已发测试环境，验完在群里回一声。' },
+      tags: [],
+      favorite: false
     }
   ]
 };

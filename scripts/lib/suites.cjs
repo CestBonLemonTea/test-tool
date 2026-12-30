@@ -245,7 +245,12 @@ const unit = [
 // v1.19.2：说明与界面口径对齐（文档真相 / 旧设置指引清零 / 导出与脱敏回执 / 发一次原因 / 目录校验接线）
 'test-doc-alignment.cjs',
 // v1.21.0：需求待办看板（todos 契约 / 截止口径纯逻辑 / 看板只读查看与编辑保存契约 / 接线与样式）
-'test-todo-board.cjs'
+'test-todo-board.cjs',
+// v1.22.0：待办识别提炼器（拆消息 / 六条真实样例 / 日期换算表 / 需求句与显式字段 / 不编造）
+
+  // 识别建待办：抽屉接线与保存契约（静态）
+  'test-todo-intake-ui.cjs',
+  'test-todo-intake.cjs'
 ];
 
 /**

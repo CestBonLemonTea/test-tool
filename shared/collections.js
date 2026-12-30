@@ -875,7 +875,7 @@ const COLLECTIONS = [
     group: '资产',
     // 图标沿用已有映射：CheckSquareOutlined（看板/待办）
     icon: 'CheckSquareOutlined',
-    desc: '需求和其他工作的待办看板',
+    desc: '需求、测试任务和其他工作的待办看板',
     titleField: 'title',
     titlePlaceholder: '如：对账报表增加按商户导出',
     listFields: ['kind', 'status', 'priority', 'dueAt', 'project'],
@@ -899,6 +899,7 @@ const COLLECTIONS = [
         default: '需求',
         options: [
           { value: '需求', label: '需求' },
+          { value: '测试任务', label: '测试任务' },
           { value: '其他工作', label: '其他工作' }
         ]
       },
