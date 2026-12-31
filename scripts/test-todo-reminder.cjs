@@ -7,6 +7,9 @@
  * 规则依据（2026-12-30 用户拍板，见 electron/todo-reminder.js 头注）：
  *   只提醒「今天到期 + 已逾期（未完成）」；不提前提醒明天；每天设定时刻（默认 09:30）一条汇总；
  *   到点没开、之后启动补发当天一条；同一天只提醒一次（重启不重发）；正文只写条数不写标题。
+ *   v1.25.0 追加（2026-12-31 用户反馈「11:24 到点没通知」）：写具体时刻的未完成待办到点（最多晚 30 秒）单独弹
+ *   「待办到点提醒」，正文带标题；到时没开 → 启动后补当天已到点的；同一条 dueAt 只提醒一次（dueAlerted 账本）；
+ *   同一次 tick 里汇总与到点提醒合并成一条；删了 / 完成了不再提醒并清账。
  */
 const fs = require('fs');
 const path = require('path');
@@ -138,7 +141,7 @@ checkFn('到点首次 tick：弹一次、写 lastNotifiedDate、正文只有条�
   if (calls.notify[0].body !== '今天到期 2 条，已逾期 2 条，点一下去处理') throw new Error('body=' + calls.notify[0].body);
   if (JSON.parse(fs.readFileSync(sf, 'utf8')).lastNotifiedDate !== '2026-12-30') throw new Error('state file wrong');
 });
-checkFn('同一天再 tick 多次（含 18:00）：不再弹、也不再查库', () => {
+checkFn('同一天再 tick 多次（含 18:00）：每日汇总不再弹；每次 tick 照常查库（到点提醒任意时刻可能弹）', () => {
   const sf = path.join(tmpDir, 's2.json');
   const { ctl, st, calls } = makeCtl({ now: AT, stateFile: sf });
   ctl.tick();
@@ -146,7 +149,7 @@ checkFn('同一天再 tick 多次（含 18:00）：不再弹、也不再查库',
   const d2 = ctl.tick();
   const d3 = ctl.tick();
   if (d2.reason !== 'already-notified' || d3.reason !== 'already-notified') throw new Error(d2.reason + '/' + d3.reason);
-  if (calls.notify.length !== 1 || calls.list !== 1) throw new Error('notify=' + calls.notify.length + ' list=' + calls.list);
+  if (calls.notify.length !== 1 || calls.list !== 3) throw new Error('notify=' + calls.notify.length + ' list=' + calls.list);
 });
 checkFn('重启（新控制器、同一状态文件）：当天不重发', () => {
   const sf = path.join(tmpDir, 's3.json');
@@ -179,13 +182,13 @@ checkFn('状态文件损坏 → 当作没发过（照常弹并重写）；坏了
   if (!d.notify || calls.notify.length !== 1) throw new Error('expected notify after corrupt state');
   if (JSON.parse(fs.readFileSync(sf, 'utf8')).lastNotifiedDate !== '2026-12-30') throw new Error('state not rewritten');
 });
-checkFn('没到点 / 关了开关：不查库（省一次 SQL）', () => {
+checkFn('每日汇总没到点照常查库（要看有没有到点的待办）；关了开关：不查库、不弹', () => {
   const sf = path.join(tmpDir, 's7.json');
   const a = makeCtl({ now: D(2026, 12, 30, 9, 29), stateFile: sf });
   a.ctl.tick();
   const b = makeCtl({ now: AT, stateFile: sf, enabled: false });
   b.ctl.tick();
-  if (a.calls.list !== 0 || b.calls.list !== 0) throw new Error('listed early: ' + a.calls.list + '/' + b.calls.list);
+  if (a.calls.list !== 1 || b.calls.list !== 0) throw new Error('list count: ' + a.calls.list + '/' + b.calls.list);
   if (a.calls.notify.length || b.calls.notify.length) throw new Error('notified unexpectedly');
 });
 checkFn('到点但没有今天到期 / 逾期的：不弹、不记日期（当天晚些加了今天到期的仍能提醒一次）', () => {
@@ -268,6 +271,155 @@ checkFn('状态文件目录不存在会自己建（首次使用数据目录）',
 });
 
 /* ========================================================================== *
+ * 5.5 到点提醒（v1.25.0）：带具体时刻的未完成待办到点单独弹一条，正文带标题
+ * ========================================================================== */
+const T11 = todo('交周报', '待办', '2026-12-30 11:24');
+const T12 = todo('验证购物车', '进行中', '2026-12-30 11:30');
+const BLANK = { id: 'blank', data: { title: '  ', status: '待办', dueAt: '2026-12-30 11:24' } };
+const DUE_SAMPLES = [
+  T11, T12, BLANK,
+  todo('已完成到点', '已完成', '2026-12-30 11:24'),
+  todo('没有时刻', '待办', '2026-12-30'),
+  todo('昨天到点', '待办', '2026-12-29 23:00'),
+  todo('明天到点', '待办', '2026-12-31 00:00')
+];
+check('pickDueAlerts：只挑「未完成 + 带时刻 + 今天 + 已到点」；已完成 / 没时刻 / 昨天 / 明天 都不算；空标题给占位名', (() => {
+  const got = R.pickDueAlerts(DUE_SAMPLES, D(2026, 12, 30, 11, 24), {});
+  const later = R.pickDueAlerts(DUE_SAMPLES, D(2026, 12, 30, 11, 30), {});
+  return got.length === 2
+    && got[0].id === 'blank' && got[0].title === '未命名待办' && got[0].clock === '11:24'
+    && got[1].id === '交周报' && got[1].dueAt === '2026-12-30 11:24'
+    && later.length === 3 && later[2].id === '验证购物车' && later[2].clock === '11:30'
+    && got.every((x) => ['已完成到点', '没有时刻', '昨天到点', '明天到点'].indexOf(x.id) < 0);
+})(), JSON.stringify(R.pickDueAlerts(DUE_SAMPLES, D(2026, 12, 30, 11, 24), {})));
+check('pickDueAlerts 边界：11:23:59 不算到点、11:24:00 整算到点；已记过同一 dueAt 的不再算；改了截止时刻重新算', (() => {
+  const a = R.pickDueAlerts([T11, T12], new Date(2026, 11, 30, 11, 23, 59).getTime(), {});
+  const b = R.pickDueAlerts([T11, T12], D(2026, 12, 30, 11, 24), {});
+  const c = R.pickDueAlerts([T11, T12], D(2026, 12, 30, 11, 24), { 交周报: '2026-12-30 11:24' });
+  const d = R.pickDueAlerts([todo('交周报', '待办', '2026-12-30 11:25'), T12], D(2026, 12, 30, 11, 25), { 交周报: '2026-12-30 11:24' });
+  return a.length === 0 && b.length === 1 && b[0].id === '交周报' && c.length === 0 && d.length === 1 && d[0].id === '交周报';
+})());
+check('buildDueBody：单条带标题与时刻；多条列前两个标题 + 等 N 条；超长标题截断；空数组空串', (() => {
+  const one = R.buildDueBody([{ title: '交周报', clock: '11:24' }]);
+  const many = R.buildDueBody([{ title: 'A', clock: '11:24' }, { title: 'B', clock: '11:24' }, { title: 'C', clock: '11:25' }]);
+  const long = R.buildDueBody([{ title: 'x'.repeat(30), clock: '11:24' }]);
+  return one === '「交周报」已到截止时间 11:24，点一下去处理'
+    && many === '「A」「B」等 3 条待办已到截止时间，点一下去处理'
+    && long === '「' + 'x'.repeat(20) + '…」已到截止时间 11:24，点一下去处理'
+    && R.buildDueBody([]) === '' && R.buildDueBody(null) === '';
+})());
+checkFn('到点提醒（用户报的场景）：09:30 汇总发过之后，11:24 到点的待办在 11:24 单独弹一条「待办到点提醒」，带标题；同一分钟不重弹', () => {
+  const sf = path.join(tmpDir, 'd1.json');
+  const state = { items: [T11, T12] };
+  const { ctl, st, calls } = makeCtl({ now: AT, stateFile: sf, listTodos: () => state.items });
+  const d1 = ctl.tick(); // 09:30 每日汇总
+  if (!d1.notify || calls.notify.length !== 1 || d1.title !== '待办提醒') throw new Error('digest should fire at 09:30');
+  st.now = new Date(2026, 11, 30, 11, 23, 45).getTime();
+  const d2 = ctl.tick();
+  if (d2.notify || calls.notify.length !== 1) throw new Error('must not fire before due moment: ' + JSON.stringify(d2));
+  st.now = D(2026, 12, 30, 11, 24);
+  const d3 = ctl.tick();
+  if (!d3.notify || d3.reason !== 'due-alert' || calls.notify.length !== 2) throw new Error('expected due alert at 11:24: ' + JSON.stringify(d3));
+  const p = calls.notify[1];
+  if (p.title !== '待办到点提醒' || p.body !== '「交周报」已到截止时间 11:24，点一下去处理') throw new Error('payload=' + JSON.stringify(p));
+  const saved = JSON.parse(fs.readFileSync(sf, 'utf8'));
+  if (saved.lastNotifiedDate !== '2026-12-30' || saved.dueAlerted['交周报'] !== '2026-12-30 11:24' || saved.dueAlerted['验证购物车']) throw new Error('state=' + JSON.stringify(saved));
+  ctl.tick();
+  if (calls.notify.length !== 2) throw new Error('must not repeat within same minute');
+});
+checkFn('到点时程序没开（汇总时刻也没开）：11:25 启动 → 汇总 + 到点提醒合并成一条，不连弹两条；重启不重弹；11:30 的下一条照常弹', () => {
+  const sf = path.join(tmpDir, 'd2.json');
+  const state = { items: [T11, T12] };
+  const a = makeCtl({ now: D(2026, 12, 30, 11, 25), stateFile: sf, listTodos: () => state.items });
+  const d1 = a.ctl.tick();
+  if (!d1.notify || a.calls.notify.length !== 1) throw new Error('expected exactly one merged notify, got ' + a.calls.notify.length);
+  const p = a.calls.notify[0];
+  if (p.title !== '待办提醒' || p.body !== '今天到期 1 条，已逾期 1 条；「交周报」已到截止时间 11:24，点一下去处理') throw new Error('merged payload=' + JSON.stringify(p));
+  const saved = JSON.parse(fs.readFileSync(sf, 'utf8'));
+  if (saved.lastNotifiedDate !== '2026-12-30' || saved.dueAlerted['交周报'] !== '2026-12-30 11:24') throw new Error('state=' + JSON.stringify(saved));
+  const b = makeCtl({ now: D(2026, 12, 30, 11, 25), stateFile: sf, listTodos: () => state.items });
+  const d2 = b.ctl.tick();
+  if (d2.notify || b.calls.notify.length !== 0) throw new Error('restart must not re-fire: ' + JSON.stringify(d2));
+  const c = makeCtl({ now: D(2026, 12, 30, 11, 30), stateFile: sf, listTodos: () => state.items });
+  const d3 = c.ctl.tick();
+  if (!d3.notify || d3.reason !== 'due-alert' || c.calls.notify.length !== 1 || c.calls.notify[0].body !== '「验证购物车」已到截止时间 11:30，点一下去处理') throw new Error('11:30 alert wrong: ' + JSON.stringify(c.calls.notify));
+});
+checkFn('到点时程序没开（当天汇总早已发过，如 09:30 发过、11:24 没开、11:40 启动）：启动即补发到点提醒，带标题，只补一次', () => {
+  const sf = path.join(tmpDir, 'd3.json');
+  fs.writeFileSync(sf, JSON.stringify({ lastNotifiedDate: '2026-12-30' }));
+  const state = { items: [T11] };
+  const a = makeCtl({ now: D(2026, 12, 30, 11, 40), stateFile: sf, listTodos: () => state.items });
+  const d = a.ctl.tick();
+  if (!d.notify || d.reason !== 'due-alert' || a.calls.notify.length !== 1) throw new Error(JSON.stringify(d));
+  if (a.calls.notify[0].title !== '待办到点提醒' || a.calls.notify[0].body !== '「交周报」已到截止时间 11:24，点一下去处理') throw new Error(JSON.stringify(a.calls.notify));
+  const saved = JSON.parse(fs.readFileSync(sf, 'utf8'));
+  if (saved.lastNotifiedDate !== '2026-12-30' || saved.dueAlerted['交周报'] !== '2026-12-30 11:24') throw new Error('state=' + JSON.stringify(saved));
+  const b = makeCtl({ now: D(2026, 12, 30, 11, 41), stateFile: sf, listTodos: () => state.items });
+  b.ctl.tick();
+  if (b.calls.notify.length !== 0) throw new Error('catch-up must fire once only');
+});
+checkFn('同一条 dueAt 记过之后再改期：按新时刻再提醒一次', () => {
+  const sf = path.join(tmpDir, 'd4.json');
+  fs.writeFileSync(sf, JSON.stringify({ lastNotifiedDate: '2026-12-30', dueAlerted: { 交周报: '2026-12-30 11:24' } }));
+  const state = { items: [todo('交周报', '待办', '2026-12-30 11:40')] };
+  const a = makeCtl({ now: D(2026, 12, 30, 11, 39), stateFile: sf, listTodos: () => state.items });
+  if (a.ctl.tick().notify) throw new Error('must not fire before new due time');
+  a.st.now = D(2026, 12, 30, 11, 40);
+  const d = a.ctl.tick();
+  if (!d.notify || a.calls.notify.length !== 1 || a.calls.notify[0].body !== '「交周报」已到截止时间 11:40，点一下去处理') throw new Error(JSON.stringify(a.calls.notify));
+  if (JSON.parse(fs.readFileSync(sf, 'utf8')).dueAlerted['交周报'] !== '2026-12-30 11:40') throw new Error('ledger not updated');
+});
+checkFn('到点前已完成 / 到点前删掉：不弹；到点弹过之后完成或删除：不再弹并清掉账本；一条通知里多条到点合并（列两个标题 + 等 N 条）', () => {
+  const sf = path.join(tmpDir, 'd5.json');
+  fs.writeFileSync(sf, JSON.stringify({ lastNotifiedDate: '2026-12-30' }));
+  const state = { items: [todo('已提前完成', '已完成', '2026-12-30 11:24'), todo('A 需求', '待办', '2026-12-30 11:24'), todo('B 需求', '进行中', '2026-12-30 11:24'), todo('C 需求', '待办', '2026-12-30 11:24')] };
+  const a = makeCtl({ now: D(2026, 12, 30, 11, 24), stateFile: sf, listTodos: () => state.items });
+  const d = a.ctl.tick();
+  if (!d.notify || a.calls.notify.length !== 1 || a.calls.notify[0].body !== '「A 需求」「B 需求」等 3 条待办已到截止时间，点一下去处理') throw new Error(JSON.stringify(a.calls.notify));
+  if (a.calls.notify[0].body.includes('已提前完成')) throw new Error('completed task leaked into due alert');
+  let ledger = JSON.parse(fs.readFileSync(sf, 'utf8')).dueAlerted;
+  if (Object.keys(ledger).length !== 3) throw new Error('ledger=' + JSON.stringify(ledger));
+  state.items = state.items.filter((x) => x.id !== 'A 需求' && x.id !== 'B 需求'); // 删除两条
+  state.items.find((x) => x.id === 'C 需求').data.status = '已完成'; // 完成一条
+  a.st.now = D(2026, 12, 30, 11, 25);
+  const d2 = a.ctl.tick();
+  if (d2.notify || a.calls.notify.length !== 1) throw new Error('must not notify again for removed/completed');
+  ledger = JSON.parse(fs.readFileSync(sf, 'utf8')).dueAlerted;
+  if (Object.keys(ledger).length !== 0) throw new Error('stale ledger not pruned: ' + JSON.stringify(ledger));
+});
+checkFn('到点提醒通知没弹出去（notify 返回 false / 抛错）：不记账，下一次 tick 重试成功后记账', () => {
+  const sf = path.join(tmpDir, 'd6.json');
+  fs.writeFileSync(sf, JSON.stringify({ lastNotifiedDate: '2026-12-30' }));
+  let mode = 'false';
+  const calls = { n: 0 };
+  const state = { items: [T11] };
+  const a = makeCtl({
+    now: D(2026, 12, 30, 11, 24), stateFile: sf, listTodos: () => state.items,
+    notify: () => { calls.n += 1; if (mode === 'false') return false; if (mode === 'throw') throw new Error('boom'); return true; }
+  });
+  const d1 = a.ctl.tick();
+  const ledgerOf = () => JSON.parse(fs.readFileSync(sf, 'utf8')).dueAlerted || {};
+  if (d1.notify !== false || d1.reason !== 'notify-failed' || ledgerOf()['交周报']) throw new Error('should not persist ledger when notify returns false');
+  mode = 'throw';
+  const d2 = a.ctl.tick();
+  if (d2.notify !== false || d2.reason !== 'notify-failed' || ledgerOf()['交周报']) throw new Error('should not persist ledger when notify throws');
+  mode = 'ok';
+  const d3 = a.ctl.tick();
+  if (!d3.notify || calls.n !== 3 || ledgerOf()['交周报'] !== '2026-12-30 11:24') throw new Error('third try should succeed and persist ledger');
+});
+checkFn('到点提醒受开关控制：开关关了不弹、不记；再开回来（已过点）补弹一次', () => {
+  const sf = path.join(tmpDir, 'd7.json');
+  fs.writeFileSync(sf, JSON.stringify({ lastNotifiedDate: '2026-12-30' }));
+  const state = { items: [T11] };
+  const a = makeCtl({ now: D(2026, 12, 30, 11, 24), stateFile: sf, listTodos: () => state.items, enabled: false });
+  const d1 = a.ctl.tick();
+  if (d1.notify || d1.reason !== 'disabled' || a.calls.list !== 0 || a.calls.notify.length) throw new Error('disabled must short-circuit: ' + JSON.stringify(d1));
+  a.st.enabled = true;
+  const d2 = a.ctl.tick();
+  if (!d2.notify || d2.reason !== 'due-alert' || a.calls.notify.length !== 1) throw new Error('should alert once re-enabled past due time: ' + JSON.stringify(d2));
+});
+
+/* ========================================================================== *
  * 6. 接线（静态断言，防「内核写了但没人调用」/「预加载漏通道」）
  * ========================================================================== */
 const mainSrc = read('electron/main.js');
@@ -336,6 +488,29 @@ check('api.ts 的契约检查不受影响（通道清单保持只列 IPC invoke 
       now: () => nowMs
     });
     check('真库：同一状态文件重启后再 tick 不重发', ctl2.tick().reason === 'already-notified' && shown.length === 1);
+    // v1.25.0 到点提醒走真库：带时刻、今天已到点（今天 00:00）的未完成待办 → 汇总已发过也照常弹，正文带标题
+    const dueRec = mk('真-到点提醒', { status: '待办', dueAt: today + ' 00:00' });
+    const dueShown = [];
+    const ctl3 = R.createTodoReminder({
+      stateFile: sf,
+      listTodos: () => store.listPage('todos', { limit: 0 }).items,
+      getEnabled: () => true,
+      getNotifyTime: () => '00:00',
+      notify: (p) => { dueShown.push(p); return true; },
+      now: () => nowMs
+    });
+    const d3 = ctl3.tick();
+    check('真库到点提醒：汇总已发过也照常弹一条「待办到点提醒」，正文带该待办标题，账本落盘', d3.notify && d3.reason === 'due-alert' && dueShown.length === 1 && dueShown[0].title === '待办到点提醒' && dueShown[0].body === '「真-到点提醒」已到截止时间 00:00，点一下去处理' && JSON.parse(fs.readFileSync(sf, 'utf8')).dueAlerted[dueRec.id] === today + ' 00:00', JSON.stringify([d3, dueShown]));
+    const ctl4 = R.createTodoReminder({
+      stateFile: sf,
+      listTodos: () => store.listPage('todos', { limit: 0 }).items,
+      getEnabled: () => true,
+      getNotifyTime: () => '00:00',
+      notify: (p) => { dueShown.push(p); return true; },
+      now: () => nowMs + 30000
+    });
+    const d4 = ctl4.tick();
+    check('真库到点提醒：记过账之后重启 / 下一轮 tick 不重发', !d4.notify && dueShown.length === 1 && d4.reason === 'already-notified', JSON.stringify(d4));
     store.close();
   } catch (e) {
     check('真 store 提醒检查执行成功', false, e && e.stack ? e.stack : e);

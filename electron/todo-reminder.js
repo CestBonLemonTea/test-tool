@@ -1,21 +1,26 @@
 'use strict';
 /**
- * 待办到期提醒内核（v1.23.0）——零 Electron 依赖，纯 Node，单测可直接 require。
+ * 待办到期提醒内核（v1.23.0 每日汇总 + v1.25.0 到点提醒）——零 Electron 依赖，纯 Node，单测可直接 require。
  *
- * 规则（用户 2026-12-30 拍板）：
+ * 规则（用户 2026-12-30 拍板每日汇总，2026-12-31 追加到点提醒）：
  *   · 只提醒两类未完成待办：**今天到期**、**已逾期**；不提前提醒「明天到期」。
  *     截止时间有两种写法（v1.24.0 起支持时刻，本地时间，不存时区）：
- *       - 'YYYY-MM-DD HH:mm'：过了这个时刻就算逾期；当天还没到算今天到期（到点前提醒一次，如 09:30 提醒今天 18:00 到期）；
+ *       - 'YYYY-MM-DD HH:mm'：过了这个时刻就算逾期；当天还没到算今天到期；
  *       - 'YYYY-MM-DD'（老数据 / 只选了日期）：按当天 23:59 截止，当天一整天都算今天到期。
  *     口径与看板 TodoBoardPage.dueInfo 一致：状态 === '已完成' 不提醒；没填截止时间 / 格式非法不提醒。
- *   · 每天在设定时刻（默认 09:30，本地时间）只发**一条汇总**通知；到点时程序没开，之后启动补发（仍是当天一条）。
- *   · 同一天发过就不再发：数据目录 todo-reminder.json 记 lastNotifiedDate，重启不重发。
- *   · 通知正文只说条数，不列待办标题（锁屏上看到的也只是条数）。
- *   · 关了开关 / 今天没有今天到期或逾期的待办 → 不弹、不记日期（关了再开、或者下午新加了今天到期的，当天到点后仍会提醒一次）。
+ *   · 每日汇总：每天在设定时刻（默认 09:30，本地时间）只发**一条汇总**通知；到点时程序没开，之后启动补发（仍是当天一条）。
+ *     · 同一天发过就不再发：数据目录 todo-reminder.json 记 lastNotifiedDate，重启不重发。
+ *     · 正文只说条数，不列待办标题。关了开关 / 今天没有今天到期或逾期的待办 → 不弹、不记日期。
+ *   · 到点提醒（v1.25.0）：写了具体时刻（'YYYY-MM-DD HH:mm'）的未完成待办，到了那个时刻（定时器 30 秒一跳，最多晚 30 秒）
+ *     单独弹一条「待办到点提醒」，正文带待办标题；到点时程序没开 → 启动后补当天已经到点的。
+ *     · 只看今天到点的——昨天及更早的逾期仍归每日汇总。
+ *     · 同一条待办的同一个 dueAt 只提醒一次：todo-reminder.json 的 dueAlerted: { id: dueAt }；
+ *       改了截止时刻（dueAt 变了）按新时刻重新算；删除 / 回收站 / 已完成都不再提醒，账本里的旧条目顺手清掉。
+ *     · 同一次 tick 里每日汇总和到点提醒都要弹时合并成一条，不连弹两条。
+ *     · 锁屏隐私不做（用户 2026-12-31 确认）：到点提醒正文可以带标题，每日汇总仍只写条数。
  *
- * 主进程接线在 electron/main.js 的 startTodoReminder()：
- *   listTodos 读 store.listPage('todos', { limit: 0 }).items（已自动滤掉回收站），
- *   开关 / 时刻实时读 settings.todoNotify / settings.todoNotifyTime。
+ * 主进程接线在 electron/main.js 的 startTodoReminder()：listTodos 每 tick 都查（到点提醒任意时刻可能弹），
+ * 开关 / 时刻实时读 settings.todoNotify / settings.todoNotifyTime。
  */
 
 const fs = require('fs');
@@ -24,10 +29,14 @@ const path = require('path');
 const { resolveNotifyTime } = require('../shared/settings-schema');
 
 const DEFAULT_TIME = '09:30';
-/** 主进程多久看一次表：30 秒足够（分钟级精度），每次只在「已到点且今天没提醒过」时才查库 */
+/** 主进程多久看一次表（毫秒）：30 秒足够（分钟级精度）；到点提醒最多晚 30 秒 */
 const TICK_MS = 30 * 1000;
+/** 状态文件名（数据目录下） */
 const STATE_FILE = 'todo-reminder.json';
 const TITLE = '待办提醒';
+const TITLE_DUE = '待办到点提醒';
+/** 到点提醒正文里每个标题最多露这么多字（太长的截断加省略号） */
+const DUE_TITLE_MAX = 20;
 
 function pad2(n) {
   return String(n).padStart(2, '0');
@@ -141,7 +150,49 @@ function buildBody(r) {
 }
 
 /**
- * 是否该提醒（纯函数，不碰磁盘 / 不弹通知）。
+ * 这一轮该弹「到点提醒」的待办：未完成 + 带具体时刻 + 截止时刻已到（due.ms <= nowMs）+ 截止日就是今天 +
+ * 状态账本里没记过同一条 dueAt。按截止时刻升序（同一时刻按 id 稳定排序）。
+ * @param {Array<Record<string, any>>} records
+ * @param {number} nowMs
+ * @param {Record<string,string>} [alerted]  id -> 已经提醒过的 dueAt
+ */
+function pickDueAlerts(records, nowMs, alerted) {
+  const nowYmd = parseYmd(localYmd(nowMs));
+  const out = [];
+  if (!nowYmd) return out;
+  const seen = alerted && typeof alerted === 'object' ? alerted : {};
+  for (const rec of Array.isArray(records) ? records : []) {
+    if (!rec || rec.id == null) continue;
+    const d = dataOf(rec);
+    if (String(d.status == null ? '' : d.status).trim() === '已完成') continue;
+    const due = parseDue(d.dueAt);
+    if (!due || !due.hasTime) continue;
+    if (due.dayNum !== nowYmd.dayNum) continue;
+    if (due.ms > nowMs) continue;
+    const id = String(rec.id);
+    const dueAt = String(d.dueAt).trim();
+    if (seen[id] === dueAt) continue;
+    const title = String(d.title == null ? '' : d.title).trim() || '未命名待办';
+    out.push({ id, title, dueAt, clock: pad2(due.hh) + ':' + pad2(due.mm), ms: due.ms });
+  }
+  out.sort((a, b) => a.ms - b.ms || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  return out;
+}
+
+/** 到点提醒正文：「A」已到截止时间 11:24，点一下去处理 / 「A」「B」等 3 条待办已到截止时间，点一下去处理 */
+function buildDueBody(items) {
+  const list = Array.isArray(items) ? items : [];
+  if (!list.length) return '';
+  const name = (t) => {
+    const s = String(t == null ? '' : t);
+    return '「' + (s.length > DUE_TITLE_MAX ? s.slice(0, DUE_TITLE_MAX) + '…' : s) + '」';
+  };
+  if (list.length === 1) return name(list[0].title) + '已到截止时间 ' + list[0].clock + '，点一下去处理';
+  return name(list[0].title) + name(list[1].title) + '等 ' + list.length + ' 条待办已到截止时间，点一下去处理';
+}
+
+/**
+ * 是否该提醒（纯函数，不碰磁盘 / 不弹通知）。只管每日汇总；到点提醒由 pickDueAlerts 单独算。
  *
  * @param {{nowMs:number, notifyTime?:string, enabled?:boolean, notifiedDate?:string, records?:object[]|null}} input
  *   records 不传 / null：只做开关与时刻的短路判断，返回 reason='need-records' 表示「该查库了」。
@@ -170,8 +221,8 @@ function decide(input) {
  * @property {() => object[]} listTodos   返回全部未删除待办（回收站里不返回）
  * @property {() => boolean} getEnabled
  * @property {() => string} getNotifyTime
- * @property {(msg: {title: string, body: string}) => (boolean|void)} notify  返回 false 表示没弹出去（不记日期，下次再试）
- * @property {string} [stateFile]         lastNotifiedDate 落盘位置；不传 = 只记内存（测试用）
+ * @property {(msg: {title: string, body: string}) => (boolean|void)} notify  返回 false 表示没弹出去（不记账，下次再试）
+ * @property {string} [stateFile]         lastNotifiedDate / dueAlerted 落盘位置；不传 = 只记内存（测试用）
  * @property {number} [tickMs]
  * @property {() => number} [now]
  * @property {(fn: () => void, ms: number) => any} [setTimer]
@@ -181,7 +232,7 @@ function decide(input) {
  */
 
 /**
- * 控制器：把 decide 接到真实定时器 / 通知回调 / 状态文件上。
+ * 控制器：把 decide / pickDueAlerts 接到真实定时器 / 通知回调 / 状态文件上。
  *
  * @param {ReminderOptions} [opts]
  */
@@ -194,34 +245,49 @@ function createTodoReminder(opts) {
   const log = o.log || (() => {});
   const stateFile = o.stateFile || '';
   let memoryDate = '';
+  let memoryAlerted = {};
+  let stateLoaded = false;
   let timer = null;
   let running = false;
 
-  function readNotifiedDate() {
-    if (memoryDate) return memoryDate;
-    if (!stateFile) return '';
+  /** 读状态文件（只读一次；损坏 / 不存在 → 当没记过；老版本只有 lastNotifiedDate 也认） */
+  function loadState() {
+    if (stateLoaded) return;
+    stateLoaded = true;
+    if (!stateFile) return;
     try {
       const j = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
-      memoryDate = j && typeof j.lastNotifiedDate === 'string' ? j.lastNotifiedDate : '';
+      if (j && typeof j.lastNotifiedDate === 'string') memoryDate = j.lastNotifiedDate;
+      if (j && j.dueAlerted && typeof j.dueAlerted === 'object' && !Array.isArray(j.dueAlerted)) {
+        const m = {};
+        for (const k of Object.keys(j.dueAlerted)) {
+          if (typeof j.dueAlerted[k] === 'string' && j.dueAlerted[k]) m[k] = j.dueAlerted[k];
+        }
+        memoryAlerted = m;
+      }
     } catch (e) {
       memoryDate = '';
+      memoryAlerted = {};
     }
+  }
+
+  function readNotifiedDate() {
+    loadState();
     return memoryDate;
   }
 
-  function writeNotifiedDate(ymd) {
-    memoryDate = ymd;
+  function writeState() {
     if (!stateFile) return;
     try {
       fs.mkdirSync(path.dirname(stateFile), { recursive: true });
-      fs.writeFileSync(stateFile, JSON.stringify({ lastNotifiedDate: ymd }), 'utf8');
+      fs.writeFileSync(stateFile, JSON.stringify({ lastNotifiedDate: memoryDate, dueAlerted: memoryAlerted }), 'utf8');
     } catch (e) {
       // 落盘失败只记日志：内存里已经记住，进程活着不会再重复弹；重启后最多再提醒一次
       log('state write failed: ' + ((e && e.message) || e));
     }
   }
 
-  /** 检查一次并（该弹就）弹。返回 decide 的结论；出错不抛，转成 reason='error' / 'notify-failed' */
+  /** 检查一次并（该弹就）弹。返回结论；出错不抛，转成 reason='error' / 'notify-failed' */
   function tick() {
     try {
       const nowMs = now();
@@ -229,33 +295,88 @@ function createTodoReminder(opts) {
       const notifyTime = o.getNotifyTime();
       const notifiedDate = readNotifiedDate();
       const pre = decide({ nowMs, notifyTime, enabled, notifiedDate });
-      if (pre.reason !== 'need-records') return pre;
+      if (pre.reason === 'disabled') return Object.assign({}, pre, { dueAlerts: [] });
+      // 到点提醒任意时刻都可能要弹：每次都查一遍待办（本地 SQLite，数据量很小）
       let records;
       try {
         records = o.listTodos();
       } catch (e) {
         const msg = (e && e.message) || String(e);
         log('list todos failed: ' + msg);
-        return Object.assign(pre, { reason: 'error', error: msg });
+        return Object.assign({}, pre, {
+          reason: pre.reason === 'need-records' ? 'error' : pre.reason,
+          notify: false,
+          error: msg,
+          dueAlerts: []
+        });
       }
       const d = decide({ nowMs, notifyTime, enabled, notifiedDate, records });
-      if (!d.notify) return d;
+      const raw = pickDueAlerts(records, nowMs, memoryAlerted);
+      // 清理旧账：只留「待办还在、dueAt 没变、还没完成」的 id（删了 / 改期 / 完成了的都不再占位）
+      const alive = new Map();
+      for (const rec of Array.isArray(records) ? records : []) {
+        if (!rec || rec.id == null) continue;
+        const rd = dataOf(rec);
+        if (String(rd.status == null ? '' : rd.status).trim() === '已完成') continue;
+        const pd = parseDue(rd.dueAt);
+        if (!pd || !pd.hasTime) continue;
+        alive.set(String(rec.id), String(rd.dueAt).trim());
+      }
+      let pruned = false;
+      const kept = {};
+      for (const id of Object.keys(memoryAlerted)) {
+        if (alive.get(id) === memoryAlerted[id]) kept[id] = memoryAlerted[id];
+        else pruned = true;
+      }
+      memoryAlerted = kept;
+
+      const digestOn = !!d.notify;
+      const dueOn = raw.length > 0;
+      if (!digestOn && !dueOn) {
+        if (pruned) writeState();
+        return Object.assign({}, d, { dueAlerts: [] });
+      }
+
+      let payload;
+      let dueIncluded = [];
+      if (digestOn && dueOn) {
+        // 同一次 tick 两个都要弹：合成一条，把每日汇总的收尾「，点一下去处理」换成到点提醒
+        const tail = '，点一下去处理';
+        const stem = d.body.endsWith(tail) ? d.body.slice(0, -tail.length) : d.body;
+        payload = { title: d.title, body: stem + '；' + buildDueBody(raw) };
+        dueIncluded = raw;
+      } else if (digestOn) {
+        payload = { title: d.title, body: d.body };
+      } else {
+        payload = { title: TITLE_DUE, body: buildDueBody(raw) };
+        dueIncluded = raw;
+      }
+
       let shown;
       try {
-        shown = o.notify({ title: d.title, body: d.body });
+        shown = o.notify(payload);
       } catch (e) {
         const msg = (e && e.message) || String(e);
         log('notify failed: ' + msg);
-        return Object.assign(d, { notify: false, reason: 'notify-failed', error: msg });
+        return Object.assign({}, d, { notify: false, reason: 'notify-failed', error: msg, dueAlerts: [] });
       }
-      if (shown === false) return Object.assign(d, { notify: false, reason: 'notify-failed' });
-      writeNotifiedDate(d.today);
-      log('notified ' + d.today + ': today=' + d.todayCount + ', overdue=' + d.overdue);
-      return d;
+      if (shown === false) return Object.assign({}, d, { notify: false, reason: 'notify-failed', dueAlerts: [] });
+
+      if (digestOn) memoryDate = d.today;
+      for (const it of dueIncluded) memoryAlerted[it.id] = it.dueAt;
+      writeState();
+      log('notified ' + d.today + ': today=' + d.todayCount + ', overdue=' + d.overdue + (dueIncluded.length ? ', dueAlerts=' + dueIncluded.length : ''));
+      return Object.assign({}, d, {
+        notify: true,
+        reason: digestOn ? d.reason : 'due-alert',
+        title: payload.title,
+        body: payload.body,
+        dueAlerts: dueIncluded.map((x) => ({ id: x.id, title: x.title, dueAt: x.dueAt, clock: x.clock }))
+      });
     } catch (e) {
       const msg = (e && e.message) || String(e);
       log('tick failed: ' + msg);
-      return { notify: false, reason: 'error', error: msg };
+      return { notify: false, reason: 'error', error: msg, dueAlerts: [] };
     }
   }
 
@@ -291,6 +412,8 @@ module.exports = {
   TICK_MS,
   STATE_FILE,
   TITLE,
+  TITLE_DUE,
+  DUE_TITLE_MAX,
   parseYmd,
   parseDue,
   localYmd,
@@ -300,6 +423,8 @@ module.exports = {
   dueKind,
   pickReminders,
   buildBody,
+  pickDueAlerts,
+  buildDueBody,
   decide,
   createTodoReminder
 };

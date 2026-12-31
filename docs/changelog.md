@@ -4,6 +4,13 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.25.0（待办「到点提醒」：填了具体时刻的待办到点单独弹系统通知）**：
+
+- 到点提醒（`electron/todo-reminder.js`、`scripts/test-todo-reminder.cjs`、`src/pages/SettingsPage.tsx` 文案）：填了具体时刻（`YYYY-MM-DD HH:mm`）且未完成的待办，到了那一刻（定时器 30 秒一跳，最多晚 30 秒）单独弹一条系统通知，标题「待办到点提醒」、正文带待办标题（例：「交周报」已到截止时间 11:24，点一下去处理；同一轮多条合并为「A」「B」等 N 条待办已到截止时间，点一下去处理；单标题超 20 字截断）。到点时程序没开 → 启动后补当天已经到点的；只看今天到点的（昨天及更早的逾期仍归每日汇总）；只填日期没填时刻的老数据不触发。同一条待办的同一个 `dueAt` 只提醒一次：状态文件 `todo-reminder.json` 由 `{lastNotifiedDate}` 扩为 `{lastNotifiedDate, dueAlerted: {id: dueAt}}`（老文件兼容）；改了截止时刻按新时刻重新算；删除 / 回收站 / 已完成不提醒并清掉旧账；同一次 tick 里每日汇总与到点提醒都要弹时合并成一条（把汇总的「，点一下去处理」换成「；到点提醒正文」）。每日汇总逻辑不变（每天设定时刻一条只写条数、同日防重、没开补发）；两段提醒共用设置开关 `todoNotify`，关了都不弹、不查库。锁屏隐私不做（用户确认）：到点提醒正文带标题。主进程 `main.js` / `preload.js` 接线不变（`showTodoReminderNotice` 通用）。不改数据库结构（仍 13），不新增依赖 / 网络请求。
+- 设置页「待办到期提醒」说明文案同步：补充到点提醒的规则（带标题、最多晚半分钟、没开补当天已到点的、同一条只提醒一次）。
+- 测试：`scripts/test-todo-reminder.cjs` 59 → 71 项（新增到点提醒 12 项：`pickDueAlerts` 筛选 / 到点边界 / 已记过不再算 / 改期重算、`buildDueBody` 单条 / 多条 / 截断、09:30 汇总后 11:24 到点单独弹且同分钟不重弹、11:25 启动汇总 + 到点合并一条且重启不重弹 / 11:30 下一条照常弹、汇总早已发过时启动补发到点提醒只补一次、改期再提醒、到点前已完成 / 删除不弹 + 弹过之后完成或删除清账 + 多条合并、通知失败不记账重试、开关控制；真 SQLite 临时库 2 项到点提醒）；旧断言两处随行为更新（每 tick 都查库看有没有到点提醒；禁用时不查库）。浏览器 E2E 本轮不涉及（系统通知属主进程 / Windows 通知层，由内核单测 + 真 store 临时库覆盖）。
+- 文档与版本：新增 `scripts/release-notes/v1.25.0.md`；`package.json` / `package-lock.json` 升到 `1.25.0`；README / 本文件 / `docs/接续指南.md` 同步。
+
 **v1.24.0（截止时间精确到时分 + 已完成列折叠 + 识别标题切词修复）**：
 
 - 截止时间精确到时分（`electron/todo-reminder.js`、`shared/settings-schema.js`、`shared/collections.js`、`src/utils/todoIntake.ts`、`src/components/TodoIntakeDrawer.tsx`、`src/pages/TodoBoardPage.tsx`、`src/pages/SettingsPage.tsx`、`src/App.tsx`、`src/mockApi.ts`、`src/styles.css`、`src/styles/14-todos.css`）：`dueAt` 支持 `YYYY-MM-DD HH:mm`（本地时间，不存时区），老数据只有日期按当天 23:59 截止、当天不算逾期；新增设置 `todoDayEnd`（下班时间，默认 `18:00`，追加在公开键末尾），编辑只选日期不碰时刻 / 识别只有日期没时刻时按它补；看板卡片、查看 / 编辑表单字段名改「截止时间」（`DateTimePicker` 形态，`YYYY-MM-DD HH:mm`），带时刻的数据原样回填；逾期按具体时刻判断（过了今天 09:00 标红「今天 09:00 已超时」并计入逾期数与「只看逾期」筛选；今天 23:59 未到显示「今天 23:59 到期」不算逾期）；提醒内核 `dueKind` 按带时刻口径判断今天到期 / 逾期。
