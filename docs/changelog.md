@@ -4,6 +4,14 @@
 > 按版本倒序记录「每个版本加了什么、改了什么、为什么」。
 > **接手时不必通读**：先看 `docs/接续指南.md` 的 §2 状态表，遇到具体模块再回来查。
 
+**v1.24.0（截止时间精确到时分 + 已完成列折叠 + 识别标题切词修复）**：
+
+- 截止时间精确到时分（`electron/todo-reminder.js`、`shared/settings-schema.js`、`shared/collections.js`、`src/utils/todoIntake.ts`、`src/components/TodoIntakeDrawer.tsx`、`src/pages/TodoBoardPage.tsx`、`src/pages/SettingsPage.tsx`、`src/App.tsx`、`src/mockApi.ts`、`src/styles.css`、`src/styles/14-todos.css`）：`dueAt` 支持 `YYYY-MM-DD HH:mm`（本地时间，不存时区），老数据只有日期按当天 23:59 截止、当天不算逾期；新增设置 `todoDayEnd`（下班时间，默认 `18:00`，追加在公开键末尾），编辑只选日期不碰时刻 / 识别只有日期没时刻时按它补；看板卡片、查看 / 编辑表单字段名改「截止时间」（`DateTimePicker` 形态，`YYYY-MM-DD HH:mm`），带时刻的数据原样回填；逾期按具体时刻判断（过了今天 09:00 标红「今天 09:00 已超时」并计入逾期数与「只看逾期」筛选；今天 23:59 未到显示「今天 23:59 到期」不算逾期）；提醒内核 `dueKind` 按带时刻口径判断今天到期 / 逾期。
+- 识别建待办支持带时刻的话（`src/utils/todoIntake.ts`、`TodoIntakeDrawer.tsx`）：「明天下午3点半」「27年1月10日前」等识别出时刻写进 `dueAt`；「下班前 / 下班之前」按 `todoDayEnd`；识别草稿截止输入框升级为 `datetime-local`（精确到分钟），识别依据写明时刻来源。
+- 修复识别建待办标题切词（`src/utils/todoIntake.ts`、`scripts/test-todo-intake.cjs`）：裸动词正则里「测试 / 验证」等长词排在单字「测 / 验」前面，「测试boss」不再被切成「测 + 试boss」出「验证试boss」；动词单独成句（「再验证下，…」）时对象取紧跟的下一分句（字段行 / 链接 / 状态通知 / 另一句派活 / 客套 / 时间句不取），「再验证下，测试boss，禁用和删除用户，不能登录」→ 标题「验证测试boss」、说明保留原话；「测一下，退款流程是否正常」「测一下吧，购物车下单流程」也能取到后句对象；状态通知句「测试服已更新」不再被裸动词当「测试 + 对象」切开。
+- 已完成列默认折叠（`src/pages/TodoBoardPage.tsx`、`src/styles.css`、`src/styles/14-todos.css`）：已完成列只显示最近 8 条（按完成时间倒序），列头写「共 N 条 · 只看最近 8 条」；列底「展开其余 N 条」/「收起，只看最近 8 条」；搜索 / 筛选时自动全展开；待办 / 进行中 / 等待中三列不折叠。不改数据库结构（仍 13），不新增依赖 / 网络请求。
+- 测试与发版：`scripts/test-todo-board.cjs` 70 → 92 项、`scripts/test-todo-reminder.cjs` 53 → 59 项、`scripts/test-todo-intake.cjs` 101 → 132 项、`scripts/test-todo-intake-ui.cjs` 50 项；浏览器 E2E（`dist/preview`）截止时刻 24/24、已完成折叠 24/24；新增 `scripts/release-notes/v1.24.0.md`，`package.json` / `package-lock.json` 升到 `1.24.0`；README / 本文件 / `docs/接续指南.md` 同步。
+
 **v1.23.0（待办到期系统通知 + 查看态胶囊快捷改 + 识别多条链接 + 关闭新建窗口清空输入）**：
 
 - 待办到期提醒（`electron/todo-reminder.js` 新增，零 Electron 依赖内核；`electron/main.js`、`electron/preload.js`、`shared/settings-schema.js`、`src/App.tsx`、`src/platform/api.ts`、`src/pages/SettingsPage.tsx`、`src/mockApi.ts` 接线）：设置新增 `todoNotify`（默认开）与 `todoNotifyTime`（默认 `09:30`，归一 `HH:mm`）；只汇总「今天到期 + 已逾期且未完成」的条数，明天到期不提前提醒，已完成 / 无日期 / 非法日期 / 回收站不计；每天设定时刻发一条 Windows 系统通知，正文只写条数不列标题；到点程序没开则之后启动补发当天一条，同日防重（数据目录 `todo-reminder.json` 记 `lastNotifiedDate`，内核每 30 秒对表）；关开关或无待办不弹不记日期；点通知唤起主窗口发 `todos:open`，渲染层跳到「需求待办」。不改数据库结构（仍 13），不新增依赖 / 网络请求。

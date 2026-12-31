@@ -1273,6 +1273,22 @@ export default function SettingsPage({ boot, onChanged }: Props) {
             发一条系统通知，只汇总「今天到期 + 已逾期（未完成）」的条数，不列标题；到点时程序没开、之后启动会补发当天一条（同一天只提醒一次）
           </span>
         </div>
+        {/* 下班时间（v1.24.0）：待办只选日期没选时刻的默认截止时刻；识别「下班前」也按它 */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '6px 0', flexWrap: 'wrap' }}>
+          <div style={{ width: 120 }} className="muted">
+            下班时间
+          </div>
+          <Input
+            type="time"
+            aria-label="待办下班时间（默认截止时刻）"
+            value={typeof settings.todoDayEnd === 'string' && /^\d{2}:\d{2}$/.test(settings.todoDayEnd) ? settings.todoDayEnd : '18:00'}
+            onChange={(e) => saveSettings({ todoDayEnd: e.target.value })}
+            style={{ width: 112 }}
+          />
+          <span className="muted" style={{ fontSize: 12 }}>
+            待办只设日期、没交代具体时刻时，默认按这个时刻截止（默认 18:00）；识别到「下班前 / 下班之前」也按它算
+          </span>
+        </div>
 
         {info && !info.encryptionAvailable ? (
           <Alert

@@ -73,6 +73,8 @@ function resolveTipSeconds(raw) {
 
 /** 待办每日提醒时刻默认值（本地时间 'HH:mm'，v1.23.0） */
 const NOTIFY_TIME_DEFAULT = '09:30';
+/** 待办默认截止时刻 / 下班时间（本地时间 'HH:mm'，v1.24.0）：没交代时刻的截止日期按它补齐，「下班前」也按它 */
+const DAY_END_TIME_DEFAULT = '18:00';
 
 /**
  * 归一提醒时刻：'H:mm' / 'HH:mm'，0<=时<=23、0<=分<=59 → 'HH:mm'；其余（含空串 / 脏值）回落 fallback。
@@ -159,6 +161,8 @@ const SETTINGS = {
   todoNotify: { type: 'boolean', default: true, normalize: (v) => v !== false && v !== 'false' },
   // 每天几点提醒（本地时间 'HH:mm'）；脏值回落 09:30
   todoNotifyTime: { type: 'string', default: NOTIFY_TIME_DEFAULT, normalize: (v) => resolveNotifyTime(v) },
+  // 下班时间（本地时间 'HH:mm'）：待办只设了日期没设时刻时的默认截止时刻；识别到「下班前」也按它；脏值回落 18:00
+  todoDayEnd: { type: 'string', default: DAY_END_TIME_DEFAULT, normalize: (v) => resolveNotifyTime(v, DAY_END_TIME_DEFAULT) },
 
   /* ============================================================
    * 三、两个**故意**不在白名单里的内部键
@@ -267,5 +271,6 @@ module.exports = {
   TIP_SECONDS_MAX,
   TIP_SECONDS_DEFAULT,
   resolveNotifyTime,
-  NOTIFY_TIME_DEFAULT
+  NOTIFY_TIME_DEFAULT,
+  DAY_END_TIME_DEFAULT
 };

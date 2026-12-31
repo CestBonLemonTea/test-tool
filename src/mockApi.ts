@@ -1151,6 +1151,8 @@ const mockRunDirs: string[] = [];
         // 待办到期提醒（v1.23.0）：同理，漏了的表现是「预览里关了开关 / 改了时刻，界面纹丝不动」
         todoNotify: settings.todoNotify,
         todoNotifyTime: settings.todoNotifyTime,
+        // 下班时间（v1.24.0）：默认截止时刻 / 「下班前」的口径，漏了识别出来的时刻和设置页对不上
+        todoDayEnd: settings.todoDayEnd,
         bgImage: settings.bgImage,
         bgOpacity: settings.bgOpacity,
         bgTextMode: settings.bgTextMode,

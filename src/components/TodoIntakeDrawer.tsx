@@ -19,7 +19,7 @@ import { Button, Drawer, Empty, Input, Select, Tooltip } from 'antd';
 import { DeleteOutlined, ScissorOutlined, ThunderboltOutlined } from '@ant-design/icons';
 import api from '../api';
 import { toast } from '../msg';
-import { parseChatText, type IntakeBasis, type IntakeDraft, type IntakeTodoData } from '../utils/todoIntake';
+import { DEFAULT_DAY_END, parseChatText, resolveDayEnd, type IntakeBasis, type IntakeDraft, type IntakeTodoData } from '../utils/todoIntake';
 import { classifySaveResult } from '../utils/saveOutcome';
 
 type Draft = {
@@ -65,9 +65,19 @@ export type TodoIntakeDrawerProps = {
   onSaved: () => void | Promise<void>;
   /** 看板递增此值 → 清空本抽屉已粘贴的文本 / 草稿 / 提示（手动新建表单保存或关闭时触发） */
   resetSignal?: number;
+  /** 设置里的「下班时间」HH:mm：识别到日期但没提时刻时按它补，也是「下班前」的含义（缺省 18:00） */
+  dayEnd?: string;
 };
 
-export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSaved, resetSignal = 0 }: TodoIntakeDrawerProps) {
+/** 存的截止时间（YYYY-MM-DD HH:mm）→ <input type="datetime-local"> 的 value（YYYY-MM-DDTHH:mm） */
+function toLocalInput(v: string, dayEnd: string): string {
+  const m = /^(\d{4}-\d{2}-\d{2})(?: (\d{2}:\d{2}))?$/.exec(String(v || '').trim());
+  if (!m) return '';
+  return m[1] + 'T' + (m[2] || dayEnd);
+}
+
+export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSaved, resetSignal = 0, dayEnd = DEFAULT_DAY_END }: TodoIntakeDrawerProps) {
+  const endClock = resolveDayEnd(dayEnd);
   const [text, setText] = useState('');
   const [drafts, setDrafts] = useState<Draft[]>([]);
   const [notice, setNotice] = useState('');
@@ -98,7 +108,7 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
       toast('先粘贴聊天记录，再点识别', 'warning');
       return;
     }
-    const list = parseChatText(text);
+    const list = parseChatText(text, undefined, { dayEnd: endClock });
     setDrafts(list.map(fromParsed));
     setNotice(
       list.length
@@ -140,8 +150,8 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
       let added: Draft[] = [];
       if (marks.length) {
         const cut = marks[Math.floor((marks.length - 1) / 2)];
-        const pa = parseChatText(raw.slice(0, cut));
-        const pb = parseChatText(raw.slice(cut));
+        const pa = parseChatText(raw.slice(0, cut), undefined, { dayEnd: endClock });
+        const pb = parseChatText(raw.slice(cut), undefined, { dayEnd: endClock });
         if (pa.length && pb.length) added = [...pa, ...pb].map(fromParsed);
       }
       if (!added.length) {
@@ -328,12 +338,12 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
                     />
                   </div>
                   <div className="todo-intake-field">
-                    <span>截止日期</span>
+                    <span>截止时间</span>
                     <Input
-                      type="date"
-                      value={d.data.dueAt}
-                      aria-label="草稿截止日期"
-                      onChange={(e) => patch(d.id, { dueAt: e.target.value })}
+                      type="datetime-local"
+                      value={toLocalInput(d.data.dueAt, endClock)}
+                      aria-label="草稿截止时间"
+                      onChange={(e) => patch(d.id, { dueAt: String(e.target.value || '').replace('T', ' ') })}
                     />
                   </div>
                   <div className="todo-intake-field">
@@ -383,7 +393,7 @@ export default function TodoIntakeDrawer({ open, onClose, onManualCreate, onSave
                     <li>标题：{d.basis.title}</li>
                     <li>类型：{d.basis.kind}</li>
                     <li>优先级：{d.basis.priority}</li>
-                    <li>截止日期：{d.basis.dueAt}</li>
+                    <li>截止时间：{d.basis.dueAt}</li>
                     {d.basis.link ? <li>参考链接：{d.basis.link}</li> : null}
                     <li>说明：{d.basis.note}</li>
                   </ul>

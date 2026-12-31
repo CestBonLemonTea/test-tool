@@ -17,6 +17,11 @@
  *       今天 / 明天 / 后天 / 大后天；具体星期几（本周X / 下周X / 周X）；
  *       「有空 / 尽快 / 不急」不设日期；紧跟「发版 / 上线…了」的过去事件词（如「今天发版了」）不算截止；
  *       同句多个时间：优先带截止语义（前 / 截止 / 验完 / 要 / 上线…）的，其次取更早的那天（宁早勿晚）；
+ *   · 截止时刻（v1.24.0）：截止日期 + 时刻一起写进 dueAt（'YYYY-MM-DD HH:mm'）。
+ *       紧跟日期（同一分句内）的「14点 / 14:30 / 下午3点半 / 下午三点」等直接采用；
+ *       「下班前 / 下班之前」按设置里的「下班时间」（dayEnd，默认 18:00）；「中午前」= 12:00；
+ *       日期后面没交代时刻 → 按「下班时间」补齐（默认 18:00），依据里写明是默认值；
+ *       认不出日期就不设截止（只有时刻没有日期不算截止）。
  *   · 标题：按提测句式提炼（需求：… / 多试几个…正不正常 / 新增了… / 已发环境·已发布 / 测一下…），
  *       认不出就取第一句原话（可改）；测试服 / 测试环境 / 生产环境等进标题括注；
  *   · 说明：原话原样保留；项目 / 对接人只认显式标签（【项目】 / 项目： / 对接人：），不猜；
@@ -172,6 +177,121 @@ function addDays(d: Date, n: number): Date {
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
 }
 
+/* ------------------------------ 截止时刻（v1.24.0） ------------------------------ */
+
+/** 默认截止时刻 / 下班时间（与 shared/settings-schema.DAY_END_TIME_DEFAULT 一致，测试脚本有对齐断言） */
+export const DEFAULT_DAY_END = '18:00';
+
+/** 归一 'H:mm' / 'HH:mm' → 'HH:mm'；脏值回落 DEFAULT_DAY_END（与 resolveNotifyTime 同口径） */
+export function resolveDayEnd(raw?: string): string {
+  const m = /^\s*(\d{1,2}):(\d{2})\s*$/.exec(String(raw == null ? '' : raw));
+  if (!m) return DEFAULT_DAY_END;
+  const h = +m[1];
+  const mi = +m[2];
+  if (h > 23 || mi > 59) return DEFAULT_DAY_END;
+  return pad2(h) + ':' + m[2];
+}
+
+/** 识别器可选项：dayEnd = 设置里的「下班时间」（默认截止时刻 / 「下班前」的口径） */
+export type IntakeOptions = { dayEnd?: string };
+
+const CN_HOUR: Record<string, number> = {
+  零: 0, 一: 1, 二: 2, 两: 2, 三: 3, 四: 4, 五: 5, 六: 6, 七: 7, 八: 8, 九: 9, 十: 10, 十一: 11, 十二: 12
+};
+
+/** 识别到的时刻候选；hm === 'DAY_END' 表示「下班前」这种要按设置补齐的时段词 */
+type ClockCand = { start: number; hm: string; word: string; score: number };
+
+/** 12 小时制 + 时段词 → 24 小时制；矛盾（如「上午14点」）返回 null */
+function to24h(h: number, period: string): number | null {
+  if (h < 0 || h > 23) return null;
+  if (!period) return h;
+  if (period === '下午' || period === '傍晚') {
+    if (h > 12) return h;
+    return h === 12 ? 12 : h + 12;
+  }
+  if (period === '晚上' || period === '夜里' || period === '夜间') {
+    if (h > 12) return h;
+    return h === 12 ? 0 : h + 12;
+  }
+  if (period === '中午') {
+    if (h >= 1 && h <= 5) return h + 12;
+    return h;
+  }
+  // 上午 / 早上 / 早晨 / 凌晨
+  if (h > 12) return null;
+  return h === 12 ? 0 : h;
+}
+
+/**
+ * 从一句话里找出所有时刻候选（不关心日期）：
+ *   ① 数字钟点：14点 / 14点半 / 14点30分 / 下午3点 / 上午10时30分
+ *   ② 中文钟点：下午三点前 / 三点半（必须带时段词或「半 / 分」，避免把「快一点」当成 01:00）
+ *   ③ 冒号时刻：14:30 / 下午3:30（排除地址端口 / 版本号这类前后紧贴数字、小数点或字母的写法）
+ *   ④ 时段词：下班前 / 下班之前 / 下班以前（DAY_END，按设置）；中午前 / 中午之前（12:00）
+ */
+function clocksFromText(src: string): ClockCand[] {
+  const out: ClockCand[] = [];
+  const PERIOD = '(上午|早上|早晨|凌晨|中午|下午|傍晚|晚上|夜里|夜间)?';
+  let m: RegExpExecArray | null;
+
+  const reDian = new RegExp(PERIOD + '\\s*(\\d{1,2})\\s*[点時时](?:\\s*(半|一刻|三刻)|\\s*(\\d{1,2})\\s*分?)?', 'g');
+  while ((m = reDian.exec(src))) {
+    const h = to24h(Number(m[2]), m[1] || '');
+    if (h == null) continue;
+    let mi = 0;
+    if (m[3] === '半') mi = 30;
+    else if (m[3] === '一刻') mi = 15;
+    else if (m[3] === '三刻') mi = 45;
+    else if (m[4] != null) mi = Number(m[4]);
+    if (mi > 59) continue;
+    out.push({ start: m.index, hm: pad2(h) + ':' + pad2(mi), word: m[0].trim(), score: 2 });
+  }
+
+  const reCn = new RegExp(PERIOD + '\\s*([一二两三四五六七八九十]{1,3})\\s*[点時时](?:\\s*(半)|\\s*([一二三四五]?十?[一二三四五六七八九]?)\\s*分)?', 'g');
+  while ((m = reCn.exec(src))) {
+    const period = m[1] || '';
+    // 中文数字钟点必须有「时段词 / 半 / X分」兜底语义，否则「快一点 / 早一点」会被误当 01:00
+    if (!period && !m[3] && !m[4]) continue;
+    const h12 = CN_HOUR[m[2]];
+    if (h12 == null) continue;
+    const h = to24h(h12, period);
+    if (h == null) continue;
+    let mi = 0;
+    if (m[3] === '半') mi = 30;
+    else if (m[4]) {
+      const mm = /^([一二三四五]?)(十?)([一二三四五六七八九]?)$/.exec(m[4]);
+      if (!mm) continue;
+      const tens = mm[2] ? (mm[1] ? CN_HOUR[mm[1]] * 10 : 10) : 0;
+      const ones = mm[3] ? CN_HOUR[mm[3]] : 0;
+      mi = tens + ones;
+    }
+    if (mi > 59) continue;
+    out.push({ start: m.index, hm: pad2(h) + ':' + pad2(mi), word: m[0].trim(), score: 2 });
+  }
+
+  const reColon = new RegExp(PERIOD + '\\s*(\\d{1,2})\\s*[:：]\\s*(\\d{2})(?!\\d)', 'g');
+  while ((m = reColon.exec(src))) {
+    const hourPos = m.index + m[0].search(/\d/);
+    const prev = hourPos > 0 ? src[hourPos - 1] : '';
+    if (prev && /[0-9A-Za-z.]/.test(prev)) continue;
+    const h = to24h(Number(m[2]), m[1] || '');
+    if (h == null) continue;
+    const mi = Number(m[3]);
+    if (mi > 59) continue;
+    out.push({ start: m.index, hm: pad2(h) + ':' + pad2(mi), word: m[0].trim(), score: 2 });
+  }
+
+  const reWord = /(下班)(?:之前|以前|前)|(中午)(?:之前|以前|前)/g;
+  while ((m = reWord.exec(src))) {
+    if (m[1]) out.push({ start: m.index, hm: 'DAY_END', word: m[0], score: 1 });
+    else out.push({ start: m.index, hm: '12:00', word: m[0], score: 1 });
+  }
+
+  out.sort((a, b) => a.start - b.start);
+  return out;
+}
+
 /** 周一算一周的开始，返回本周一的本地 0 点 */
 function mondayOf(d: Date): Date {
   const dow = (d.getDay() + 6) % 7;
@@ -188,7 +308,7 @@ const DEADLINE_CUE = /(?:前|之前|以前|之内|内|截止|验完|测完|验�
  * 从一句话里提炼截止日期（YYYY-MM-DD）+ 依据文本；认不出返回 null（不编日期）。
  * today 仅取「年月日」三个本地分量，时分秒 / 时区不参与。
  */
-export function dateFromText(text: string, today: Date): { date: string; basis: string } | null {
+export function dateFromText(text: string, today: Date, opts?: IntakeOptions): { date: string; dueAt: string; basis: string } | null {
   const src = String(text || '');
   if (!src.trim()) return null;
   const base = startDay(today);
@@ -405,7 +525,9 @@ export function dateFromText(text: string, today: Date): { date: string; basis: 
     if (isPastEvent(m.index, end)) continue;
     const tail = tailOf(end);
     const bare = /^[，,。！!~～、\s]*(?:吧|哈|哦|啊|呀|嘛)?[，,。！!~～、\s]*(?:[，,。；;！!？?]|$)/.test(tail) || !tail.trim();
-    const cue = hasCue(m[0], end);
+    // 相对日（今天 / 明天…）后面常跟「上午10点30分前」这种带时刻的截止表达：语义线索看完整分句，
+    // 不能只看后 6 个字（v1.24.0 之前「明天10点30分前回归完」会认不出日期）
+    const cue = hasCue(m[0], end) || DEADLINE_CUE.test(m[0] + src.slice(end).split(/[，,。；;！!？?\n]/)[0]);
     if (!bare && !cue) continue;
     const dt = addDays(base, REL_OFF[m[0]]);
     cands.push({
@@ -428,7 +550,20 @@ export function dateFromText(text: string, today: Date): { date: string; basis: 
   }
   if (!kept.length) return null;
   kept.sort((a, b) => b.score - a.score || (a.date < b.date ? -1 : a.date > b.date ? 1 : 0) || a.start - b.start);
-  return { date: kept[0].date, basis: kept[0].basis };
+  const pick = kept[0];
+  // 时刻只认「紧跟被选中日期、同一分句内」的表达（逗号 / 句号一隔就按默认时刻，宁可保守也不张冠李戴）
+  const dayEnd = resolveDayEnd(opts && opts.dayEnd);
+  const clocks = clocksFromText(src)
+    .filter((c) => c.start >= pick.end && !/[，,。；;！!？?\n]/.test(src.slice(pick.end, c.start)))
+    .sort((a, b) => b.score - a.score || a.start - b.start);
+  let hm = dayEnd;
+  let timeBasis = '原话没提时刻，按默认下班时间 ' + dayEnd;
+  if (clocks.length) {
+    const c = clocks[0];
+    hm = c.hm === 'DAY_END' ? dayEnd : c.hm;
+    timeBasis = '原话「' + c.word + '」→ ' + hm + (c.hm === 'DAY_END' ? '（按设置的下班时间）' : '');
+  }
+  return { date: pick.date, dueAt: pick.date + ' ' + hm, basis: pick.basis + ' · ' + timeBasis };
 }
 
 /* ------------------------------ 标题 / 字段提炼 ------------------------------ */
@@ -570,8 +705,27 @@ function extractTitle(raw: string): { title: string; basis: string } {
 
   /* D. 显式验证句式：测一下 X / 验证 X 是否正常 / 回归一下 X（要先于「已发环境」判，不然「测试服已更新，测一下 X」会被环境句抢走对象） */
   const EXPLICIT = /(?:测一下|测一测|测下|测一遍|测试一下|测试一遍|测试下|验证一下|验证一遍|验证下|验一下|验下|回归测试|回归一下|回归一遍|回归下|跑一下)/;
-  const BARE_HEAD = /^(?:测|测试|验|验证|回归|试一试|试一下|试下)(.+)$/;
+  // 长词必须排在单字前面：「测」在前会把「测试boss」切成 测 + 试boss（v1.24.0 修的「验证试boss」）
+  const BARE_HEAD = /^(?:测试|验证|回归|试一试|试一下|试下|测|验)(.+)$/;
   const MODAL_ONLY = /^(?:可以|可|能|能否|方便|现在|马上|赶紧|尽快|随时|帮忙|帮|来|去|需要|要|得|必须|请|也|都|还|再|先|就|有空|抽空|有时间|它|这个|那个|这|那|吗|吧|呢|啊|呀|哦|了)+$/;
+  /* E 用的「已发环境 / 已发布」线索，提前声明：D 里判断下一分句是不是状态通知时也要用 */
+  const PUB_CUE = /(?:(?:已经|已|刚刚?|刚)\s*(?:发布|发版|发到|发至|发了|发|上线|更新|部署|提测|推送)|(?:发布|发版|发到|发至|上线|部署|提测|更新到|更新了|推送)了|(?:发|发布|上线|更新)到(?:测试|生产|预发|线上|正式)?(?:服|环境))/;
+  /**
+   * 动词单独成句、对象落在下一分句时（「再验证下，测试boss，禁用和删除用户，不能登录」的「测试boss」），
+   * 取紧跟的分句当对象；字段行 / 链接 / 状态通知 / 另一句派活 / 纯客套 / 时间句都不取，免得张冠李戴。
+   */
+  const objectFromNextClause = (nextRaw: string): string => {
+    const nc = stripSoft(nextRaw || '');
+    if (!nc) return '';
+    if (/^(?:项目|需求方|对接方|对接人|参考文档|参考链接|链接|所属项目|截止日期|备注|说明)\s*[:：]/.test(nc)) return '';
+    if (/https?:\/\//i.test(nc)) return '';
+    if (PUB_CUE.test(nc)) return '';
+    if (EXPLICIT.test(nc)) return '';
+    if (/^(?:谢谢|感谢|辛苦|麻烦|好的|收到|明白|ok|嗯|行|可以|有空|抽空|不急|尽快|马上)/i.test(nc)) return '';
+    if (/(?:今天|明天|后天|今早|今晚|明早|下周|本周|这周|上周|月底|下个月|\d+\s*月\s*\d+\s*[日号]|\d+\s*号)/.test(nc)) return '';
+    const o = cleanStatusSuffix(nc);
+    return o && o.length <= 24 ? o : '';
+  };
   const stripModal = (s: string): string => {
     let out = stripSoft(s.trim()).replace(/[，,、\s]+$/, '');
     for (let i = 0; i < 4; i++) {
@@ -583,35 +737,55 @@ function extractTitle(raw: string): { title: string; basis: string } {
     }
     return out.trim();
   };
-  for (const c0 of clauses) {
+  for (let idx = 0; idx < clauses.length; idx++) {
+    const c0 = clauses[idx];
     const c = stripSoft(c0);
     let obj = '';
+    let verbStart = -1;
+    let verbEnd = -1;
     const em = EXPLICIT.exec(c);
     if (em) {
       // 「测一下 X」：对象在动词后面
-      obj = cleanStatusSuffix(c.slice(em.index + em[0].length));
+      verbStart = em.index;
+      verbEnd = em.index + em[0].length;
+      obj = cleanStatusSuffix(c.slice(verbEnd));
       if (!obj) {
         // 「X 要测一下 / X 需要验证一下」：对象在动词前面，去掉句尾情态词，纯情态词不算对象
-        const prefix = stripModal(c.slice(0, em.index));
+        const prefix = stripModal(c.slice(0, verbStart));
         if (prefix && !MODAL_ONLY.test(prefix)) obj = cleanObject(prefix);
       }
     } else {
-      const bm = BARE_HEAD.exec(c);
-      if (bm) obj = cleanStatusSuffix(bm[1]);
+      // 「测试服已更新 / 测试环境已发版」是状态通知，不是「测试 + 对象」，裸动词不碰它（v1.24.0）
+      if (!PUB_CUE.test(c)) {
+        const bm = BARE_HEAD.exec(c);
+        if (bm) {
+          verbStart = 0;
+          verbEnd = bm[0].length - bm[1].length;
+          obj = cleanStatusSuffix(bm[1]);
+        }
+      }
+    }
+    if (!obj && verbEnd >= 0) {
+      // 这句只有动词（前面只剩情态词、后面只剩标点 / 语气词）→ 对象在下一分句
+      const pureVerb = !stripModal(c.slice(0, verbStart)) && /^[\s，,。；;：:、吧啊哈哦啦嘛呗]*$/.test(c.slice(verbEnd));
+      if (pureVerb && clauses[idx + 1]) obj = objectFromNextClause(clauses[idx + 1]);
     }
     if (!obj) continue;
     return finish(obj, '按「测一下…」句式提炼');
   }
 
   /* E. 已发环境 / 已发布：发到测试环境了 / 已经发生产环境了 / 小程序发布了 */
-  const PUB_CUE = /(?:(?:已经|已|刚刚?|刚)\s*(?:发布|发版|发到|发至|发了|发|上线|更新|部署|提测|推送)|(?:发布|发版|发到|发至|上线|部署|提测|更新到|更新了|推送)了|(?:发|发布|上线|更新)到(?:测试|生产|预发|线上|正式)?(?:服|环境))/;
   const ci = clauses.findIndex((c) => PUB_CUE.test(c));
   if (ci >= 0) {
     const clause = clauses[ci];
     const pm = PUB_CUE.exec(clause);
     const before = pm ? cleanObject(clause.slice(0, pm.index)) : '';
     let object = before;
-    if (!object && ci > 0) object = cleanObject(clauses[0]);
+    if (!object && ci > 0) {
+      const head = cleanObject(clauses[0]);
+      // 第一句只是光杆动词（「测一下，测试服已更新」）不算对象
+      if (head && !/^(?:测|测试|验|验证|回归)(?:一下|一测|一遍|下)?$/.test(head)) object = head;
+    }
     if (object) return finish(object, '按「已发环境 / 已发布」句式提炼');
   }
 
@@ -645,12 +819,12 @@ export function linksFromText(raw: string): string[] {
   return out;
 }
 
-function toDraft(raw: string, index: number, today: Date): IntakeDraft {
+function toDraft(raw: string, index: number, today: Date, opts?: IntakeOptions): IntakeDraft {
   const body = raw.replace(/^【[^】]{1,20}】\s*/, '');
   const t = extractTitle(body);
   const p = priorityOf(raw);
   const kind = /需求(?!方)/.test(raw) ? '需求' : '测试任务';
-  const due = dateFromText(body, today);
+  const due = dateFromText(body, today, opts);
   const links = linksFromText(raw);
 
   let project = '';
@@ -668,7 +842,7 @@ function toDraft(raw: string, index: number, today: Date): IntakeDraft {
     kind,
     status: '待办',
     priority: p.priority,
-    dueAt: due ? due.date : '',
+    dueAt: due ? due.dueAt : '',
     project,
     requester,
     link: links.join('\n'),
@@ -689,8 +863,9 @@ function toDraft(raw: string, index: number, today: Date): IntakeDraft {
 /**
  * 主入口：粘贴文本 → 草稿列表（一条消息一张草稿）。
  * today 缺省 = 识别当天；单测传固定日期以覆盖跨年 / 跨月 / 周日边界。
+ * opts.dayEnd = 设置里的「下班时间」（默认 18:00），只影响「没提时刻」与「下班前」的补齐。
  */
-export function parseChatText(text: string, today?: Date): IntakeDraft[] {
+export function parseChatText(text: string, today?: Date, opts?: IntakeOptions): IntakeDraft[] {
   const anchor = today instanceof Date && !isNaN(today.getTime()) ? today : new Date();
-  return splitMessages(text).map((m, i) => toDraft(m, i, anchor));
+  return splitMessages(text).map((m, i) => toDraft(m, i, anchor, opts));
 }

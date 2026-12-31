@@ -180,7 +180,34 @@ check('合法闰年 2028-02-29 可识别', dueOf('2028年2月29日前', ANCHOR) 
 check('依据：写明年月日来源与结果', /27年1月10日/.test((dateFromText('27年1月10日前要验完购物车模块', ANCHOR) || {}).basis) && /2027-01-10/.test(dateFromText('27年1月10日前要验完购物车模块', ANCHOR).basis));
 check('依据：无年份已过写「今年已过，取明年」', /取明年/.test((dateFromText('1月10日前', ANCHOR) || {}).basis), (dateFromText('1月10日前', ANCHOR) || {}).basis);
 check('依据：「下周要上」写明取该周最后一天（周日）', /周日/.test((dateFromText('下周要上', ANCHOR) || {}).basis), (dateFromText('下周要上', ANCHOR) || {}).basis);
-check('parseChatText 不传 today 时用当天（结果形如 YYYY-MM-DD 或空）', (() => { const d = parseChatText('明天前测完'); return /^\d{4}-\d{2}-\d{2}$/.test(d[0].data.dueAt) || d[0].data.dueAt === ''; })());
+check('parseChatText 不传 today 时用当天（结果形如 YYYY-MM-DD HH:mm 或空）', (() => { const d = parseChatText('明天前测完'); return /^\d{4}-\d{2}-\d{2}( \d{2}:\d{2})?$/.test(d[0].data.dueAt) || d[0].data.dueAt === ''; })());
+
+console.log('\n===== 3b. 截止时刻（v1.24.0：日期 + 时刻，没提时刻按「下班时间」，缺省 18:00） =====');
+const TIME_CASES = [
+  // [原话, 期望的 data.dueAt, 选项]
+  ['明天 14 点前给测测结果', '2026-12-31 14:00'],
+  ['明天上午10点30分前回归完', '2026-12-31 10:30'],
+  ['明天下午3点半之前要验完', '2026-12-31 15:30'],
+  ['明天晚上8点前', '2026-12-31 20:00'],
+  ['明天中午12点前', '2026-12-31 12:00'],
+  ['明天 10:30 前回归完', '2026-12-31 10:30'],
+  ['27年1月10日前要验完购物车模块', '2027-01-10 18:00'],
+  ['明天下班前要验完', '2026-12-31 18:00'],
+  ['明天前测完', '2026-12-31 18:00'],
+  ['明天下班前要验完', '2026-12-31 17:30', { dayEnd: '17:30' }],
+  ['明天前测完', '2026-12-31 17:30', { dayEnd: '17:30' }],
+  ['明天 14 点前给测测结果', '2026-12-31 14:00', { dayEnd: '17:30' }],
+  ['明早前给我', '2026-12-31 18:00', { dayEnd: '乱写' }]
+];
+for (const [text, want, opt] of TIME_CASES) {
+  const d = parseChatText(text, ANCHOR, opt)[0];
+  check('「' + text + '」' + (opt ? '@dayEnd=' + opt.dayEnd : '') + ' → ' + want, !!d && d.data.dueAt === want, d && d.data.dueAt);
+}
+check('时刻识别：非法时刻不猜（越界/脏时刻当「没提时刻」→ 走默认下班时间 17:30，绝不产出 25:00 / 10:75）', ['明天 25 点前测完', '明天 10 点 70 分前测完', '明天 10:75 前测完', '明天 24 点前测完'].every((t) => {
+  const d = parseChatText(t, ANCHOR, { dayEnd: '17:30' })[0];
+  return !!d && d.data.dueAt === '2026-12-31 17:30' && /没提时刻/.test(d.basis.dueAt);
+}));
+check('时刻依据：basis.dueAt 写明时刻来源或「没提时刻，默认 18:00」', /18:00/.test((parseChatText('明天前测完', ANCHOR)[0] || {}).basis.dueAt || '') && /14:00/.test((parseChatText('明天 14 点前测测', ANCHOR)[0] || {}).basis.dueAt || ''));
 
 /* ========================================================================== *
  * 4. 需求句 + 显式项目 / 对接人 / 链接
@@ -192,14 +219,14 @@ const req = parseChatText(
 );
 check('多行字段并入同一条 → 只出 1 张草稿', req.length === 1, req.length);
 const rq = req[0] || { data: {}, basis: {} };
-check('需求：类型「需求」/ 优先级默认「中」/ 截止 2027-01-10（取自首句里的「27年1月10日前给到」）', rq.data.kind === '需求' && rq.data.priority === '中' && rq.data.dueAt === '2027-01-10', { kind: rq.data.kind, priority: rq.data.priority, dueAt: rq.data.dueAt });
+check('需求：类型「需求」/ 优先级默认「中」/ 截止 2027-01-10 18:00（取自首句里的「27年1月10日前给到」，没提时刻按默认下班时间）', rq.data.kind === '需求' && rq.data.priority === '中' && rq.data.dueAt === '2027-01-10 18:00', { kind: rq.data.kind, priority: rq.data.priority, dueAt: rq.data.dueAt });
 check('需求：标题按「需求：…」提炼（验证 + 对象，去掉口语「要加」）', rq.data.title === '验证对账报表新增导出', rq.data.title);
 check('显式字段：【订单中心】→ 所属项目；需求方：→ 对接人；参考文档链接 → 参考链接', rq.data.project === '订单中心' && rq.data.requester === '产品-李敏' && rq.data.link === 'https://docs.example.local/order-report', { project: rq.data.project, requester: rq.data.requester, link: rq.data.link });
 check('需求：说明保留整段原话（含换行与字段行）', rq.data.note === '【订单中心】需求：对账报表要加导出，支持按商户+日期范围导出 Excel，27年1月10日前给到\n需求方：产品-李敏\n参考文档：https://docs.example.local/order-report', rq.data.note);
 check('需求：依据含类型 / 标题 / 截止 / 链接四条说明', /需求/.test(rq.basis.kind) && /需求：/.test(rq.basis.title) && /27年1月10日/.test(rq.basis.dueAt) && /链接/.test(rq.basis.link || ''), rq.basis);
 
 const req2 = parseChatText('产品提了个新需求：购物车券叠加，27年1月10日前要验完', ANCHOR)[0];
-check('需求句 2：标题「验证购物车券叠加」/ 需求 / 中 / 2027-01-10', req2.data.title === '验证购物车券叠加' && req2.data.kind === '需求' && req2.data.priority === '中' && req2.data.dueAt === '2027-01-10', req2.data);
+check('需求句 2：标题「验证购物车券叠加」/ 需求 / 中 / 2027-01-10 18:00', req2.data.title === '验证购物车券叠加' && req2.data.kind === '需求' && req2.data.priority === '中' && req2.data.dueAt === '2027-01-10 18:00', req2.data);
 const req3 = parseChatText('订单查询要验证一下，需求方：产品-李敏', ANCHOR)[0];
 check('出现「需求方：」不算需求类型（(?!方) 守卫）→ 测试任务', req3.data.kind === '测试任务' && req3.data.requester === '产品-李敏', { kind: req3.data.kind, requester: req3.data.requester });
 const proj = parseChatText('支付回调要测一下，项目：订单中心，链接 https://example.local/pay。', ANCHOR)[0];
@@ -223,7 +250,7 @@ check('纯附和 / 客套 / 表情不成草稿（好的收到 / 谢谢啦 / ok /
   if (noise.length !== 0) throw new Error('noise leaked: ' + JSON.stringify(noise.map((d) => d.data.title)));
   const msgs = parseChatText('好的收到\n退款流程有空帮忙测一下\n谢谢，辛苦了\n购物车券叠加已发测试环境，明天前要验完\n明白', ANCHOR);
   if (msgs.length !== 2) throw new Error('expected 2 real drafts, got ' + msgs.length + ': ' + JSON.stringify(msgs.map((d) => d.data.title)));
-  if (msgs[0].data.priority !== '低' || msgs[1].data.dueAt !== '2026-12-31') throw new Error(JSON.stringify(msgs.map((d) => d.data)));
+  if (msgs[0].data.priority !== '低' || msgs[1].data.dueAt !== '2026-12-31 18:00') throw new Error(JSON.stringify(msgs.map((d) => d.data)));
   return true;
 })());
 
@@ -273,6 +300,36 @@ checkFn('链接行排在正文前面（先链接后说明）也并入紧跟的�
   const one = parseChatText('会员充值 https://a.example/vip\n退款流程要验证一下', ANCHOR);
   if (one.length !== 1 || one[0].data.link !== 'https://a.example/vip') throw new Error(JSON.stringify(one.map((d) => d.data)));
 });
+
+console.log('\n===== 6. 标题切词回归（v1.24.0） =====');
+const titleOf = (t) => { const d = parseChatText(t, ANCHOR)[0]; return d ? d.data.title : ''; };
+check('高发 bug：「再验证下，测试boss，禁用和删除用户，不能登录」→ 标题「验证测试boss」，不再切成「验证试boss」', titleOf('再验证下，测试boss，禁用和删除用户，不能登录') === '验证测试boss', titleOf('再验证下，测试boss，禁用和删除用户，不能登录'));
+{
+  const raw = '再验证下，测试boss，禁用和删除用户，不能登录';
+  const d = parseChatText(raw, ANCHOR)[0];
+  check('说明留原话，一个标点不改', d && d.data.note === raw, d && d.data.note);
+  check('依据仍写明按「测一下…」句式提炼', !!d && /按「测一下…」句式提炼/.test(d.basis.title || ''), d && d.basis.title);
+  check('其余字段不受影响（类型测试任务、截止为空）', !!d && d.data.kind === '测试任务' && d.data.dueAt === '', d && JSON.stringify({ k: d.data.kind, dueAt: d.data.dueAt }));
+}
+check('「测试退款流程是否正常」→ 长词「测试」先吃，不被单字「测」切出「试退款」', titleOf('测试退款流程是否正常') === '验证退款流程', titleOf('测试退款流程是否正常'));
+check('「测试登录功能」→「验证登录功能」', titleOf('测试登录功能') === '验证登录功能', titleOf('测试登录功能'));
+check('「验证支付回调」→「验证支付回调」（不会叠成「验证验证…」）', titleOf('验证支付回调') === '验证支付回调', titleOf('验证支付回调'));
+check('光杆动词成句：「测一下，退款流程是否正常」→ 对象取下一分句「退款流程」', titleOf('测一下，退款流程是否正常') === '验证退款流程', titleOf('测一下，退款流程是否正常'));
+check('带语气词：「测一下吧，购物车下单流程」→「验证购物车下单流程」', titleOf('测一下吧，购物车下单流程') === '验证购物车下单流程', titleOf('测一下吧，购物车下单流程'));
+check('「再验证下，购物车下单流程是否正常」→「验证购物车下单流程」', titleOf('再验证下，购物车下单流程是否正常') === '验证购物车下单流程', titleOf('再验证下，购物车下单流程是否正常'));
+check('「测试一下退款流程和退款定时器是否正常」→「验证退款流程与退款定时器」', titleOf('测试一下退款流程和退款定时器是否正常') === '验证退款流程与退款定时器', titleOf('测试一下退款流程和退款定时器是否正常'));
+{
+  const t1 = titleOf('测一下，测试服已更新，谢谢');
+  check('下一句是状态通知（已更新）不拿来当对象，退回原话兜底', t1 === '测一下', t1);
+  const t2 = titleOf('测试服已更新，有空的测一下');
+  check('裸动词不碰状态通知句「测试服已更新」', t2 === '测试服已更新', t2);
+  const t3 = titleOf('测试环境已更新，退款流程要回归一下');
+  check('状态通知 + 显式动词句：仍能认出差事对象', t3 === '验证退款流程（测试环境）', t3);
+  const t4 = titleOf('验证一下，测一下支付回调');
+  check('下一句也是派活（含显式动词）不拿来当对象，改用后句的对象', t4 === '验证支付回调', t4);
+  const t5 = titleOf('再验证下，谢谢啦');
+  check('下一句是客套不拿来当对象', !/谢谢/.test(t5), t5);
+}
 
 /* ========================================================================== *
  * 汇总

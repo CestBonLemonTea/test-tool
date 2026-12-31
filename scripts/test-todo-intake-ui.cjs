@@ -47,17 +47,17 @@ check('页面导入 TodoIntakeDrawer 组件', /import TodoIntakeDrawer from '\.\
 check('类型常量三档：需求 / 测试任务 / 其他工作', /const KINDS = \['需求', '测试任务', '其他工作'\];/.test(page));
 check('「新建待办」默认打开识别抽屉（openNew 只开 intakeOpen，不直接开空表单）', /const openNew = \(\) => \{\s*setIntakeOpen\(true\);\s*\};/.test(page), (page.match(/const openNew = \(\) => \{[\s\S]{0,120}?\};/) || [''])[0]);
 check('手动创建：关识别抽屉 → 空表单进入编辑态', /const openManual = \(\) => \{\s*setIntakeOpen\(false\);\s*setEditing\(null\);\s*setMode\('edit'\);\s*setOpen\(true\);\s*\};/.test(page));
-check('空白新建表单左下有「返回识别」，同一轮新建内文本不丢（抽屉保持挂载）', page.includes('返回识别') && /const backToIntake = \(\) => \{\s*setOpen\(false\);\s*setIntakeOpen\(true\);\s*\};/.test(page) && /<TodoIntakeDrawer open=\{intakeOpen\} onClose=\{\(\) => setIntakeOpen\(false\)\} onManualCreate=\{openManual\} onSaved=\{reloadAll\} resetSignal=\{intakeReset\} \/>/.test(page));
+check('空白新建表单左下有「返回识别」，同一轮新建内文本不丢（抽屉保持挂载；并把设置的「下班时间」传给识别）', page.includes('返回识别') && /const backToIntake = \(\) => \{\s*setOpen\(false\);\s*setIntakeOpen\(true\);\s*\};/.test(page) && /<TodoIntakeDrawer open=\{intakeOpen\} onClose=\{\(\) => setIntakeOpen\(false\)\} onManualCreate=\{openManual\} onSaved=\{reloadAll\} resetSignal=\{intakeReset\} dayEnd=\{dayEnd\} \/>/.test(page));
 check('看板定位文案更新为「手头所有要干的活」并点到三类', page.includes('手头所有要干的活都在这：需求、测试任务和测试以外的工作'));
 check('点卡片仍是只读查看（openView → mode=view），未被识别流程改掉', /const openView = \(rec: RecordItem\) => \{\s*setEditing\(rec\);\s*setMode\('view'\);\s*setOpen\(true\);\s*\};/.test(page));
 
 console.log('\n[2] 识别抽屉：本地识别与草稿');
 check('使用本地规则 parseChatText，不联网（无 fetch / XHR / axios）', /parseChatText/.test(drawer) && !/fetch\(|XMLHttpRequest|axios|EventSource/.test(drawer));
-check('识别 = parseChatText(text)，结果映射为草稿', /const list = parseChatText\(text\);/.test(drawer) && /setDrafts\(list\.map\(fromParsed\)\)/.test(drawer));
+check('识别 = parseChatText(text, undefined, { dayEnd: 下班时间 })，结果映射为草稿', /const list = parseChatText\(text, undefined, \{ dayEnd: endClock \}\);/.test(drawer) && /setDrafts\(list\.map\(fromParsed\)\)/.test(drawer));
 check('草稿默认勾选（fromParsed 里 checked: true），全不勾时保存按钮禁用', /checked: true/.test(drawer) && /disabled=\{!checkedCount\}/.test(drawer));
 check('识别结果提示「已全部勾选」，空结果有明确交代不装死', drawer.includes('已全部勾选') && drawer.includes('没从这段文字里认出可建待办的消息'));
 check('空文本点识别只提醒、不调解析', /if \(!text\.trim\(\)\) \{\s*toast\('先粘贴聊天记录，再点识别', 'warning'\);\s*return;\s*\}/.test(drawer));
-check('九字段表单齐全（标题/类型/优先级/截止日期/所属项目/对接人/参考链接/说明 + 状态恒待办）', ['标题', '类型', '优先级', '截止日期', '所属项目 / 业务线', '需求方 / 对接人', '参考链接', '说明 / 备注'].every((s) => drawer.includes(s)));
+check('九字段表单齐全（标题/类型/优先级/截止时间/所属项目/对接人/参考链接/说明 + 状态恒待办）', ['标题', '类型', '优先级', '截止时间', '所属项目 / 业务线', '需求方 / 对接人', '参考链接', '说明 / 备注'].every((s) => drawer.includes(s)));
 check('草稿参考链接是多行输入（Input.TextArea rows={2}，maxLength 2000），支持多条链接一人一行', /<span>参考链接<\/span>\s*<Input\.TextArea\s+value=\{d\.data\.link\}\s+rows=\{2\}\s+maxLength=\{2000\}/.test(drawer));
 check('可再拆一条（splitOne）且拆不出时给空标题草稿由用户补', drawer.includes('再拆一条') && /const splitOne = \(id: string\) => \{/.test(drawer) && drawer.includes('手动拆分：请补一条标题'));
 check('可删草稿（remove），且删除只是移出草稿列表、不触库', /const remove = \(id: string\) => \{\s*setDrafts\(\(ds\) => ds\.filter\(\(d\) => d\.id !== id\)\);\s*\};/.test(drawer));

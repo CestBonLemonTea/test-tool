@@ -3,8 +3,11 @@
  * 待办到期提醒内核（v1.23.0）——零 Electron 依赖，纯 Node，单测可直接 require。
  *
  * 规则（用户 2026-12-30 拍板）：
- *   · 只提醒两类未完成待办：**今天到期**、**已逾期**（截止日 < 今天）；不提前提醒「明天到期」。
- *     口径与看板 TodoBoardPage.dueInfo 一致：状态 === '已完成' 不提醒；没填截止日 / 日期非法不提醒。
+ *   · 只提醒两类未完成待办：**今天到期**、**已逾期**；不提前提醒「明天到期」。
+ *     截止时间有两种写法（v1.24.0 起支持时刻，本地时间，不存时区）：
+ *       - 'YYYY-MM-DD HH:mm'：过了这个时刻就算逾期；当天还没到算今天到期（到点前提醒一次，如 09:30 提醒今天 18:00 到期）；
+ *       - 'YYYY-MM-DD'（老数据 / 只选了日期）：按当天 23:59 截止，当天一整天都算今天到期。
+ *     口径与看板 TodoBoardPage.dueInfo 一致：状态 === '已完成' 不提醒；没填截止时间 / 格式非法不提醒。
  *   · 每天在设定时刻（默认 09:30，本地时间）只发**一条汇总**通知；到点时程序没开，之后启动补发（仍是当天一条）。
  *   · 同一天发过就不再发：数据目录 todo-reminder.json 记 lastNotifiedDate，重启不重发。
  *   · 通知正文只说条数，不列待办标题（锁屏上看到的也只是条数）。
@@ -45,6 +48,23 @@ function parseYmd(raw) {
   return { y, m: mo, d, dayNum: Math.round(dt.getTime() / 86400000) };
 }
 
+/**
+ * 解析截止时间：'YYYY-MM-DD' 或 'YYYY-MM-DD HH:mm'（本地时间）→ { y, m, d, dayNum, hasTime, hh, mm, ms }。
+ * 日期 / 时刻必须是真实存在的值，否则 null。只有日期时 hh=23 mm=59 ms=当天 23:59:00.000（本地）。
+ */
+function parseDue(raw) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?$/.exec(String(raw == null ? '' : raw).trim());
+  if (!m) return null;
+  const ymd = parseYmd(m[1] + '-' + m[2] + '-' + m[3]);
+  if (!ymd) return null;
+  const hasTime = m[4] !== undefined;
+  const hh = hasTime ? +m[4] : 23;
+  const mm = hasTime ? +m[5] : 59;
+  if (!(hh >= 0 && hh <= 23 && mm >= 0 && mm <= 59)) return null;
+  const ms = new Date(ymd.y, ymd.m - 1, ymd.d, hh, mm, 0, 0).getTime();
+  return { y: ymd.y, m: ymd.m, d: ymd.d, dayNum: ymd.dayNum, hasTime, hh, mm, ms };
+}
+
 /** 本地日期 'YYYY-MM-DD' */
 function localYmd(nowMs) {
   const dt = new Date(nowMs);
@@ -81,18 +101,22 @@ function dataOf(rec) {
 
 /**
  * 一条待办属于哪类提醒：'today' | 'overdue' | null（不提醒）。
- * 已完成 → null；截止日不是合法 'YYYY-MM-DD' → null；截止日 > 今天 → null（不提前提醒明天）。
+ * 已完成 → null；截止时间格式非法 → null；截止日在明天及以后 → null（不提前提醒明天）。
+ * 带时刻的：更早的日子 / 今天已过时刻 → overdue；今天还没到 → today。
  */
 function dueKind(rec, nowMs) {
   const d = dataOf(rec);
   if (String(d.status == null ? '' : d.status).trim() === '已完成') return null;
-  const due = parseYmd(d.dueAt);
+  const due = parseDue(d.dueAt);
   if (!due) return null;
   const now = parseYmd(localYmd(nowMs));
   if (!now) return null;
   const diff = due.dayNum - now.dayNum;
   if (diff < 0) return 'overdue';
-  if (diff === 0) return 'today';
+  if (diff === 0) {
+    if (!due.hasTime) return 'today';
+    return nowMs > due.ms ? 'overdue' : 'today';
+  }
   return null;
 }
 
@@ -268,6 +292,7 @@ module.exports = {
   STATE_FILE,
   TITLE,
   parseYmd,
+  parseDue,
   localYmd,
   localHm,
   normalizeClock,

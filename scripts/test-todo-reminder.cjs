@@ -55,10 +55,11 @@ check('normalizeClock 与 schema.resolveNotifyTime 同一口径', schema.resolve
  * 2. 设置项（唯一事实源 settings-schema）
  * ========================================================================== */
 check('schema：todoNotify 默认开、todoNotifyTime 默认 09:30', schema.DEFAULTS.todoNotify === true && schema.DEFAULTS.todoNotifyTime === '09:30', JSON.stringify([schema.DEFAULTS.todoNotify, schema.DEFAULTS.todoNotifyTime]));
-check('schema：两个键都在白名单、都下发给渲染层', ['todoNotify', 'todoNotifyTime'].every((k) => schema.ALLOWED_KEYS.includes(k) && schema.PUBLIC_KEYS.includes(k)));
+check('schema：三个键（提醒开关 / 提醒时刻 / 下班时间）都在白名单、都下发给渲染层', ['todoNotify', 'todoNotifyTime', 'todoDayEnd'].every((k) => schema.ALLOWED_KEYS.includes(k) && schema.PUBLIC_KEYS.includes(k)));
 check('schema 归一：todoNotify 只有明确 false / "false" 才算关（"0"/缺省都算开）', schema.publicSettingsOf({}).todoNotify === true && schema.publicSettingsOf({ todoNotify: false }).todoNotify === false && schema.publicSettingsOf({ todoNotify: 'false' }).todoNotify === false && schema.publicSettingsOf({ todoNotify: '0' }).todoNotify === true);
 check('schema 归一：todoNotifyTime 脏值回落 09:30、合法值保留', schema.publicSettingsOf({ todoNotifyTime: '21:15' }).todoNotifyTime === '21:15' && schema.publicSettingsOf({ todoNotifyTime: '25:00' }).todoNotifyTime === '09:30' && schema.publicSettingsOf({ todoNotifyTime: 123 }).todoNotifyTime === '09:30');
-check('schema：新键追加在公开键末尾（既有键相对顺序没被打乱）', schema.PUBLIC_KEYS.slice(-2).join(',') === 'todoNotify,todoNotifyTime' && schema.PUBLIC_KEYS.indexOf('tipShowBar') < schema.PUBLIC_KEYS.indexOf('todoNotify'));
+check('schema：新键追加在公开键末尾（todoNotify → todoNotifyTime → todoDayEnd；既有键相对顺序没被打乱）', schema.PUBLIC_KEYS.slice(-3).join(',') === 'todoNotify,todoNotifyTime,todoDayEnd' && schema.PUBLIC_KEYS.indexOf('tipShowBar') < schema.PUBLIC_KEYS.indexOf('todoNotify'));
+check('schema 归一：todoDayEnd 缺省 18:00、合法 HH:mm 保留、脏值回落 18:00', schema.publicSettingsOf({}).todoDayEnd === '18:00' && schema.publicSettingsOf({ todoDayEnd: '17:30' }).todoDayEnd === '17:30' && schema.publicSettingsOf({ todoDayEnd: '25:00' }).todoDayEnd === '18:00' && schema.publicSettingsOf({ todoDayEnd: 'abc' }).todoDayEnd === '18:00' && schema.publicSettingsOf({ todoDayEnd: 123 }).todoDayEnd === '18:00');
 
 /* ========================================================================== *
  * 3. 分类与计数
@@ -70,6 +71,20 @@ check('pickReminders：今天到期 2、已逾期 2（明天/下月/已完成/�
 check('dataOf 兼容 JSON 字符串 data 与裸 data 对象', R.dueKind({ data: JSON.stringify({ status: '待办', dueAt: '2026-12-30' }) }, D(2026, 12, 30, 8, 0)) === 'today' && R.dueKind({ status: '待办', dueAt: '2026-12-30' }, D(2026, 12, 30, 8, 0)) === 'today');
 check('状态判定：「已完成」只有精确相等才排除（前后空白也算完成；"进行中"/缺失 都还算未完成）', R.dueKind(todo('x', ' 已完成 ', '2026-12-30'), D(2026, 12, 30, 8, 0)) === null && R.dueKind(todo('x', undefined, '2026-12-30'), D(2026, 12, 30, 8, 0)) === 'today' && R.dueKind(todo('x', '进行中', '2026-12-30'), D(2026, 12, 30, 8, 0)) === 'today');
 check('跨月 / 跨年逾期照常算逾期（2026-12-31 的「昨天」是 2026-12-30；2027-01-01 看 2026-12-31 当天到期）', R.dueKind(todo('x', '待办', '2026-12-30'), D(2026, 12, 31, 0, 5)) === 'overdue' && R.dueKind(todo('x', '待办', '2026-12-31'), D(2026, 12, 31, 23, 59)) === 'today' && R.dueKind(todo('x', '待办', '2026-12-31'), D(2027, 1, 1, 0, 0)) === 'overdue');
+
+// v1.24.0：截止时间带时刻（本地 'YYYY-MM-DD HH:mm'；老数据 'YYYY-MM-DD' 按当天 23:59）
+check('parseDue：只有日期 → 按 23:59；带时刻原样；假日期 / 越界时刻 / 非本地格式 → null', (() => {
+  const a = R.parseDue('2026-12-31');
+  const b = R.parseDue('2026-12-31 18:00');
+  return !!a && !!b && a.hasTime === false && a.hh === 23 && a.mm === 59 && b.hasTime === true && b.hh === 18 && b.mm === 0 && a.ms === new Date(2026, 11, 31, 23, 59, 0, 0).getTime() && b.ms === new Date(2026, 11, 31, 18, 0, 0, 0).getTime() && ['2026-02-30', '2026-12-31 24:00', '2026-12-31 12:60', '2026-1-1 8:00', '2026-12-31T18:00', '明天', null].every((x) => R.parseDue(x) === null);
+})());
+check('dueKind 带时刻：09:30 提醒时，今天 18:00 到期算「今天到期」；今天 08:00 已经过了算「逾期」；明天 09:00 不提前提醒', R.dueKind(todo('x', '待办', '2026-12-30 18:00'), D(2026, 12, 30, 9, 30)) === 'today' && R.dueKind(todo('x', '待办', '2026-12-30 08:00'), D(2026, 12, 30, 9, 30)) === 'overdue' && R.dueKind(todo('x', '待办', '2026-12-31 09:00'), D(2026, 12, 30, 9, 30)) === null);
+check('dueKind 带时刻边界：正好到点那一刻不算逾期，过 1 毫秒就算逾期；跨天按日子算（昨天 23:59 逾期；今天 00:00 过点逾期、未到算今天）', R.dueKind(todo('x', '待办', '2026-12-30 18:00'), D(2026, 12, 30, 18, 0)) === 'today' && R.dueKind(todo('x', '待办', '2026-12-30 18:00'), new Date(2026, 11, 30, 18, 0, 0, 1)) === 'overdue' && R.dueKind(todo('x', '待办', '2026-12-29 23:59'), D(2026, 12, 30, 0, 0)) === 'overdue' && R.dueKind(todo('x', '待办', '2026-12-30 00:00'), D(2026, 12, 30, 0, 0)) === 'today');
+check('dueKind 带时刻 + 已完成 → null（不提醒）；老数据只有日期当天任何时刻都算「今天到期」（不按 00:00 判超时）', R.dueKind(todo('x', '已完成', '2026-12-30 08:00'), D(2026, 12, 30, 9, 30)) === null && R.dueKind(todo('x', '待办', '2026-12-30'), D(2026, 12, 30, 23, 59)) === 'today' && R.dueKind(todo('x', '待办', '2026-12-30'), D(2026, 12, 30, 0, 0)) === 'today');
+check('pickReminders 混合数据：今天 10:00 到期（早于提醒时刻 → 逾期）不计今天；今天 18:00 到期计今天；昨天带时刻计逾期', (() => {
+  const r = R.pickReminders([todo('a', '待办', '2026-12-30 10:00'), todo('b', '待办', '2026-12-30 18:00'), todo('c', '待办', '2026-12-29 18:00'), todo('d', '待办', '2026-12-31 09:00')], D(2026, 12, 30, 11, 0));
+  return r.today === 1 && r.overdue === 2 && r.total === 3;
+})());
 
 /* ========================================================================== *
  * 4. decide（纯决策）

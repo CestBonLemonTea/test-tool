@@ -11,7 +11,8 @@
  *   · 新建 = 默认打开「识别建待办」抽屉（粘聊天记录提炼草稿）；里面的「手动创建」才进空白表单；
  *   · 删除（编辑态 / 查看态都有）= 软删进回收站，可在「回收站」恢复；
  *   · 状态下拉 / 拖拽 / 卡片上的「完成」= 只改 status，其余字段原样保留；
- *   · 截止日当天不算逾期；状态为「已完成」的卡片不再标红。
+ *   · 截止时间 = 日期 + 时刻（本地时间 YYYY-MM-DD HH:mm）：过了时刻就算逾期，状态为「已完成」的卡片不再标红；
+ *     老数据只有日期（YYYY-MM-DD）的按当天 23:59 截止，当天一整天都算「今天到期」。
  *
  * 数据保存的两个坑（都已处理）：
  *   1. store.save 的 tags / favorite 有默认值，更新时必须把原记录的值带回去，否则会被清空；
@@ -25,6 +26,7 @@ import api, { type RecordItem } from '../api';
 import { toast } from '../msg';
 import TodoIntakeDrawer from '../components/TodoIntakeDrawer';
 import { classifySaveResult } from '../utils/saveOutcome';
+import { resolveDayEnd } from '../utils/todoIntake';
 
 type PersistedTodo = { rec: RecordItem; diskFailed: boolean; message: string };
 
@@ -61,6 +63,23 @@ const KIND_PILL: Record<string, string> = { 需求: 'is-req', 测试任务: 'is-
 const PRIORITY_TAG: Record<string, string> = { 高: 'red', 中: 'gold', 低: 'default' };
 const PRIORITY_ORDER: Record<string, number> = { 高: 0, 中: 1, 低: 2 };
 
+/** 「已完成」列默认只露最近 N 条；搜索 / 筛选时自动全展开（v1.24.0） */
+const DONE_FOLD_N = 8;
+
+/**
+ * 看板列折叠：只在「已完成」列用（待办 / 进行中 / 等待中绝不再藏）。
+ * 有搜索 / 筛选（hasFilter）或用户点了展开（expanded）时全展示，避免「搜到了却被折叠藏着」。
+ */
+function visibleDone<T>(list: T[], expanded: boolean, hasFilter: boolean, n: number = DONE_FOLD_N): { shown: T[]; hidden: number } {
+  if (hasFilter || expanded || list.length <= n) return { shown: list, hidden: 0 };
+  return { shown: list.slice(0, n), hidden: list.length - n };
+}
+
+/** 「已完成」列单独按最近更新倒序：刚拖进去 / 刚改完的排最前，折叠时不会被藏到后面 */
+function sortDoneRecent<T extends { updated_at?: string }>(list: T[]): T[] {
+  return list.slice().sort((a, b) => String(b.updated_at || '').localeCompare(String(a.updated_at || '')));
+}
+
 /** 一条待办在 data 里的九个字段（与 shared/collections.js 的 todos 字段一一对应） */
 type TodoData = {
   title: string;
@@ -74,7 +93,7 @@ type TodoData = {
   note: string;
 };
 
-/** 抽屉表单值：截止日只在表单里是 Dayjs，存库一律 YYYY-MM-DD 字符串 */
+/** 抽屉表单值：截止时间在表单里是 Dayjs，存库一律本地时间字符串（YYYY-MM-DD HH:mm；老数据可能只有 YYYY-MM-DD） */
 type TodoFormValues = {
   title: string;
   kind: string;
@@ -103,6 +122,57 @@ function isValidYmd(v: string): boolean {
   return /^\d{4}-\d{2}-\d{2}$/.test(v) && dayjs(v).isValid();
 }
 
+/** 截止时间的两种合法写法：老数据只有日期 YYYY-MM-DD；新数据带时刻 YYYY-MM-DD HH:mm（本地时间，不存时区） */
+const DUE_TIME_RE = /^(\d{4})-(\d{2})-(\d{2})(?: (\d{2}):(\d{2}))?$/;
+
+type DueParts = { date: string; hh: number; mm: number; hasTime: boolean; ms: number };
+
+/**
+ * 解析截止时间：格式对 + 是真实存在的日子 / 时刻才算数，否则 null（脏值不会被当成逾期）。
+ * 只有日期的老数据按当天 23:59 截止：当天一整天都不算逾期（与 v1.23.0 之前口径一致）。
+ */
+function parseDue(raw: string): DueParts | null {
+  const m = DUE_TIME_RE.exec(str(raw).trim());
+  if (!m) return null;
+  const y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  const dt = new Date(y, mo - 1, d);
+  if (dt.getFullYear() !== y || dt.getMonth() !== mo - 1 || dt.getDate() !== d) return null;
+  const hasTime = m[4] !== undefined;
+  const hh = hasTime ? Number(m[4]) : 23;
+  const mm = hasTime ? Number(m[5]) : 59;
+  if (hh > 23 || mm > 59) return null;
+  dt.setHours(hh, mm, 0, 0);
+  return { date: m[1] + '-' + m[2] + '-' + m[3], hh, mm, hasTime, ms: dt.getTime() };
+}
+
+function isValidDue(v: string): boolean {
+  return !!parseDue(v);
+}
+
+/** 设置里的「下班时间」HH:mm → 时间面板默认值（日期部分随便，只取时分） */
+function dayEndDayjs(dayEnd: string): Dayjs {
+  const m = /^(\d{2}):(\d{2})$/.exec(str(dayEnd));
+  const hh = m ? Number(m[1]) : 18;
+  const mm = m ? Number(m[2]) : 0;
+  return dayjs().hour(hh).minute(mm).second(0).millisecond(0);
+}
+
+/** 存的截止时间 → 表单 Dayjs：老数据只有日期时按「下班时间」补时刻（保存后升级成日期+时刻） */
+function dueToFormDayjs(v: string, dayEnd: string): Dayjs | null {
+  const p = parseDue(v);
+  if (!p) return null;
+  const base = dayjs(p.date).hour(p.hh).minute(p.mm).second(0).millisecond(0);
+  if (p.hasTime) return base;
+  const e = dayEndDayjs(dayEnd);
+  return base.hour(e.hour()).minute(e.minute());
+}
+
+function two(n: number): string {
+  return n < 10 ? '0' + n : String(n);
+}
+
 /** 记录 → 九字段（老数据 / 手工导入缺字段时给出合法默认值，状态不认识就归到「待办」） */
 function toData(rec: RecordItem): TodoData {
   const raw: any = (rec && rec.data) || {};
@@ -115,7 +185,7 @@ function toData(rec: RecordItem): TodoData {
     kind: KINDS.indexOf(kind) >= 0 ? kind : '需求',
     status: (STATUSES as readonly string[]).indexOf(status) >= 0 ? (status as Status) : '待办',
     priority: PRIORITIES.indexOf(priority) >= 0 ? priority : '中',
-    dueAt: isValidYmd(str(raw.dueAt)) ? str(raw.dueAt) : '',
+    dueAt: isValidDue(str(raw.dueAt)) ? str(raw.dueAt).trim() : '',
     project: str(raw.project).trim(),
     requester: str(raw.requester).trim(),
     link: str(raw.link).replace(/\r\n?/g, '\n').trim(),
@@ -124,19 +194,33 @@ function toData(rec: RecordItem): TodoData {
 }
 
 /**
- * 截止日展示口径：
- *   · 没有截止日 → 未设截止；
- *   · 已完成 → 只显示日期，不标红、不算逾期；
- *   · 未完成：diff < 0 逾期 N 天；0 今天到期（不算逾期）；1 明天到期；其余「还有 N 天」。
+ * 截止时间展示口径（v1.24.0 起支持日期 + 时刻）：
+ *   · 没有截止 / 脏值 → 未设截止 / 原样「截止 xxx」；
+ *   · 已完成 → 只显示存的截止值，不标红、不算逾期；
+ *   · 老数据只有日期（YYYY-MM-DD）→ 按天算：逾期 N 天 / 今天到期（当天不算逾期）/ 明天到期 / 还有 N 天；
+ *   · 带时刻（YYYY-MM-DD HH:mm）→ 过了时刻就算逾期：
+ *       更早的日子「逾期 N 天」；当天已过「今天 HH:mm 已超时」；
+ *       当天未到「今天 HH:mm 到期」；次日「明天 HH:mm 到期」；再往后「还有 N 天」。
  */
-function dueInfo(d: TodoData): { text: string; over: boolean; today: boolean } {
+function dueInfo(d: TodoData, nowMs: number = Date.now()): { text: string; over: boolean; today: boolean } {
   if (!d.dueAt) return { text: '未设截止', over: false, today: false };
-  if (!dayjs(d.dueAt).isValid()) return { text: '截止 ' + d.dueAt, over: false, today: false };
+  const p = parseDue(d.dueAt);
+  if (!p) return { text: '截止 ' + d.dueAt, over: false, today: false };
   if (d.status === '已完成') return { text: '截止 ' + d.dueAt, over: false, today: false };
-  const diff = dayjs(d.dueAt).startOf('day').diff(dayjs().startOf('day'), 'day');
-  if (diff < 0) return { text: '逾期 ' + -diff + ' 天', over: true, today: false };
-  if (diff === 0) return { text: '今天到期', over: false, today: true };
-  if (diff === 1) return { text: '明天到期', over: false, today: false };
+  const diff = dayjs(p.date).startOf('day').diff(dayjs(nowMs).startOf('day'), 'day');
+  if (!p.hasTime) {
+    if (diff < 0) return { text: '逾期 ' + -diff + ' 天', over: true, today: false };
+    if (diff === 0) return { text: '今天到期', over: false, today: true };
+    if (diff === 1) return { text: '明天到期', over: false, today: false };
+    return { text: '还有 ' + diff + ' 天', over: false, today: false };
+  }
+  const hm = two(p.hh) + ':' + two(p.mm);
+  if (p.ms < nowMs) {
+    if (diff < 0) return { text: '逾期 ' + -diff + ' 天', over: true, today: false };
+    return { text: '今天 ' + hm + ' 已超时', over: true, today: false };
+  }
+  if (diff <= 0) return { text: '今天 ' + hm + ' 到期', over: false, today: true };
+  if (diff === 1) return { text: '明天 ' + hm + ' 到期', over: false, today: false };
   return { text: '还有 ' + diff + ' 天', over: false, today: false };
 }
 
@@ -160,9 +244,13 @@ function linkLines(v: string): string[] {
 type Props = {
   /** 数据变动后通知外壳刷新侧栏角标（与 CollectionPage 的 onCounts 同一约定） */
   onCounts?: () => void;
+  /** app:init 带回来的设置（取 todoDayEnd：只选日期没填时间时的默认截止时刻 / 「下班前」的含义） */
+  settings?: Record<string, any>;
 };
 
-export default function TodoBoardPage({ onCounts }: Props) {
+export default function TodoBoardPage({ onCounts, settings }: Props) {
+  /** 下班时间（HH:mm，默认 18:00）：手填只选日期时的时间面板默认值，也是识别「下班前」的含义 */
+  const dayEnd = resolveDayEnd(str(settings && settings.todoDayEnd));
   const [items, setItems] = useState<RecordItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
@@ -190,6 +278,8 @@ export default function TodoBoardPage({ onCounts }: Props) {
   // 拖拽
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dragOver, setDragOver] = useState<Status | null>(null);
+  /** 「已完成」列是否点过「展开其余 N 条」（只存组件 state，不落库；有搜索 / 筛选时自动全展开） */
+  const [doneExpanded, setDoneExpanded] = useState(false);
   /** 识别建待办抽屉（「新建待办」默认打开它；手动创建才走下面的空白表单） */
   const [intakeOpen, setIntakeOpen] = useState(false);
   /** 递增 → 让识别抽屉清空已粘贴的文本 / 草稿（手动新建表单保存成功或关闭时） */
@@ -320,7 +410,13 @@ export default function TodoBoardPage({ onCounts }: Props) {
       const pb = PRIORITY_ORDER[db.priority] === undefined ? 9 : PRIORITY_ORDER[db.priority];
       if (pa !== pb) return pa - pb;
       if (!!da.dueAt !== !!db.dueAt) return da.dueAt ? -1 : 1;
-      if (da.dueAt !== db.dueAt) return da.dueAt < db.dueAt ? -1 : 1;
+      if (da.dueAt !== db.dueAt) {
+        // 按真实截止时刻比：带时刻的 18:00 早于只有日期的老数据（按 23:59 截止）
+        const ta = parseDue(da.dueAt);
+        const tb = parseDue(db.dueAt);
+        if (ta && tb && ta.ms !== tb.ms) return ta.ms - tb.ms;
+        return da.dueAt < db.dueAt ? -1 : 1;
+      }
       return String(b.updated_at || '').localeCompare(String(a.updated_at || ''));
     });
     return out;
@@ -329,6 +425,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
   const byStatus = useMemo(() => {
     const map: Record<Status, RecordItem[]> = { 待办: [], 进行中: [], 等待中: [], 已完成: [] };
     for (const it of filtered) map[toData(it).status].push(it);
+    map.已完成 = sortDoneRecent(map.已完成);
     return map;
   }, [filtered]);
 
@@ -340,7 +437,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
       kind: d.kind,
       status: d.status,
       priority: d.priority,
-      dueAt: d.dueAt ? dayjs(d.dueAt) : null,
+      dueAt: d.dueAt ? dueToFormDayjs(d.dueAt, dayEnd) : null,
       project: d.project,
       requester: d.requester,
       link: d.link,
@@ -427,7 +524,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
       kind: KINDS.indexOf(str(values.kind)) >= 0 ? str(values.kind) : '需求',
       status: (STATUSES as readonly string[]).indexOf(str(values.status)) >= 0 ? (values.status as Status) : '待办',
       priority: PRIORITIES.indexOf(str(values.priority)) >= 0 ? str(values.priority) : '中',
-      dueAt: values.dueAt ? values.dueAt.format('YYYY-MM-DD') : '',
+      dueAt: values.dueAt ? values.dueAt.format('YYYY-MM-DD HH:mm') : '',
       project: str(values.project).trim(),
       requester: str(values.requester).trim(),
       link: str(values.link).replace(/\r\n?/g, '\n').trim(),
@@ -640,7 +737,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
         <div className="todo-card-foot">
           <span
             className={'todo-due' + (due.over ? ' is-overdue' : '')}
-            title={d.dueAt ? '截止日期：' + d.dueAt : '还没设置截止日期'}
+            title={d.dueAt ? '截止时间：' + d.dueAt : '还没设置截止时间'}
           >
             {due.text}
           </span>
@@ -763,7 +860,10 @@ export default function TodoBoardPage({ onCounts }: Props) {
 
   const colBody = (st: Status) => {
     const list = byStatus[st];
-    if (list.length) return list.map(renderCard);
+    if (list.length) {
+      const fold = st === '已完成' ? visibleDone(list, doneExpanded, hasFilter) : null;
+      return (fold ? fold.shown : list).map(renderCard);
+    }
     return (
       <div className="todo-col-empty">
         {hasFilter && items.length ? '没有符合条件的待办' : st === '已完成' ? '还没有完成的事项' : '暂无待办'}
@@ -935,6 +1035,20 @@ export default function TodoBoardPage({ onCounts }: Props) {
                   ) : null}
 
                   <div className="todo-col-body">{colBody(st)}</div>
+                  {st === '已完成' && !hasFilter && list.length > DONE_FOLD_N ? (
+                    <div className="todo-col-more">
+                      <button
+                        type="button"
+                        className="todo-col-more-btn"
+                        aria-expanded={doneExpanded}
+                        onClick={() => setDoneExpanded((v) => !v)}
+                      >
+                        {doneExpanded
+                          ? '收起，只看最近 ' + DONE_FOLD_N + ' 条'
+                          : '展开其余 ' + (list.length - DONE_FOLD_N) + ' 条'}
+                      </button>
+                    </div>
+                  ) : null}
                 </section>
               );
             })}
@@ -1006,7 +1120,7 @@ export default function TodoBoardPage({ onCounts }: Props) {
             </div>
             <dl className="todo-view-list">
               <div className="todo-view-row">
-                <dt>截止日期</dt>
+                <dt>截止时间</dt>
                 <dd>
                   {view.dueAt ? (
                     <>
@@ -1014,7 +1128,9 @@ export default function TodoBoardPage({ onCounts }: Props) {
                       {viewDue && viewDue.over ? (
                         <span className="todo-view-warn is-overdue">{viewDue.text}</span>
                       ) : viewDue && viewDue.today ? (
-                        <span className="todo-view-warn is-today">今天到期（当天不算逾期）</span>
+                        <span className="todo-view-warn is-today">
+                          {/ \d{2}:\d{2}$/.test(view.dueAt) ? '今天 ' + view.dueAt.slice(-5) + ' 前完成' : '今天到期（当天不算逾期）'}
+                        </span>
                       ) : null}
                     </>
                   ) : (
@@ -1093,8 +1209,13 @@ export default function TodoBoardPage({ onCounts }: Props) {
               <Form.Item name="priority" label="优先级">
                 <Select options={PRIORITIES.map((p) => ({ value: p, label: p }))} />
               </Form.Item>
-              <Form.Item name="dueAt" label="截止日期">
-                <DatePicker style={{ width: '100%' }} format="YYYY-MM-DD" placeholder="选填" />
+              <Form.Item name="dueAt" label="截止时间">
+                <DatePicker
+                  style={{ width: '100%' }}
+                  format="YYYY-MM-DD HH:mm"
+                  showTime={{ format: 'HH:mm', defaultValue: dayEndDayjs(dayEnd) }}
+                  placeholder={'选填，默认 ' + dayEnd}
+                />
               </Form.Item>
             </div>
             <Form.Item name="project" label="所属项目 / 业务线">
@@ -1110,13 +1231,13 @@ export default function TodoBoardPage({ onCounts }: Props) {
               <Input.TextArea rows={4} placeholder="背景、口径、验收要点…（选填）" maxLength={2000} />
             </Form.Item>
             <div className="todo-form-tip">
-              截止日当天不算逾期；移到「已完成」后不再标红。不需要的待办直接删到回收站，可恢复。
+              过了截止时刻就算逾期（只选日期不填时间时，默认按「下班时间」{dayEnd} 截止，可在「设置」里改）；移到「已完成」后不再标红。不需要的待办直接删到回收站，可恢复。
             </div>
           </Form>
         )}
       </Drawer>
 
-      <TodoIntakeDrawer open={intakeOpen} onClose={() => setIntakeOpen(false)} onManualCreate={openManual} onSaved={reloadAll} resetSignal={intakeReset} />
+      <TodoIntakeDrawer open={intakeOpen} onClose={() => setIntakeOpen(false)} onManualCreate={openManual} onSaved={reloadAll} resetSignal={intakeReset} dayEnd={dayEnd} />
     </div>
   );
 }

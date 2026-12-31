@@ -926,8 +926,10 @@ const COLLECTIONS = [
           { value: '低', label: '低' }
         ]
       },
-      // 截止日只存 YYYY-MM-DD 字符串（不存时间戳）：跨时区/备份还原都不变；逾期判断交给看板页按本地日期算
-      { key: 'dueAt', label: '截止日期', type: 'date' },
+      // 截止时间存本地时间字符串：'YYYY-MM-DD HH:mm'（v1.24.0 起；老数据可能只有 'YYYY-MM-DD'，按当天 23:59 截止）。
+      // 不存时间戳/时区：备份还原、跨机器打开字面值都不变；逾期判断交给看板页 / 提醒内核按本地时间算。
+      // type 仍是通用字段类型 'date'（通用页 / 导入模板按它渲染），带不带时刻由待办看板自己的控件决定。
+      { key: 'dueAt', label: '截止时间', type: 'date' },
       { key: 'project', label: '所属项目 / 业务线', type: 'text', placeholder: '如：订单中心（选填，输入新的会出现在项目筛选里）' },
       { key: 'requester', label: '需求方 / 对接人', type: 'text', placeholder: '如：产品-李敏（选填）' },
       { key: 'link', label: '参考链接', type: 'textarea', placeholder: '每行一条：https://… 或文档路径（选填）' },

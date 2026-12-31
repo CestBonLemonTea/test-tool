@@ -72,12 +72,60 @@ const logicStart = pageSrc.indexOf("const COLLECTION = 'todos';");
 const logicEnd = pageSrc.indexOf('type Props = {');
 check('能从 TodoBoardPage.tsx 切出纯逻辑区', logicStart > 0 && logicEnd > logicStart, { logicStart, logicEnd });
 const logicJs = esbuild.transformSync(pageSrc.slice(logicStart, logicEnd), { loader: 'ts', format: 'cjs' }).code;
-const logic = new Function('require', 'module', 'exports', 'dayjs', logicJs + '\nreturn { STATUSES, KINDS, PRIORITIES, toData, dueInfo, isOverdue, isWebLink, linkLines, isValidYmd };')(require, {}, { exports: {} }, dayjs);
+const logic = new Function('require', 'module', 'exports', 'dayjs', logicJs + '\nreturn { STATUSES, KINDS, PRIORITIES, toData, dueInfo, isOverdue, isWebLink, linkLines, isValidYmd, isValidDue, parseDue, dueToFormDayjs, dayEndDayjs, DONE_FOLD_N, visibleDone, sortDoneRecent };')(require, {}, { exports: {} }, dayjs);
 
 check('四列与类型/优先级常量与契约一致',
   same([...logic.STATUSES], ['待办', '进行中', '等待中', '已完成']) && same([...logic.KINDS], ['需求', '测试任务', '其他工作']) && same([...logic.PRIORITIES], ['高', '中', '低']));
 check('isValidYmd：合法日期 true；空串 / 非补零 / 带时间 / 乱写 false',
   logic.isValidYmd('2027-01-10') === true && logic.isValidYmd('') === false && logic.isValidYmd('2027-1-5') === false && logic.isValidYmd('2027-01-10 08:00') === false && logic.isValidYmd('next week') === false);
+
+console.log('\n===== 2b. 截止时间：日期+时刻（v1.24.0） =====');
+checkFn('parseDue：合法日期 与 日期+时刻；真实日期/时刻校验；只有日期按 23:59', () => {
+  const a = logic.parseDue('2027-01-10');
+  const b = logic.parseDue('2027-01-10 18:00');
+  assert.ok(a && b);
+  assert.strictEqual(a.hasTime, false);
+  assert.deepStrictEqual([a.hh, a.mm], [23, 59]);
+  assert.strictEqual(b.hasTime, true);
+  assert.deepStrictEqual([b.hh, b.mm], [18, 0]);
+  assert.ok(a.ms > b.ms, '只有日期的 23:59 晚于当天 18:00');
+  for (const bad of ['2026-02-30', '2027-01-10 24:00', '2027-01-10 12:60', '2027-1-5 8:00', '2027-01-10T08:00', '明天']) assert.strictEqual(logic.parseDue(bad), null, bad);
+  assert.strictEqual(logic.isValidDue('2027-01-10 08:00'), true);
+  assert.strictEqual(logic.isValidDue('2027-01-10 8:00'), false);
+});
+checkFn('dueInfo 带时刻：到点前「今天 HH:mm 到期」不算逾期；过了时刻「已超时」算逾期', () => {
+  const d = { status: '待办', dueAt: '2026-12-31 18:00' };
+  const before = logic.dueInfo(d, new Date(2026, 11, 31, 17, 59, 59).getTime());
+  const at = logic.dueInfo(d, new Date(2026, 11, 31, 18, 0, 0).getTime());
+  const after = logic.dueInfo(d, new Date(2026, 11, 31, 18, 0, 1).getTime());
+  assert.deepStrictEqual(before, { text: '今天 18:00 到期', over: false, today: true });
+  assert.deepStrictEqual(at, { text: '今天 18:00 到期', over: false, today: true });
+  assert.deepStrictEqual(after, { text: '今天 18:00 已超时', over: true, today: false });
+  assert.strictEqual(logic.isOverdue({ status: '待办', dueAt: '2026-12-31 18:00' }), false);
+});
+checkFn('dueInfo 带时刻：昨天/更早 → 逾期 N 天；明天 → 明天 HH:mm 到期；再往后 → 还有 N 天；已完成不标红', () => {
+  const now = new Date(2026, 11, 31, 10, 0, 0).getTime();
+  assert.deepStrictEqual(logic.dueInfo({ status: '待办', dueAt: '2026-12-30 18:00' }, now), { text: '逾期 1 天', over: true, today: false });
+  assert.deepStrictEqual(logic.dueInfo({ status: '待办', dueAt: '2026-12-28 09:00' }, now), { text: '逾期 3 天', over: true, today: false });
+  assert.deepStrictEqual(logic.dueInfo({ status: '待办', dueAt: '2027-01-01 09:30' }, now), { text: '明天 09:30 到期', over: false, today: false });
+  assert.deepStrictEqual(logic.dueInfo({ status: '待办', dueAt: '2027-01-05 09:30' }, now), { text: '还有 5 天', over: false, today: false });
+  assert.deepStrictEqual(logic.dueInfo({ status: '已完成', dueAt: '2026-12-28 09:00' }, now), { text: '截止 2026-12-28 09:00', over: false, today: false });
+});
+checkFn('dueInfo 老数据只有日期：口径不变（当天一整天都是「今天到期」，不按 00:00 算超时）', () => {
+  const d = { status: '待办', dueAt: '2026-12-31' };
+  assert.deepStrictEqual(logic.dueInfo(d, new Date(2026, 11, 31, 23, 59, 59).getTime()), { text: '今天到期', over: false, today: true });
+  assert.deepStrictEqual(logic.dueInfo(d, new Date(2026, 11, 31, 0, 0, 0).getTime()), { text: '今天到期', over: false, today: true });
+  assert.strictEqual(logic.isOverdue(d, new Date(2026, 11, 31, 23, 59, 59).getTime()), false);
+});
+checkFn('dueToFormDayjs：带时刻原样；老数据只有日期按「下班时间」补时刻；脏值 null；dayEnd 缺省 18:00', () => {
+  const a = logic.dueToFormDayjs('2027-01-10 09:30', '17:30');
+  assert.strictEqual(a.format('YYYY-MM-DD HH:mm'), '2027-01-10 09:30');
+  const b = logic.dueToFormDayjs('2027-01-10', '17:30');
+  assert.strictEqual(b.format('YYYY-MM-DD HH:mm'), '2027-01-10 17:30');
+  assert.strictEqual(logic.dueToFormDayjs('2027-01-10', '乱写').format('YYYY-MM-DD HH:mm'), '2027-01-10 18:00');
+  assert.strictEqual(logic.dueToFormDayjs('下周', '17:30'), null);
+  assert.strictEqual(logic.dayEndDayjs('17:30').format('HH:mm'), '17:30');
+});
 
 const FULL = {
   title: '对账报表导出', kind: '其他工作', status: '等待中', priority: '高', dueAt: '2027-01-10',
@@ -193,7 +241,7 @@ const todosCss = read('src/styles/14-todos.css');
 const aggCss = read('src/styles.css');
 
 check('App.tsx 引入 TodoBoardPage，并在「按路由对象派发」与「switch」两处都接到 todos',
-  appSrc.includes("import TodoBoardPage from './pages/TodoBoardPage'") && appSrc.includes("if (route.key === 'todos') return <TodoBoardPage onCounts={refreshCounts} />") && appSrc.includes("case 'todos':") && (appSrc.match(/<TodoBoardPage onCounts=\{refreshCounts\} \/>/g) || []).length >= 2);
+  appSrc.includes("import TodoBoardPage from './pages/TodoBoardPage'") && appSrc.includes("if (route.key === 'todos') return <TodoBoardPage onCounts={refreshCounts} settings={boot && boot.settings} />") && appSrc.includes("case 'todos':") && (appSrc.match(/<TodoBoardPage onCounts=\{refreshCounts\} settings=\{boot && boot\.settings\} \/>/g) || []).length === 2);
 check('route.ts 的 Route 联合类型有 { type: \'todos\' }', routeSrc.includes("type: 'todos'"));
 check('侧栏把 todos 提到「资产」组第一项（orderedAssets），点击走 onNavigate({ type: \'todos\' })', sidebarSrc.includes("const todoItem = assetItems.find((c: any) => c.key === 'todos');") && sidebarSrc.includes("const orderedAssets = todoItem ? [todoItem, ...assetItems.filter((c: any) => c.key !== 'todos')] : assetItems;") && sidebarSrc.includes("onNavigate({ type: 'todos' })"));
 check('侧栏高亮：todos 路由或按 collection=todos 跳进来都选中「需求待办」', sidebarSrc.includes("if (item.key === 'todos') return route.type === 'todos' || (route.type === 'collection' && route.key === 'todos');"));
@@ -225,6 +273,47 @@ check('verify-asar.cjs 集合数同步为 9 且断言 todos 存在', read('scrip
 check('verify-asar.cjs 有「缺少 todos 集合」断言', read('scripts/verify-asar.cjs').includes("缺少 todos 集合"));
 check('test-gui-smoke.cjs 的 expectedRoutes 含「需求待办」', read('scripts/test-gui-smoke.cjs').includes('需求待办'));
 check('test-quick-palette.cjs 已把 14-todos.css 当新收尾片段', read('scripts/test-quick-palette.cjs').includes('14-todos.css'));
+
+/* ========================================================================== *
+ * 「已完成」列折叠（v1.24.0）
+ * ========================================================================== */
+console.log('\n===== 已完成列折叠：最近 8 条 + 搜索/筛选全展开 =====');
+check('折叠条数上限 DONE_FOLD_N = 8', logic.DONE_FOLD_N === 8, logic.DONE_FOLD_N);
+{
+  const many = Array.from({ length: 23 }, (_, i) => ({ id: 't' + i }));
+  const c = logic.visibleDone(many, false, false);
+  check('23 条、未展开、无筛选 → 只显示前 8 条，隐藏 15 条', c.shown.length === 8 && c.hidden === 15 && c.shown[0].id === 't0' && c.shown[7].id === 't7', { shown: c.shown.length, hidden: c.hidden });
+  const e = logic.visibleDone(many, true, false);
+  check('点过展开 → 23 条全显示，隐藏 0', e.shown.length === 23 && e.hidden === 0, { shown: e.shown.length, hidden: e.hidden });
+  const f = logic.visibleDone(many, false, true);
+  check('搜索/筛选生效 → 不折叠，命中全部显示（即使没点过展开）', f.shown.length === 23 && f.hidden === 0, { shown: f.shown.length, hidden: f.hidden });
+  const c8 = logic.visibleDone(many.slice(0, 8), false, false);
+  check('刚好 8 条 → 全显示，不出现展开按钮', c8.shown.length === 8 && c8.hidden === 0, { shown: c8.shown.length, hidden: c8.hidden });
+  const c5 = logic.visibleDone(many.slice(0, 5), false, false);
+  check('5 条 → 全显示，隐藏 0', c5.shown.length === 5 && c5.hidden === 0);
+  const c1 = logic.visibleDone(many.slice(0, 1), false, false);
+  check('1 条 → 全显示，隐藏 0', c1.shown.length === 1 && c1.hidden === 0);
+}
+{
+  const input = [
+    { id: 'a', updated_at: '2026-12-30T09:00:00.000Z' },
+    { id: 'b', updated_at: '2026-12-31T10:00:00.000Z' },
+    { id: 'c', updated_at: '2026-12-29T18:00:00.000Z' },
+    { id: 'd', updated_at: '' }
+  ];
+  const before = input.map((x) => x.id).join(',');
+  const sorted = logic.sortDoneRecent(input);
+  check('已完成列按最近更新倒序（新完成的排最前，空时间垫底）', sorted.map((x) => x.id).join(',') === 'b,a,c,d', sorted.map((x) => x.id).join(','));
+  check('排序不改原数组（返回副本）', input.map((x) => x.id).join(',') === before);
+}
+check('折叠只作用于「已完成」列：待办 / 进行中 / 等待中不折叠', /st === '已完成' \? visibleDone\(list, doneExpanded, hasFilter\) : null/.test(pageSrc) && /\(fold \? fold\.shown : list\)\.map\(renderCard\)/.test(pageSrc));
+check('展开按钮只在「已完成」+ 无搜索/筛选 + 超过 8 条时出现', pageSrc.includes("st === '已完成' && !hasFilter && list.length > DONE_FOLD_N"));
+check('展开按钮带 aria-expanded，文案写清剩余条数 / 收起', pageSrc.includes('aria-expanded={doneExpanded}') && pageSrc.includes("'展开其余 ' + (list.length - DONE_FOLD_N) + ' 条'") && pageSrc.includes("'收起，只看最近 ' + DONE_FOLD_N + ' 条'"));
+check('展开状态只存组件 state（不写库、不动数据结构）', pageSrc.includes('const [doneExpanded, setDoneExpanded] = useState(false)') && !/data\.\w*expanded|dueAt[\s\S]{0,40}doneExpanded/i.test(pageSrc));
+check('byStatus 对「已完成」列调用 sortDoneRecent', pageSrc.includes('map.已完成 = sortDoneRecent(map.已完成)'));
+check('hasFilter 覆盖搜索框 / 类型 / 优先级 / 项目 / 只看逾期五项', /const hasFilter = !!\(q\.trim\(\) \|\| kind \|\| priority \|\| project \|\| overdueOnly\)/.test(pageSrc));
+check('看板锁定一屏高：.todo-board 设 height:100% + grid-template-rows:minmax(0,1fr)，列体 overflow-y:auto 真正生效', /\.todo-board\s*\{[^}]*grid-template-rows:\s*minmax\(0,\s*1fr\)[^}]*height:\s*100%[^}]*min-height:\s*0/s.test(todosCss) && /\.todo-col-body\s*\{[^}]*overflow-y:\s*auto/s.test(todosCss));
+check('展开/收起按钮有 hover 与 :focus-visible 样式', /\.todo-col-more-btn:hover\s*\{/.test(todosCss) && /\.todo-col-more-btn:focus-visible\s*\{/.test(todosCss));
 
 /* ========================================================================== *
  * 汇总
